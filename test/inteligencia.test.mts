@@ -44,12 +44,13 @@ const ids = (l: { id: string }[]) => l.map((c) => c.id);
 
 test("cláusulas: avisa de las que suben y se abren pronto, no de las que bajan o siguen lejos", () => {
   const r = ver(datos([
-    jugador("sube", "Y", { bloqueadaHasta: enDias(3) }),
-    jugador("sube2", "Y", { bloqueadaHasta: enDias(10) }),
+    jugador("sube", "Y", { bloqueadaHasta: enDias(0.9) }),
+    jugador("sube2", "Y", { bloqueadaHasta: enDias(1.1) }),
     jugador("sube3", "Y", { clausula: 30e6 }),
+    jugador("caro", "Y"), // ya abierta
     jugador("baja", "Y"),
   ]));
-  assert.deepEqual(ids(r.clausulas), ["sube"]);
+  assert.deepEqual(ids(r.clausulas), ["caro", "sube"]);
   // Percentil 75 = 17,5 M; subir 7,5 M cuesta la mitad.
   assert.match(r.clausulas[0].accion, /17,5 M€.*3,8 M€/);
 });

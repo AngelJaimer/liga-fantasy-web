@@ -162,8 +162,8 @@ export default function InteligenciaPage() {
         <>
           <Seccion
             titulo="Sube estas cláusulas"
-            explicacion="Tuyos con la cláusula abierta, o que se abre en 7 días, y que a un rival le saldría rentable pagar."
-            vacio="Ninguna cláusula tuya corre peligro claro esta semana."
+            explicacion="Tuyos con la cláusula abierta, o que se abre en las próximas 24 horas, y que a un rival le saldría rentable pagar."
+            vacio="Ninguna cláusula tuya corre peligro claro en las próximas 24 horas."
             consejos={ideas.clausulas}
             ahora={ahora}
           />

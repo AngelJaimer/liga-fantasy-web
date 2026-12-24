@@ -4,6 +4,7 @@ import {
   evaluarMercado,
   evaluarRobo,
   maximoEn14,
+  textoRestante,
   type Proyecciones,
 } from "./robos.ts";
 
@@ -68,7 +69,9 @@ export type Inteligencia = {
 };
 
 const DIA_MS = 86_400_000;
-const DIAS_AVISO = 7;
+/** Antes de eso, el valor y el saldo aún pueden cambiar mucho. */
+const AVISO_CLAUSULA_MS = DIA_MS;
+const DIAS_FICHAR = 7;
 const MAX_POR_LISTA = 8;
 /** Caída esperada a 14 días a partir de la cual compensa vender. */
 const CAIDA = -0.05;
@@ -155,7 +158,7 @@ export function analizar(
     const abre = abreEn(j, ahora);
 
     // Si baja de valor, que un rival pague la cláusula es buena noticia.
-    if (robo && cambio !== null && cambio >= 0 && (robo.prob14 ?? 0) >= 0.5 && abre <= ahora + DIAS_AVISO * DIA_MS) {
+    if (robo && cambio !== null && cambio >= 0 && (robo.prob14 ?? 0) >= 0.5 && abre <= ahora + AVISO_CLAUSULA_MS) {
       const objetivo = maximoEn14(j, proy!, 0.75);
       if (objetivo !== null && objetivo > robo.clausula) {
         const coste = (objetivo - robo.clausula) / 2;
@@ -163,7 +166,7 @@ export function analizar(
           ...base(j),
           accion: `Sube la cláusula a unos ${millones(objetivo)}: te cuesta ${millones(coste)}`,
           motivos: [
-            abre ? "Se desbloquea en menos de una semana" : "Ya la puede pagar cualquiera",
+            abre ? `Se desbloquea en ${textoRestante(abre - ahora)}` : "Ya la puede pagar cualquiera",
             `Un rival la recuperaría en 14 días con un ${porciento(robo.prob14!)} de probabilidad`,
             ...(llega(coste) ? [] : ["Ahora mismo no te llega el saldo"]),
           ],
@@ -235,7 +238,7 @@ export function analizar(
   for (const j of datos.jugadores) {
     if (idsMios.has(j.id) || !j.clausula || enMercado.has(j.id)) continue;
     const abre = abreEn(j, ahora);
-    if (abre > ahora + DIAS_AVISO * DIA_MS || !llega(j.clausula)) continue;
+    if (abre > ahora + DIAS_FICHAR * DIA_MS || !llega(j.clausula)) continue;
     const p14 = evaluarRobo(j, proy)?.proyeccion?.[14] ?? null;
     candidatos.push({
       j,
