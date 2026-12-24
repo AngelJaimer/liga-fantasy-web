@@ -1,17 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { useMemo, useState } from "react";
+import Campo, { CONTROL } from "@/components/Campo";
 import Dato from "@/components/Dato";
 import DatoProyeccion from "@/components/DatoProyeccion";
+import EstadoLiga from "@/components/EstadoLiga";
 import HistoricoValor from "@/components/HistoricoValor";
-import { colorCambio, eur, fechaHora, pct } from "@/lib/formato";
-import {
-  ClaveIncorrecta,
-  LIGA_API_URL,
-  cargarLiga,
-  cargarProyecciones,
-  type DatosVivos,
-} from "@/lib/ligaViva";
+import { ESTADOS, colorCambio, eur, fechaHora, pct } from "@/lib/formato";
+import { useLiga } from "@/lib/useLiga";
 import {
   abreEn,
   buscarRobos,
@@ -21,14 +17,9 @@ import {
   ventanaCerradaHasta,
   type Filtros,
   type Orden,
-  type Proyecciones,
   type Robo,
 } from "@/lib/robos";
 
-const CLAVE = "liga-fantasy-clave-lectura";
-const MI_EQUIPO = "liga-fantasy-mi-equipo";
-const REFRESCO_MS = 5 * 60_000;
-const DATOS_VIEJOS_MS = 2 * 3_600_000;
 const POR_PAGINA = 30;
 
 const prob = (n: number | null) => {
@@ -37,17 +28,6 @@ const prob = (n: number | null) => {
   const v = Math.round(n * 100);
   return v < 1 ? "<1%" : v > 99 ? ">99%" : `${v}%`;
 };
-const CONTROL =
-  "w-full rounded-md border border-neutral-700 bg-neutral-950 px-2 py-2 text-sm text-neutral-100 outline-none focus:border-emerald-500";
-
-function Campo({ titulo, children }: { titulo: string; children: ReactNode }) {
-  return (
-    <label className="block space-y-1">
-      <span className="text-xs text-neutral-400">{titulo}</span>
-      {children}
-    </label>
-  );
-}
 
 function Detalle({ r }: { r: Robo }) {
   return (
@@ -121,13 +101,6 @@ function TarjetaRobo({ r, dueno, ahora }: { r: Robo; dueno: string; ahora: numbe
   );
 }
 
-const ESTADOS: Record<string, string> = {
-  injured: "Lesionado",
-  doubtful: "Duda",
-  suspended: "Sancionado",
-  out_of_league: "Fuera de LaLiga",
-};
-
 type Pestana = "robos" | "cuenta" | "tabla";
 const PESTANAS: [Pestana, string][] = [
   ["robos", "Buscar robos"],
@@ -135,45 +108,12 @@ const PESTANAS: [Pestana, string][] = [
   ["tabla", "Clasificación"],
 ];
 
-function PedirClave({ error, onClave }: { error: string | null; onClave: (c: string) => void }) {
-  const [valor, setValor] = useState("");
-  const enviar = (e: FormEvent) => {
-    e.preventDefault();
-    if (valor.trim()) onClave(valor.trim());
-  };
-  return (
-    <form
-      onSubmit={enviar}
-      className="max-w-sm space-y-3 rounded-lg border border-neutral-800 bg-neutral-900/40 p-4"
-    >
-      <Campo titulo="Clave de lectura (distinta de la contraseña de la web)">
-        <input
-          type="password"
-          value={valor}
-          onChange={(e) => setValor(e.target.value)}
-          autoComplete="off"
-          className={CONTROL}
-        />
-      </Campo>
-      {error && <p className="text-sm text-red-400">{error}</p>}
-      <button className="w-full rounded-md bg-emerald-600 px-4 py-2 text-sm font-semibold text-white">
-        Ver datos
-      </button>
-    </form>
-  );
-}
-
 export default function LigaPage() {
-  const [clave, setClave] = useState<string | null>(null);
-  const [datos, setDatos] = useState<DatosVivos | null>(null);
-  const [proy, setProy] = useState<Proyecciones | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [sinProyecciones, setSinProyecciones] = useState(false);
-  const [ahora, setAhora] = useState(0);
+  const liga = useLiga();
+  const { datos, proy, sinProyecciones, ahora, miEquipo } = liga;
   const [pestana, setPestana] = useState<Pestana>("robos");
   const [limite, setLimite] = useState(POR_PAGINA);
-  const [f, setF] = useState<Filtros>({
-    miEquipo: "",
+  const [f, setF] = useState<Omit<Filtros, "miEquipo">>({
     posicion: "",
     clausulaMax: null,
     probMin: 0,
@@ -181,47 +121,16 @@ export default function LigaPage() {
     orden: "prob",
   });
 
-  useEffect(() => {
-    // localStorage no existe durante el build estático: se lee ya montado.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setClave(localStorage.getItem(CLAVE));
-    setF((a) => ({ ...a, miEquipo: localStorage.getItem(MI_EQUIPO) ?? "" }));
-    setAhora(Date.now());
-    const reloj = setInterval(() => setAhora(Date.now()), 30_000);
-    cargarProyecciones().then(setProy, () => setSinProyecciones(true));
-    return () => clearInterval(reloj);
-  }, []);
-
-  const cargar = useCallback(async (c: string) => {
-    try {
-      setDatos(await cargarLiga(c));
-      setError(null);
-    } catch (e) {
-      if (e instanceof ClaveIncorrecta) {
-        localStorage.removeItem(CLAVE);
-        setClave(null);
-        setDatos(null);
-      }
-      setError(e instanceof Error ? e.message : "Error desconocido");
-    }
-  }, []);
-
-  useEffect(() => {
-    if (!clave || !LIGA_API_URL) return;
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    cargar(clave);
-    const id = setInterval(() => cargar(clave), REFRESCO_MS);
-    return () => clearInterval(id);
-  }, [clave, cargar]);
-
   const cambiar = (cambio: Partial<Filtros>) => {
-    if (cambio.miEquipo !== undefined) localStorage.setItem(MI_EQUIPO, cambio.miEquipo);
     setLimite(POR_PAGINA);
     setF((a) => ({ ...a, ...cambio }));
   };
 
   const duenos = useMemo(() => new Map(datos?.equipos.map((e) => [e.id, e.nombre])), [datos]);
-  const robos = useMemo(() => (datos ? buscarRobos(datos, proy, f, ahora) : []), [datos, proy, f, ahora]);
+  const robos = useMemo(
+    () => (datos ? buscarRobos(datos, proy, { ...f, miEquipo }, ahora) : []),
+    [datos, proy, f, miEquipo, ahora]
+  );
   const bloqueados = useMemo(() => (datos ? cuentaAtras(datos, ahora) : []), [datos, ahora]);
   const cerrada = datos ? ventanaCerradaHasta(datos.semana, ahora) : null;
 
@@ -236,34 +145,7 @@ export default function LigaPage() {
         </p>
       </div>
 
-      {!LIGA_API_URL ? (
-        <p className="rounded-lg border border-amber-900 bg-amber-950/30 p-4 text-amber-200 text-sm">
-          Falta conectar esta página con LaLiga Fantasy.
-        </p>
-      ) : !clave ? (
-        <PedirClave
-          error={error}
-          onClave={(c) => {
-            localStorage.setItem(CLAVE, c);
-            setError(null);
-            setClave(c);
-          }}
-        />
-      ) : (
-        <>
-          {error && (
-            <p className="rounded-lg border border-red-900 bg-red-950/40 p-3 text-red-300 text-sm">
-              No se pudieron leer los datos: {error}
-            </p>
-          )}
-          {datos && ahora - Date.parse(datos.actualizadoEn) > DATOS_VIEJOS_MS && (
-            <p className="rounded-lg border border-amber-900 bg-amber-950/30 p-3 text-amber-200 text-sm">
-              Estos datos llevan más de 2 horas sin actualizarse.{datos.aviso && ` ${datos.aviso}`}
-            </p>
-          )}
-          {!datos && !error && <p className="text-neutral-500 text-sm">Cargando la liga…</p>}
-        </>
-      )}
+      <EstadoLiga liga={liga} />
 
       {datos && (
         <>
@@ -293,7 +175,7 @@ export default function LigaPage() {
             <div className="space-y-3">
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 rounded-lg border border-neutral-800 p-3">
                 <Campo titulo="Mi equipo">
-                  <select className={CONTROL} value={f.miEquipo} onChange={(e) => cambiar({ miEquipo: e.target.value })}>
+                  <select className={CONTROL} value={miEquipo} onChange={(e) => liga.elegirEquipo(e.target.value)}>
                     <option value="">Elige el tuyo</option>
                     {datos.equipos.map((e) => (
                       <option key={e.id} value={e.id}>{e.nombre}</option>

@@ -6,10 +6,12 @@ import {
   RUTAS,
   canjearCodigo,
   crearLogin,
+  equipoPropio,
   extraerCodigo,
   jornadasCerradas,
   leer,
   normalizarClasificacion,
+  normalizarDinero,
   normalizarJornada,
   normalizarLigas,
   normalizarMaestro,
@@ -19,7 +21,7 @@ import {
   renovar,
   type Bases,
   type DatosLiga,
-  type EnMercado,
+  type MiEquipo,
   type FichaMaestra,
   type JugadorLiga,
   type LoginPendiente,
@@ -156,14 +158,18 @@ export class Liga extends DurableObject<Env> {
 
     const maestro = await this.maestro();
     const semana = normalizarSemana(await leer(this.bases, RUTAS.semana, null));
-    const equipos = normalizarClasificacion(await this.leerConSesion(RUTAS.clasificacion(liga.id)));
+    const clasificacion = await this.leerConSesion(RUTAS.clasificacion(liga.id));
+    const equipos = normalizarClasificacion(clasificacion);
     const jugadores: JugadorLiga[] = [];
     for (const equipo of equipos) {
       await scheduler.wait(PAUSA_ENTRE_PLANTILLAS);
       const plantilla = await this.leerConSesion(RUTAS.plantilla(liga.id, equipo.id));
       jugadores.push(...normalizarPlantilla(plantilla, equipo.id, maestro));
     }
-    const mercado = await this.leerMercado(liga.id, maestro);
+    const mercado = await this.opcional("el mercado", async () =>
+      normalizarMercado(await this.leerConSesion(RUTAS.mercado(liga.id)), maestro)
+    );
+    const miEquipo = await this.leerMiEquipo(clasificacion);
     const jornadas = semana ? await this.leerJornadas(liga.id, semana) : null;
     // Si han elegido otra liga (o desconectado) mientras tanto, esto ya no vale.
     if (this.kv.get<LigaElegida>("liga")?.id !== liga.id) return null;
@@ -175,6 +181,7 @@ export class Liga extends DurableObject<Env> {
       equipos,
       jugadores,
       mercado,
+      miEquipo,
     };
     this.kv.put("datos", datos);
     if (jornadas) this.kv.put("jornadas", jornadas);
@@ -182,19 +189,27 @@ export class Liga extends DurableObject<Env> {
     return null;
   }
 
-  /** El mercado es un extra: si falla, no debe tumbar plantillas y cláusulas. */
-  private async leerMercado(
-    ligaId: string,
-    maestro: Record<string, FichaMaestra>
-  ): Promise<EnMercado[] | null> {
+  /** Para lo que es un extra: si falla, no debe tumbar plantillas y cláusulas. */
+  private async opcional<T>(que: string, leerlo: () => Promise<T>): Promise<T | null> {
     try {
-      return normalizarMercado(await this.leerConSesion(RUTAS.mercado(ligaId)), maestro);
+      return await leerlo();
     } catch (e) {
       // Un bloqueo o una sesión caducada sí tienen que parar todo.
       if (e instanceof ErrorLaLiga && [403, 409, 429].includes(e.status)) throw e;
-      console.warn("No se pudo leer el mercado:", e instanceof Error ? e.message : e);
+      console.warn(`No se pudo leer ${que}:`, e instanceof Error ? e.message : e);
       return null;
     }
+  }
+
+  private async leerMiEquipo(clasificacion: unknown): Promise<MiEquipo | null> {
+    const id = await this.opcional("el usuario", async () =>
+      equipoPropio(clasificacion, await this.leerConSesion(RUTAS.yo))
+    );
+    if (!id) return null;
+    const disponible = await this.opcional("el saldo", async () =>
+      normalizarDinero(await this.leerConSesion(RUTAS.dinero(id)))
+    );
+    return { id, disponible };
   }
 
   /** Lee la última jornada cerrada siempre, y las demás una vez al día. */
@@ -205,13 +220,10 @@ export class Liga extends DurableObject<Env> {
       const previa = jornadas[n];
       if (n < cerradas && previa && Date.now() - previa.leidaEn < RELEER_JORNADA) continue;
       await scheduler.wait(PAUSA_ENTRE_PLANTILLAS);
-      try {
-        const filas = normalizarJornada(await this.leerConSesion(RUTAS.jornada(ligaId, n)));
-        if (filas) jornadas[n] = { leidaEn: Date.now(), filas };
-      } catch (e) {
-        if (e instanceof ErrorLaLiga && [403, 409, 429].includes(e.status)) throw e;
-        console.warn(`No se pudo leer la jornada ${n}:`, e instanceof Error ? e.message : e);
-      }
+      const filas = await this.opcional(`la jornada ${n}`, async () =>
+        normalizarJornada(await this.leerConSesion(RUTAS.jornada(ligaId, n)))
+      );
+      if (filas) jornadas[n] = { leidaEn: Date.now(), filas };
     }
     return jornadas;
   }

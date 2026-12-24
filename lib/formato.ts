@@ -18,3 +18,10 @@ export const fechaHora = (ms: number) =>
     hour: "2-digit",
     minute: "2-digit",
   });
+
+export const ESTADOS: Record<string, string> = {
+  injured: "Lesionado",
+  doubtful: "Duda",
+  suspended: "Sancionado",
+  out_of_league: "Fuera de LaLiga",
+};

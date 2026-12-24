@@ -24,6 +24,8 @@ function rutas(ruta) {
     [`${C}/players`]: [
       { id: "10", nickname: "Lamine", positionId: "4", teamId: "4", points: 90, averagePoints: 7.5, playerStatus: "ok" },
     ],
+    "/api/v4/user/me": { id: "u2" },
+    [`${C}/teams/T2/money`]: { teamMoney: 5000, teamInvestment: 1200 },
     [`${C}/leagues`]: [{ id: "L1", name: "Los amigos" }],
     [`${C}/leagues/L1/standing`]: [
       { id: "T1", manager: "Ana", points: 40, position: 1 },
@@ -162,6 +164,7 @@ test("elige liga, renueva el token y publica los datos", async () => {
   const d = JSON.parse(texto);
   assert.deepEqual(d.equipos.map((e) => [e.id, e.nombre, e.puntos]), [["T1", "Ana", 40], ["T2", "Beto", 35]]);
   assert.deepEqual(d.jugadores.map((j) => j.id), ["10", "11"]); // sin el entrenador
+  assert.deepEqual(d.miEquipo, { id: "T2", disponible: 3800 });
   assert.equal(d.jugadores[0].club, "FC Barcelona");
   assert.equal(d.jugadores[0].bloqueadaHasta, "2098-12-31T23:00:00.000Z");
   assert.equal(d.jugadores[1].blindadoHasta, "2099-02-01T00:00:00.000Z");
@@ -188,7 +191,14 @@ test("los premios salen de las jornadas y no se releen todas cada vez", async ()
   assert.deepEqual(p.equipos.map((e) => [e.nombre, e.total]), [["Ana", 42], ["Beto", 32]]);
   const antes = falso.peticiones;
   assert.equal((await admin("actualizar")).status, 200);
-  assert.ok(falso.peticiones - antes < 10);
+  assert.ok(falso.peticiones - antes < 12);
+});
+
+test("si falla el saldo, se sigue sabiendo cuál es mi equipo", async () => {
+  falso.romper = { ruta: `${C}/teams/T2/money`, status: 500 };
+  assert.equal((await admin("actualizar")).status, 200);
+  assert.deepEqual((await (await liga()).json()).miEquipo, { id: "T2", disponible: null });
+  falso.romper = null;
 });
 
 test("si solo falla el mercado, lo demás se actualiza igual", async () => {

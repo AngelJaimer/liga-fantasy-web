@@ -27,7 +27,7 @@ const p: Proyecciones = {
   jugadores: { sube: tendencia([9e6, 10e6]), baja: tendencia([11e6, 10e6]) },
 };
 const filtros: Filtros = { miEquipo: "T1", posicion: "", clausulaMax: null, probMin: 0, abreEnDias: null, orden: "prob" };
-const datos = (jugadores: JugadorLiga[]): DatosLiga => ({ liga: "", actualizadoEn: "", semana: null, equipos: [], jugadores, mercado: null });
+const datos = (jugadores: JugadorLiga[]): DatosLiga => ({ liga: "", actualizadoEn: "", semana: null, equipos: [], jugadores, mercado: null, miEquipo: null });
 
 test("la probabilidad sale de los casos parecidos", () => {
   const sube = evaluarRobo(jugador("sube", { clausula: 15e6 }), p)!;
