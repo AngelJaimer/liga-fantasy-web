@@ -1,6 +1,7 @@
+import { useState } from "react";
 import type { DatosVivos } from "@/lib/ligaViva";
 import { eur, fechaHora } from "@/lib/formato";
-import { saldoProbable, type Desglose, type Partida } from "@/worker/src/saldos";
+import { saldoConFrecuencia, saldoProbable, type Desglose, type Habitos, type Partida, type SaldoRival } from "@/worker/src/saldos";
 
 // El `|| 0` evita el «-0 M€».
 const millones = (n: number) =>
@@ -8,6 +9,38 @@ const millones = (n: number) =>
 
 /** Con un rango más ancho, que el saldo real caiga dentro no demuestra nada. */
 const RANGO_FIABLE = 30e6;
+
+/** Con un fallo mayor en el equipo propio, los hábitos no se eligen solos. */
+const FALLO_ADMISIBLE = 15e6;
+
+type Modelo = "tu" | "habitos" | "criterio";
+const MODELOS: [Modelo, string, string][] = [
+  ["tu", "Como tú", "Supone que todos subieron cláusulas en la misma proporción que tú. Con tu equipo acierta siempre, porque sale de él."],
+  ["habitos", "Por hábitos", "Mira cuántas cláusulas ha subido cada uno en los jugadores que tiene, y lo aplica a los que vendió."],
+  ["criterio", "A mi criterio", "Eliges tú cuánto sube cláusulas cada rival. Los que no toques van por sus hábitos."],
+];
+const CRITERIOS: [string, number][] = [["Casi siempre", 0.95], ["A menudo", 0.7], ["A veces", 0.4], ["Casi nunca", 0.1]];
+
+const CLAVE_MODELO = "liga-fantasy-modelo-saldos";
+const CLAVE_CRITERIOS = "liga-fantasy-criterio-saldos";
+
+// Solo se llama en el navegador: sin datos de la liga, esta pantalla no se pinta.
+function leerGuardado<T>(clave: string): T | null {
+  try {
+    return JSON.parse(localStorage.getItem(clave) ?? "null");
+  } catch {
+    return null;
+  }
+}
+
+function Perfil({ h }: { h: Habitos }) {
+  const partes = [
+    h.conMotivo > 0 && `Ha subido ${h.subidos} de ${h.conMotivo} cláusulas que tenía motivo para subir`,
+    h.sobreprecio !== null &&
+      `ficha de LaLiga un ${Math.abs(h.sobreprecio * 100).toLocaleString("es-ES", { maximumFractionDigits: 1 })} % por ${h.sobreprecio < 0 ? "debajo" : "encima"} del valor`,
+  ].filter(Boolean);
+  return partes.length > 0 && <p className="text-xs text-neutral-400 first-letter:uppercase">{partes.join(" · ")}.</p>;
+}
 
 function Cuentas({ d, partida }: { d: Desglose; partida?: Partida | null }) {
   const filas: [string, string][] = [
@@ -47,6 +80,11 @@ function Lista({ titulo, color, nombres }: { titulo: string; color: string; nomb
 
 export default function SaldosRivales({ datos, miEquipo }: { datos: DatosVivos; miEquipo: string }) {
   const { saldos } = datos;
+  const [guardado, setModelo] = useState(() => leerGuardado<Modelo>(CLAVE_MODELO));
+  const [criterios, setCriterios] = useState(() => leerGuardado<Record<string, number>>(CLAVE_CRITERIOS) ?? {});
+  const propio = saldos?.sinPartida?.porHabitos ?? null;
+  const fallo = propio === null || !saldos?.control ? null : Math.abs(propio - saldos.control.real);
+  const modelo = guardado ?? (fallo !== null && fallo <= FALLO_ADMISIBLE ? "habitos" : "tu");
   if (!saldos) {
     return (
       <p className="text-sm text-neutral-400">
@@ -68,15 +106,21 @@ export default function SaldosRivales({ datos, miEquipo }: { datos: DatosVivos; 
     .sort((a, b) => b.clausula! - a.clausula!);
   const rivales = saldos.equipos.filter((e) => e.equipoId !== miEquipo).sort((a, b) => b.max - a.max);
   const { control, clausulas } = saldos;
-  const prueba = saldos.pruebaDesbloqueo;
-  const probable = (r: (typeof rivales)[number]) => {
-    if (prueba?.sirve && r.desbloqueo !== undefined) {
-      const cifra = Math.min(r.max, Math.max(r.min, r.desbloqueo));
-      return `Lo más probable, unos ${millones(cifra)}, por lo que valían sus jugadores al desbloquearse. `;
-    }
-    return saldos.tendencia != null && r.suelo !== undefined
-      ? `Lo más probable, unos ${millones(saldoProbable(r, saldos.tendencia))}, si sube cláusulas como tú. `
-      : "";
+  const probable = (r: SaldoRival) => {
+    if (modelo === "tu") return saldos.tendencia == null ? null : saldoProbable(r, saldos.tendencia);
+    const frecuencia = (modelo === "criterio" ? criterios[r.equipoId] : undefined) ?? r.habitos?.frecuencia;
+    return frecuencia == null ? null : saldoConFrecuencia(r, frecuencia);
+  };
+  const cambiarModelo = (m: Modelo) => {
+    localStorage.setItem(CLAVE_MODELO, JSON.stringify(m));
+    setModelo(m);
+  };
+  const cambiarCriterio = (id: string, valor: string) => {
+    const nuevos = { ...criterios };
+    if (valor) nuevos[id] = Number(valor);
+    else delete nuevos[id];
+    localStorage.setItem(CLAVE_CRITERIOS, JSON.stringify(nuevos));
+    setCriterios(nuevos);
   };
   const ancho = control ? control.max - control.min : 0;
   const dentro = control && control.real >= control.min && control.real <= control.max;
@@ -125,26 +169,35 @@ export default function SaldosRivales({ datos, miEquipo }: { datos: DatosVivos; 
             {millones(saldos.sinPartida.max)}.
           </p>
         )}
-        {prueba && control && (
-          <p>
-            Por el valor al desbloquearse saldrías con {millones(prueba.estimado)}; si toda venta dudosa fuera una
-            subida, con {millones(prueba.contandoTodas)}. Tienes {millones(control.real)}:{" "}
-            {prueba.sirve ? (
-              <span className="text-emerald-400">se usa con los rivales</span>
-            ) : (
-              <span className="text-amber-300">no acierta bastante, así que no se usa con los rivales</span>
-            )}
-            .
-            {saldos.dudosas &&
-              ` Ventas dudosas en la liga: ${saldos.dudosas.subida} parecen subidas, ${saldos.dudosas.oferta} ofertas y ${saldos.dudosas.sinDato} no se sabe.`}
-          </p>
-        )}
         {!!saldos.sinContar?.length && (
           <p className="text-amber-300">
             Hay movimientos de dinero que no se están contando (tipos {saldos.sinContar.join(", ")}).
           </p>
         )}
         {control?.desglose && <Cuentas d={control.desglose} partida={control.partida} />}
+      </div>
+      <div className="space-y-2 rounded-lg border border-neutral-800 p-3 text-sm text-neutral-300">
+        <p className="font-medium">Modelo para «lo más probable»</p>
+        <div className="flex flex-wrap gap-2">
+          {MODELOS.map(([id, nombre]) => (
+            <button
+              key={id}
+              type="button"
+              aria-pressed={modelo === id}
+              onClick={() => cambiarModelo(id)}
+              className={`rounded-md px-3 py-2 ${modelo === id ? "bg-emerald-600 text-white font-semibold" : "bg-neutral-900"}`}
+            >
+              {nombre}
+            </button>
+          ))}
+        </div>
+        <p className="text-neutral-400">{MODELOS.find(([id]) => id === modelo)![2]} El rango no cambia.</p>
+        {fallo !== null && (
+          <p>
+            Por hábitos, tu equipo saldría con {millones(propio!)} y tienes {millones(control!.real)}:{" "}
+            <span className={fallo <= FALLO_ADMISIBLE ? "text-emerald-400" : "text-amber-300"}>falla por {millones(fallo)}</span>.
+          </p>
+        )}
       </div>
       {!miEquipo && (
         <p className="text-sm text-amber-300">Elige tu equipo en «Buscar robos» para ver quién puede pagar tus cláusulas.</p>
@@ -163,10 +216,26 @@ export default function SaldosRivales({ datos, miEquipo }: { datos: DatosVivos; 
             ) : (
               r.max - r.min > RANGO_FIABLE && (
                 <p className="text-xs text-amber-300">
-                  {probable(r)}
+                  {probable(r) !== null && `Lo más probable, unos ${millones(probable(r)!)}. `}
                   Muy aproximado: falta un saldo real de partida.
                 </p>
               )
+            )}
+            {r.habitos && <Perfil h={r.habitos} />}
+            {modelo === "criterio" && !r.partida && (
+              <label className="flex items-center gap-2 text-sm text-neutral-300">
+                Sube cláusulas
+                <select
+                  className="rounded-md border border-neutral-700 bg-neutral-900 px-2 py-1"
+                  value={criterios[r.equipoId] ?? ""}
+                  onChange={(e) => cambiarCriterio(r.equipoId, e.target.value)}
+                >
+                  <option value="">Según sus hábitos</option>
+                  {CRITERIOS.map(([nombre, valor]) => (
+                    <option key={nombre} value={valor}>{nombre}</option>
+                  ))}
+                </select>
+              </label>
             )}
             {miEquipo && (
               <>

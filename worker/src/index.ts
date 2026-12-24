@@ -3,7 +3,7 @@ import type { Proyecciones } from "../../lib/robos.ts";
 import { PAGINA_ADMIN } from "./admin.ts";
 import { ANTELACION, aperturas, buscarChat, enviar, mensajeRobos, robosListos, type Telegram } from "./alertas.ts";
 import { calcularPremios, type Premios } from "./premios.ts";
-import { detectarSubidas, estimarSaldos, medirTendencia, ponerClausulas, ponerValores, probarDesbloqueo, type Jornada, type Movimiento, type Partida, type Saldos, type Subida, type ValoresDiarios } from "./saldos.ts";
+import { detectarSubidas, estimarSaldos, medirTendencia, ponerClausulas, ponerValores, saldoConFrecuencia, type Jornada, type Movimiento, type Partida, type Saldos, type Subida, type ValoresDiarios } from "./saldos.ts";
 import {
   ErrorLaLiga,
   RUTAS,
@@ -426,11 +426,15 @@ export class Liga extends DurableObject<Env> {
 
   private saldos(base: Parameters<typeof estimarSaldos>[0], partidas: Record<string, Partida>): Saldos {
     const libre = estimarSaldos(base);
+    const frecuencia = libre.control?.habitos?.frecuencia;
     return {
       ...estimarSaldos({ ...base, partidas }),
       tendencia: medirTendencia(libre),
-      sinPartida: libre.control && { min: libre.control.min, max: libre.control.max },
-      pruebaDesbloqueo: probarDesbloqueo(libre),
+      sinPartida: libre.control && {
+        min: libre.control.min,
+        max: libre.control.max,
+        porHabitos: frecuencia == null ? null : saldoConFrecuencia(libre.control, frecuencia),
+      },
     };
   }
 

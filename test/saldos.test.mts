@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { detectarSubidas, estimarSaldos, medirTendencia, ponerClausulas, ponerValores, probarDesbloqueo, saldoProbable, type Movimiento } from "../worker/src/saldos.ts";
+import { detectarSubidas, estimarSaldos, medirTendencia, ponerClausulas, ponerValores, saldoConFrecuencia, saldoProbable, type Movimiento } from "../worker/src/saldos.ts";
 
 const T0 = Date.parse("2026-08-01T00:00:00Z");
 const DIA = 86_400_000;
@@ -147,23 +147,28 @@ test("la tendencia dice dónde cae el saldo real propio dentro del rango", () =>
   assert.equal(medirTendencia(estimar([])), null);
 });
 
-test("una venta dudosa solo es subida si valía más que su cláusula al desbloquearse", () => {
-  const serie = (libre: number) => ({ desde: "2026-08-01", valores: { p: Array.from({ length: 30 }, (_, i) => (i < 14 ? 30_000 : libre)) } });
-  const con = (libre: number, saldo: number) => {
-    // Fichado por 30 M el día 1, libre el 15, vendido por algo más de 50 el 20.
-    const movs = ponerValores([mov(31, 1, "ua", 30 * M, "p"), mov(1, 20, "ub", 50_000_100, "p", "ua")], serie(libre));
-    return estimar(movs, { propio: { equipoId: "A", saldo } });
-  };
-  const sube = con(45_000, 112 * M);
-  const oferta = con(25_000, 122 * M);
-  assert.deepEqual([sube.dudosas, oferta.dudosas], [{ subida: 1, oferta: 0, sinDato: 0 }, { subida: 0, oferta: 1, sinDato: 0 }]);
-  // 100 − 30 + 50, más la mitad de las diarias; menos 10 de subida solo si había motivo.
-  assert.deepEqual([sube, oferta].map((r) => Math.round(r.control!.desbloqueo! / M)), [112, 122]);
-  assert.deepEqual([sube.control!.min, sube.control!.max], [oferta.control!.min, oferta.control!.max]); // el rango no cambia
-  assert.equal(probarDesbloqueo(oferta)!.sirve, true);
-  assert.equal(probarDesbloqueo(sube)!.sirve, false); // acierta, pero no más que contarlas todas
-  assert.equal(probarDesbloqueo(con(25_000, 90 * M))!.sirve, false);
-  assert.equal(probarDesbloqueo(estimar([])), null);
+test("los hábitos se miden con los jugadores que tenían motivo para una subida", () => {
+  const plano = (inicio: number, libre: number) => Array.from({ length: 40 }, (_, i) => (i < 12 ? inicio : libre));
+  const v = { desde: "2026-08-01", valores: { a: plano(10_000, 20_000), b: plano(10_000, 20_000), c: plano(10_000, 5_000), d: plano(10_000, 20_000), e: plano(10_000, 20_000) } };
+  const movs = ponerValores([
+    mov(31, 1, "ua", 11 * M, "a"), mov(31, 1, "ua", 11 * M, "b"), mov(31, 1, "ua", 11 * M, "c"),
+    mov(31, 1, "ub", 10 * M, "d"), mov(31, 30, "ub", 20 * M, "e"),
+  ], v);
+  const j = (id: string, equipoId: string, clausula: number) => ({ id, equipoId, clausula: clausula * M });
+  // c no corría peligro y e sigue bloqueado: ninguno cuenta.
+  const r = estimar(movs, { jugadores: [j("a", "A", 21), j("b", "A", 22), j("c", "A", 11), j("d", "B", 10), j("e", "B", 20)] });
+  const [a, b] = r.equipos.map((e) => e.habitos!);
+  assert.deepEqual([a.subidos, a.conMotivo, b.subidos, b.conMotivo], [2, 2, 0, 1]);
+  assert.ok(Math.abs(a.sobreprecio! - 0.1) < 1e-9 && Math.abs(b.sobreprecio!) < 1e-9);
+  // Media de la liga, 2 de 3, con peso de 4 jugadores.
+  assert.ok(Math.abs(a.frecuencia! - (2 + 8 / 3) / 6) < 1e-9 && Math.abs(b.frecuencia! - 8 / 3 / 5) < 1e-9);
+  assert.equal(estimar([]).equipos[0].habitos!.frecuencia, null);
+});
+
+test("el saldo por frecuencia reparte solo lo dudoso y no sale del rango", () => {
+  const e = { min: 50 * M, max: 100 * M, desglose: { subidas: [10 * M, 50 * M] as [number, number], diarias: 10 * M } };
+  assert.deepEqual([0, 0.5, 1].map((f) => saldoConFrecuencia(e, f) / M), [95, 75, 55]);
+  assert.equal(saldoConFrecuencia({ ...e, min: 60 * M }, 1), 60 * M);
 });
 
 test("el valor al desbloquearse se añade aunque ya se supiera el del fichaje", () => {
