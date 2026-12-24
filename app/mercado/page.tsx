@@ -11,6 +11,15 @@ import type { MercadoPublico } from "@/worker/src/laliga";
 
 const REFRESCO_MS = 5 * 60_000;
 
+type Vendedor = "laliga" | "managers" | "todos";
+const VENDEDORES: [Vendedor, string][] = [
+  ["laliga", "LaLiga"],
+  ["managers", "Mánagers"],
+  ["todos", "Todos"],
+];
+const vendidoPor = (o: Oferta, v: Vendedor) =>
+  v === "todos" || o.jugador.deManager === (v === "managers");
+
 function TarjetaOferta({ o, ahora }: { o: Oferta; ahora: number }) {
   const [abierto, setAbierto] = useState(false);
   const j = o.jugador;
@@ -62,6 +71,7 @@ export default function MercadoPage() {
   const [proy, setProy] = useState<Proyecciones | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [ahora, setAhora] = useState(0);
+  const [vendedor, setVendedor] = useState<Vendedor>("laliga");
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
@@ -90,6 +100,7 @@ export default function MercadoPage() {
     () => (mercado ? evaluarMercado(mercado.jugadores, proy, ahora) : []),
     [mercado, proy, ahora]
   );
+  const visibles = ofertas.filter((o) => vendidoPor(o, vendedor));
 
   return (
     <div className="space-y-5">
@@ -126,8 +137,33 @@ export default function MercadoPage() {
           media hora en aparecer.
         </p>
       )}
+      {ofertas.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Quién vende">
+          <span className="text-sm text-neutral-400 mr-1">Vende:</span>
+          {VENDEDORES.map(([id, nombre]) => (
+            <button
+              key={id}
+              type="button"
+              aria-pressed={vendedor === id}
+              onClick={() => setVendedor(id)}
+              className={`rounded-md px-3 py-2 text-sm ${
+                vendedor === id ? "bg-emerald-600 text-white font-semibold" : "bg-neutral-900 text-neutral-300"
+              }`}
+            >
+              {nombre} ({ofertas.filter((o) => vendidoPor(o, id)).length})
+            </button>
+          ))}
+        </div>
+      )}
+      {ofertas.length > 0 && visibles.length === 0 && (
+        <p className="text-sm text-neutral-500">
+          {vendedor === "laliga"
+            ? "LaLiga no vende a nadie ahora mismo."
+            : "Ningún mánager vende a nadie ahora mismo."}
+        </p>
+      )}
       <div className="space-y-3">
-        {ofertas.map((o) => (
+        {visibles.map((o) => (
           <TarjetaOferta key={o.jugador.id} o={o} ahora={ahora} />
         ))}
       </div>
