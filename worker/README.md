@@ -1,0 +1,61 @@
+# Worker de LaLiga Fantasy
+
+Guarda la sesión de LaLiga Fantasy y sirve los datos de la liga a `/liga`. Solo
+hace lecturas. La sesión nunca sale del Worker.
+
+## Puesta en marcha
+
+Hace falta una cuenta de Cloudflare y Node 22.19 o posterior. Desde esta carpeta:
+
+```bash
+npm install
+```
+
+```bash
+npx wrangler login
+```
+
+```bash
+npx wrangler deploy
+```
+
+El último comando imprime la URL del Worker (`https://liga-fantasy-api.….workers.dev`).
+
+Ahora crea dos claves distintas, de al menos 16 caracteres (por ejemplo con
+`openssl rand -hex 16`), y guárdalas en tu gestor de contraseñas:
+
+- `ADMIN_KEY`: para conectar la cuenta. Solo tuya.
+- `READ_KEY`: para ver `/liga`. Quien la tenga ve lo mismo que tú, incluidos los
+  posibles robos. No reutilices la contraseña de la web: su hash es público.
+
+```bash
+npx wrangler secret put ADMIN_KEY
+```
+
+```bash
+npx wrangler secret put READ_KEY
+```
+
+Después:
+
+1. Abre `<URL del Worker>/admin` en Chrome de escritorio, entra con `ADMIN_KEY` y
+   sigue los pasos para conectar la cuenta y elegir la liga.
+2. En GitHub, crea la variable de repositorio `LIGA_API_URL` con la URL del Worker
+   (Settings → Secrets and variables → Actions → Variables) y vuelve a lanzar el
+   workflow de publicación.
+
+## Qué pasa cuando algo falla
+
+- **La sesión caduca:** `/admin` lo dice y hay que volver a entrar. Se renueva sola
+  mientras LaLiga lo permita (otro proyecto calcula unos 90 días).
+- **LaLiga responde 403 o 429:** el Worker deja de llamar durante 6 horas.
+- **Falla una lectura:** se conservan los últimos datos completos, y la web avisa si
+  tienen más de 2 horas.
+
+## Pruebas
+
+```bash
+npm test
+```
+
+Arranca el Worker en local contra una LaLiga falsa. No toca la cuenta real.

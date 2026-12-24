@@ -1,0 +1,136 @@
+#!/usr/bin/env node
+/**
+ * Genera public/proyecciones.json: el valor reciente de cada jugador y un
+ * modelo empírico de cómo evoluciona el valor según su último cambio diario.
+ *
+ * No es una predicción oficial. Se agrupan todos los casos de la temporada por
+ * su cambio diario (en 8 grupos iguales) y se mira qué pasó después: hasta dónde
+ * llegó el valor en 14 y 30 días. La probabilidad de recuperar una cláusula es
+ * la fracción de casos parecidos cuyo valor alcanzó ese múltiplo.
+ */
+import { writeFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { descargarHistoricos } from "./historico-laliga.mjs";
+
+const SALIDA = path.join(path.dirname(fileURLToPath(import.meta.url)), "../public/proyecciones.json");
+const HORIZONTES = [14, 30];
+const GRUPOS = 8;
+// Por debajo de 1M manda el suelo de precio del juego y la tendencia no dice nada.
+const VALOR_MINIMO = 1_000_000;
+const DIAS_VALIDACION = 15;
+const DIAS_GRAFICO = 31;
+
+const dia = (fecha) => Math.round(Date.parse(fecha) / 86_400_000);
+const redondear = (n) => Math.round(n * 10_000) / 10_000;
+
+function cuantil(ordenados, p) {
+  return ordenados[Math.min(ordenados.length - 1, Math.floor(p * ordenados.length))];
+}
+
+function casos(historicos, horizonte) {
+  const salida = [];
+  for (const { valores } of historicos) {
+    for (let i = 1; i + horizonte < valores.length; i++) {
+      const v = valores[i].valor;
+      if (v < VALOR_MINIMO) continue;
+      if (dia(valores[i + horizonte].fecha) - dia(valores[i - 1].fecha) !== horizonte + 1) continue;
+      let max = 0;
+      for (let k = 1; k <= horizonte; k++) max = Math.max(max, valores[i + k].valor);
+      salida.push({
+        dia: dia(valores[i].fecha),
+        cambio: v / valores[i - 1].valor - 1,
+        max: max / v,
+        final: valores[i + horizonte].valor / v,
+      });
+    }
+  }
+  return salida;
+}
+
+function grupoDe(bordes, cambio) {
+  const i = bordes.findIndex((b) => cambio < b);
+  return i === -1 ? bordes.length : i;
+}
+
+function entrenar(muestra) {
+  const cambios = muestra.map((c) => c.cambio).sort((a, b) => a - b);
+  const bordes = Array.from({ length: GRUPOS - 1 }, (_, i) => cuantil(cambios, (i + 1) / GRUPOS));
+  const grupos = Array.from({ length: GRUPOS }, () => []);
+  for (const c of muestra) grupos[grupoDe(bordes, c.cambio)].push(c);
+  return {
+    bordes,
+    grupos: grupos.map((g) => {
+      const max = g.map((c) => c.max).sort((a, b) => a - b);
+      const final = g.map((c) => c.final).sort((a, b) => a - b);
+      return {
+        casos: g.length,
+        mediana: g.length ? redondear(cuantil(final, 0.5)) : 1,
+        // Percentiles 0..100 del máximo alcanzado, como múltiplo del valor inicial.
+        maximos: g.length
+          ? Array.from({ length: 101 }, (_, p) => redondear(cuantil(max, p / 100)))
+          : [],
+      };
+    }),
+  };
+}
+
+/** Entrena con lo antiguo y mide el error (Brier, menos es mejor) en lo reciente. */
+function validar(muestra, horizonte) {
+  const ultimo = muestra.reduce((m, c) => Math.max(m, c.dia), 0);
+  const inicioPrueba = ultimo - DIAS_VALIDACION + 1;
+  const pasado = muestra.filter((c) => c.dia + horizonte < inicioPrueba);
+  const prueba = muestra.filter((c) => c.dia >= inicioPrueba);
+  if (pasado.length < 1000 || prueba.length < 100) return null;
+  const modelo = entrenar(pasado);
+  const objetivo = 1.1;
+  const base = pasado.filter((c) => c.max >= objetivo).length / pasado.length;
+  let error = 0;
+  let errorBase = 0;
+  for (const c of prueba) {
+    const { maximos } = modelo.grupos[grupoDe(modelo.bordes, c.cambio)];
+    const p = maximos.filter((m) => m >= objetivo).length / maximos.length;
+    const real = c.max >= objetivo ? 1 : 0;
+    error += (p - real) ** 2;
+    errorBase += (base - real) ** 2;
+  }
+  return {
+    casos: prueba.length,
+    brier: redondear(error / prueba.length),
+    brierSinModelo: redondear(errorBase / prueba.length),
+  };
+}
+
+const historicos = await descargarHistoricos((hechos, total) => {
+  if (hechos % 100 === 0) console.log(`  ${hechos}/${total}`);
+});
+
+const modelos = {};
+for (const h of HORIZONTES) {
+  const muestra = casos(historicos, h);
+  if (muestra.length < 5000) throw new Error(`Muy pocos casos a ${h} días: ${muestra.length}`);
+  modelos[h] = { ...entrenar(muestra), validacion: validar(muestra, h) };
+  console.log(`${h} días: ${muestra.length} casos, validación`, modelos[h].validacion);
+}
+
+const jugadores = {};
+for (const { id, valores } of historicos) {
+  let max = valores[0];
+  let min = valores[0];
+  for (const v of valores) {
+    if (v.valor > max.valor) max = v;
+    if (v.valor < min.valor) min = v;
+  }
+  jugadores[id] = {
+    hasta: valores.at(-1).fecha,
+    valores: valores.slice(-DIAS_GRAFICO).map((v) => v.valor),
+    max: [max.valor, max.fecha],
+    min: [min.valor, min.fecha],
+  };
+}
+
+writeFileSync(
+  SALIDA,
+  JSON.stringify({ actualizadoEn: new Date().toISOString(), valorMinimo: VALOR_MINIMO, modelos, jugadores })
+);
+console.log(`Guardado: ${historicos.length} jugadores`);

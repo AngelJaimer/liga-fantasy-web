@@ -20,6 +20,11 @@
 # production
 /build
 
+# worker de Cloudflare
+/worker/node_modules
+/worker/.wrangler
+/worker/.dev.vars*
+
 # misc
 .DS_Store
 *.pem
