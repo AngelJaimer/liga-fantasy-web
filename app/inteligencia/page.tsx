@@ -176,9 +176,16 @@ export default function InteligenciaPage() {
           />
           <Seccion
             titulo="Puja por ellos"
-            explicacion="En el mercado ahora, a tu alcance y con previsión de subir de valor en 14 días."
-            vacio="Nada en el mercado que te puedas permitir y vaya a subir."
+            explicacion="Los vende LaLiga, están a tu alcance y se espera que suban de valor en 14 días."
+            vacio="LaLiga no vende a nadie que te puedas permitir y vaya a subir."
             consejos={ideas.pujar}
+            ahora={ahora}
+          />
+          <Seccion
+            titulo="Róbalos por la cláusula"
+            explicacion="Los vende otro mánager, tienen la cláusula abierta y en 7 días se espera que valgan más de lo que pagas."
+            vacio="Ningún jugador en venta por otro mánager sale rentable en 7 días."
+            consejos={ideas.robar}
             ahora={ahora}
           />
           <Seccion

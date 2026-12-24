@@ -63,6 +63,8 @@ export type Inteligencia = {
   clausulas: Consejo[];
   vender: Consejo[];
   pujar: Consejo[];
+  /** En venta por otro mánager y con la cláusula rentable a 7 días. */
+  robar: Consejo[];
   fichar: Consejo[];
   /** Lesionados, sancionados y dudas de tu plantilla. */
   bajas: Consejo[];
@@ -80,7 +82,7 @@ const NO_JUEGA = ["injured", "suspended", "out_of_league"];
 
 const millones = (n: number) =>
   `${(n / 1e6).toLocaleString("es-ES", { maximumFractionDigits: 1 })} M€`;
-const puntosTexto = (n: number) => n.toLocaleString("es-ES", { maximumFractionDigits: 1 });
+const decimal = (n: number) => n.toLocaleString("es-ES", { maximumFractionDigits: 1 });
 const porciento = (n: number) => `${Math.round(Math.abs(n) * 100)}%`;
 
 export function contextoDe(
@@ -115,7 +117,7 @@ function motivosRendimiento(c: Contexto) {
   const buenos: string[] = [];
   const malos: string[] = [];
   if (c.media !== null && c.ultimos5 !== null) {
-    const texto = `${puntosTexto(c.ultimos5)} puntos de media en las últimas 5 jornadas (temporada: ${puntosTexto(c.media)})`;
+    const texto = `${decimal(c.ultimos5)} puntos de media en las últimas 5 jornadas (temporada: ${decimal(c.media)})`;
     if (c.ultimos5 >= c.media + BAJON) buenos.push(`En racha: ${texto}`);
     if (c.ultimos5 <= c.media - BAJON) malos.push(`En mala racha: ${texto}`);
   }
@@ -207,10 +209,12 @@ export function analizar(
   }
 
   const pujar: (Consejo & { orden: number })[] = [];
+  const robar: (Consejo & { orden: number })[] = [];
   const candidatos: { j: JugadorLiga | NonNullable<DatosLiga["mercado"]>[number]; precio: number; via: string; p14: number | null }[] = [];
   for (const o of evaluarMercado(datos.mercado ?? [], proy, ahora)) {
     const j = o.jugador;
-    if (idsMios.has(j.id)) continue;
+    // Un mánager casi nunca acepta una oferta: a los suyos solo se llega por la cláusula.
+    if (idsMios.has(j.id) || j.deManager) continue;
     const contexto = ctx(j);
     // La puja mínima es el valor, aunque el precio de salida sea menor.
     const minimo = Math.max(j.precio ?? 0, j.valor);
@@ -223,7 +227,6 @@ export function analizar(
         accion: `Puja, sin pasar de ${millones(disponible === null ? o.puja : Math.min(o.puja, disponible))}`,
         motivos: [
           `Se espera que gane ${millones(p14 - minimo)} en 14 días`,
-          ...(j.deManager ? ["Lo vende un mánager: puede rechazar tu oferta"] : []),
           ...buenos,
           ...malos.map((m) => `Ojo: ${m.charAt(0).toLowerCase()}${m.slice(1)}`),
         ],
@@ -236,10 +239,33 @@ export function analizar(
     }
   }
   for (const j of datos.jugadores) {
-    if (idsMios.has(j.id) || !j.clausula || enMercado.has(j.id)) continue;
+    if (idsMios.has(j.id) || !j.clausula) continue;
     const abre = abreEn(j, ahora);
     if (abre > ahora + DIAS_FICHAR * DIA_MS || !llega(j.clausula)) continue;
-    const p14 = evaluarRobo(j, proy)?.proyeccion?.[14] ?? null;
+    const robo = evaluarRobo(j, proy);
+    const p14 = robo?.proyeccion?.[14] ?? null;
+    const p7 = robo?.proyeccion?.[7] ?? null;
+    const contexto = ctx(j);
+    const juega = !NO_JUEGA.includes(contexto.estado ?? "");
+    if (enMercado.has(j.id) && !abre && juega && p7 !== null && p7 > j.clausula) {
+      const roi = p7 / j.clausula - 1;
+      const cambio = robo?.cambioDiario ?? 0;
+      const { buenos, malos } = motivosRendimiento(contexto);
+      robar.push({
+        ...base(j),
+        accion: `Paga su cláusula: ${millones(j.clausula)}`,
+        motivos: [
+          `En 7 días se espera que valga ${millones(p7 - j.clausula)} más de lo que pagas (+${decimal(roi * 100)}%)`,
+          `Su valor ${cambio >= 0 ? "subió" : "bajó"} un ${decimal(Math.abs(cambio) * 100)}% en el último cambio`,
+          ...buenos,
+          ...malos.map((m) => `Ojo: ${m.charAt(0).toLowerCase()}${m.slice(1)}`),
+        ],
+        datos: [["Cláusula", j.clausula], ["Valor hoy", j.valor], ["Proyección 7 d", p7]],
+        contexto,
+        orden: -roi,
+      });
+      continue;
+    }
     candidatos.push({
       j,
       precio: j.clausula,
@@ -287,6 +313,7 @@ export function analizar(
     clausulas: recortar(clausulas),
     vender: recortar(vender),
     pujar: recortar(pujar),
+    robar: recortar(robar),
     fichar: recortar(fichar),
     bajas,
   };

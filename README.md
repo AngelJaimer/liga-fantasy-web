@@ -23,8 +23,8 @@ Pages) más un Worker de Cloudflare que lee LaLiga Fantasy.
 - **`/liga`**: buscador de robos, cuenta atrás de cláusulas y clasificación.
   Pide la clave de lectura del Worker.
 - **`/inteligencia`** (Liga Intelligence, beta): qué hacer ahora con tu equipo.
-  Cláusulas que conviene subir, a quién vender, por quién pujar y a quién
-  fichar, según valor, rendimiento, próximo rival y saldo. Las reglas están en
+  Cláusulas que conviene subir, a quién vender, por quién pujar (solo a LaLiga),
+  a quién robar y a quién fichar, según valor, rendimiento, próximo rival y saldo. Las reglas están en
   `lib/inteligencia.ts`. Pide la clave de lectura, porque enseña tu saldo.
 - **Un gate de contraseña** (`components/PasswordGate.tsx`) protege todo el
   sitio — no es seguridad real (el sitio es estático y público, cualquiera
