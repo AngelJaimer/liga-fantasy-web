@@ -283,7 +283,7 @@ export default function LigaPage() {
             </ul>
           )}
 
-          {pestana === "saldos" && <SaldosRivales datos={datos} miEquipo={miEquipo} />}
+          {pestana === "saldos" && <SaldosRivales datos={datos} miEquipo={datos.miEquipo?.id ?? miEquipo} />}
 
           {pestana === "tabla" && (
             <ol className="divide-y divide-neutral-800 rounded-lg border border-neutral-800">
