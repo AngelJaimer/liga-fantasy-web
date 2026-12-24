@@ -90,6 +90,10 @@ const servidor = http.createServer(async (req, res) => {
     falso.refresh = `r${n}`;
     return enviar(200, { id_token: falso.valido, refresh_token: falso.refresh });
   }
+  if (pathname === "/valores.json") {
+    // El jugador 50 valía 4 M al ficharlo por 3: empezó con 4 M de cláusula.
+    return enviar(200, { desde: hace(20).slice(0, 10), valores: { 50: Array(21).fill(4000), 10: Array(21).fill(1) } });
+  }
   falso.peticiones++;
   falso.metodos.add(req.method);
   if (falso.romper?.ruta === pathname) return enviar(falso.romper.status, {});
@@ -114,7 +118,7 @@ before(async () => {
   await new Promise((r) => servidor.listen(0, "127.0.0.1", r));
   const arriba = `http://127.0.0.1:${servidor.address().port}`;
   dir = mkdtempSync(path.join(tmpdir(), "liga-"));
-  const vars = { API_BASE: arriba, LOGIN_BASE: arriba, ADMIN_KEY: ADMIN, READ_KEY: READ };
+  const vars = { API_BASE: arriba, LOGIN_BASE: arriba, ADMIN_KEY: ADMIN, READ_KEY: READ, VALORES_URL: `${arriba}/valores.json` };
   proceso = spawn(
     process.execPath,
     ["node_modules/wrangler/bin/wrangler.js", "dev", "--port", "0", "--ip", "127.0.0.1", "--persist-to", dir,
@@ -211,7 +215,8 @@ test("el tablón se baja a trozos, y con él completo salen los saldos", async (
   assert.equal(s.completo, true);
   assert.equal(s.movimientos, 10);
   // 100 − 3 + 8 + 2 = 107 M, más 11 recompensas diarias como mucho.
-  assert.deepEqual(s.equipos, [{ equipoId: "T1", min: 107e6, max: 108.1e6 }]);
+  assert.deepEqual(s.equipos.map((e) => [e.equipoId, e.min, e.max]), [["T1", 107e6, 108.1e6]]);
+  assert.deepEqual([s.equipos[0].desglose.premios, s.equipos[0].desglose.compras], [8e6, 3e6]);
   assert.equal(s.control.real, 5000);
 
   // Página nueva entera y fallo en la siguiente: queda un hueco y no se estima.

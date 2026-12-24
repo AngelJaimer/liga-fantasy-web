@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { detectarSubidas, estimarSaldos, type Movimiento } from "../worker/src/saldos.ts";
+import { detectarSubidas, estimarSaldos, ponerValores, type Movimiento } from "../worker/src/saldos.ts";
 
 const T0 = Date.parse("2026-08-01T00:00:00Z");
 const DIA = 86_400_000;
@@ -37,6 +37,17 @@ test("la subida de cláusula de quien sigue en plantilla baja el saldo", () => {
   assert.deepEqual(de(vista, "A"), [60, 64]);
 });
 
+test("con el valor del día del fichaje, la subida se sabe casi exacta", () => {
+  const v = { desde: "2026-08-01", valores: { p: [null, 40000, 41000, 42000] } };
+  // Robado por 30 M valiendo 41: empezó con 41 M, no con 30.
+  const [m] = ponerValores([mov(1, 2, "ua", 30 * M, "p", "ub")], v);
+  assert.deepEqual(m.valor, [40 * M, 42 * M]);
+  const con = (clausula: number) => estimar([m], { jugadores: [{ id: "p", equipoId: "A", clausula }] }).equipos[0].desglose.subidas;
+  assert.deepEqual(con(41 * M), [0, 0.5 * M]); // sin subir
+  assert.deepEqual(con(50 * M), [4 * M, 5 * M]);
+  assert.equal(ponerValores([mov(31, 20, "ua", M, "p")], v)[0].valor, undefined);
+});
+
 test("una cláusula que no cabía cuenta como fallo y corrige la estimación", () => {
   const r = estimar([mov(31, 1, "ub", 100 * M, "p"), mov(1, 20, "ua", 110 * M, "p", "ub")]);
   assert.deepEqual(r.clausulas, { pagadas: 1, acertadas: 0 }); // tenía 102,1 M como mucho
@@ -51,7 +62,7 @@ test("un traspaso antes de 14 días o por debajo de la cláusula no es una cláu
 
 test("el equipo propio sirve de control y no sale entre los rivales", () => {
   const r = estimar([], { propio: { equipoId: "A", saldo: 101 * M } });
-  assert.deepEqual(r.control, { real: 101 * M, min: 100 * M, max: 104 * M });
+  assert.deepEqual([r.control!.real, r.control!.min, r.control!.max], [101 * M, 100 * M, 104 * M]);
   assert.deepEqual(r.equipos.map((e) => e.equipoId), ["B"]);
 });
 
