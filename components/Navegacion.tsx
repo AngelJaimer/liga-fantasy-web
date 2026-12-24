@@ -76,6 +76,17 @@ export function Cabecera() {
             </Link>
           ))}
         </nav>
+        <Link
+          href="/cuenta"
+          aria-label="Cuenta"
+          title="Cuenta"
+          aria-current={ruta === "/cuenta" ? "page" : undefined}
+          className="ml-auto grid size-10 shrink-0 place-items-center rounded-lg text-neutral-400 hover:text-neutral-100 aria-[current]:bg-neutral-800 aria-[current]:text-neutral-50 md:ml-0"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden className="size-6 fill-none stroke-current [stroke-linecap:round] [stroke-width:1.75]">
+            <path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-7.5 8a7.5 7.5 0 0 1 15 0" />
+          </svg>
+        </Link>
       </div>
     </header>
   );

@@ -1,7 +1,8 @@
 import { DurableObject } from "cloudflare:workers";
 import type { Proyecciones } from "../../lib/robos.ts";
 import { PAGINA_ADMIN } from "./admin.ts";
-import { ANTELACION, aperturas, buscarChat, enviar, mensajeRobos, robosListos, type Telegram } from "./alertas.ts";
+import { ANTELACION, aperturas, buscarChat, chatDelCodigo, enlaceBot, enviar, mensajeRobos, robosListos, type TelegramGuardado } from "./alertas.ts";
+import { partir, type Amigo, type Registro } from "./registro.ts";
 import { calcularPremios, type Premios } from "./premios.ts";
 import { detectarSubidas, estimarSaldos, medirTendencia, operacionesDe, ponerClausulas, ponerValores, saldoConFrecuencia, type Jornada, type Movimiento, type Operaciones, type Partida, type Saldos, type Subida, type ValoresDiarios } from "./saldos.ts";
 import {
@@ -26,6 +27,8 @@ import {
   usuariosDe,
   type Bases,
   type DatosLiga,
+  type Estado,
+  type LigaElegida,
   type MiEquipo,
   type FichaMaestra,
   type JugadorLiga,
@@ -36,8 +39,11 @@ import {
   type Sesion,
 } from "./laliga.ts";
 
+export { Registro } from "./registro.ts";
+
 export interface Env {
   LIGA: DurableObjectNamespace<Liga>;
+  REGISTRO: DurableObjectNamespace<Registro>;
   ADMIN_KEY?: string;
   READ_KEY?: string;
   ORIGENES: string;
@@ -75,10 +81,14 @@ type Tablon = {
   /** Primera página sin leer, mientras no está completo. */
   siguiente: number;
 };
-type LigaElegida = { id: string; nombre: string };
 
 /** Cada liga son unas 17 lecturas cada media hora: con muchas, LaLiga podría bloquear la cuenta. */
 const MAX_LIGAS = 5;
+const MAX_LIGAS_AMIGO = 2;
+/** Un amigo no puede pedir datos nuevos sin parar. */
+const DESCANSO_AMIGO = 2 * MINUTO;
+/** Cuentas que se actualizan a la vez en cada repaso. */
+const CUENTAS_A_LA_VEZ = 3;
 /** Lo que se guarda de cada liga; lo demás (sesión, avisos, fichas) es común. */
 const CLAVES_LIGA = [
   "datos", "jornadas", "tablon", "usuarios", "subidas", "partidas", "valoresLibreEn", "revisadoHasta", "ultimoError",
@@ -86,21 +96,8 @@ const CLAVES_LIGA = [
 type ClaveLiga = (typeof CLAVES_LIGA)[number];
 type Resultado<T> = { ok: true; datos: T } | { ok: false; status: number; error: string };
 
-export type Estado = {
-  conectado: boolean;
-  loginCaducado: boolean;
-  /** La primera es la principal: la que se ve sin clave en Premios y Mercado. */
-  ligas: (LigaElegida & { ultimaActualizacion: string | null; ultimoError: string | null })[];
-  /** De la cuenta o, si no, de la primera liga que falle. */
-  ultimoError: string | null;
-  enPausaHasta: string | null;
-  /** Nombre del chat de Telegram que recibe los avisos. */
-  avisos: string | null;
-  ultimoFalloAviso: string | null;
-};
-
 /**
- * Único dueño de la sesión y de los datos. Al ser un solo objeto, dos
+ * Único dueño de la sesión y de los datos de una cuenta de LaLiga. Al ser un solo objeto, dos
  * renovaciones no pueden pisarse y gastar dos veces el mismo refresh token.
  */
 export class Liga extends DurableObject<Env> {
@@ -132,6 +129,15 @@ export class Liga extends DurableObject<Env> {
       put: (clave: ClaveLiga, valor: unknown) => kv.put(`${id}/${clave}`, valor),
       delete: (clave: ClaveLiga) => kv.delete(`${id}/${clave}`),
     };
+  }
+
+  /** Marca la cuenta como de un amigo. Se conserva al desconectar. */
+  invitar(): void {
+    this.kv.put("amigo", true);
+  }
+
+  private get esAmigo(): boolean {
+    return this.kv.get<boolean>("amigo") ?? false;
   }
 
   /** Ligas que se siguen; la primera es la principal. */
@@ -169,7 +175,7 @@ export class Liga extends DurableObject<Env> {
       ligas,
       ultimoError: this.kv.get<string>("ultimoError") ?? ligas.find((l) => l.ultimoError)?.ultimoError ?? null,
       enPausaHasta: pausa > Date.now() ? new Date(pausa).toISOString() : null,
-      avisos: this.kv.get<Telegram>("telegram")?.nombre ?? null,
+      avisos: this.kv.get<TelegramGuardado>("telegram")?.nombre ?? null,
       ultimoFalloAviso: this.kv.get<string>("falloAviso") ?? null,
     };
   }
@@ -232,8 +238,9 @@ export class Liga extends DurableObject<Env> {
     if (!liga) return { ok: false, status: 400, error: "Esa liga no es de esta cuenta." };
     const seguidas = this.seguidas();
     if (seguidas.some((l) => l.id === id)) return { ok: true, datos: null };
-    if (seguidas.length >= MAX_LIGAS) {
-      return { ok: false, status: 400, error: `Se pueden seguir ${MAX_LIGAS} ligas como mucho.` };
+    const tope = this.esAmigo ? MAX_LIGAS_AMIGO : MAX_LIGAS;
+    if (seguidas.length >= tope) {
+      return { ok: false, status: 400, error: `Se pueden seguir ${tope} ligas como mucho.` };
     }
     this.kv.put("ligas", [...seguidas, liga]);
     return { ok: true, datos: null };
@@ -244,7 +251,7 @@ export class Liga extends DurableObject<Env> {
     const seguidas = this.seguidas();
     if (!seguidas.some((l) => l.id === id)) return { ok: false, status: 400, error: "Esa liga no se está siguiendo." };
     // Si no, la siguiente pasaría a ser la principal y quedaría a la vista sin clave.
-    if (seguidas[0].id === id && seguidas.length > 1) {
+    if (!this.esAmigo && seguidas[0].id === id && seguidas.length > 1) {
       return { ok: false, status: 400, error: "Es la liga principal: quita antes las demás." };
     }
     this.kv.put("ligas", seguidas.filter((l) => l.id !== id));
@@ -255,8 +262,17 @@ export class Liga extends DurableObject<Env> {
 
   /** Borra la sesión y los datos guardados. */
   async desconectar(): Promise<void> {
+    const amigo = this.esAmigo;
     await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.deleteAll();
+    if (amigo) this.invitar();
+  }
+
+  /** Lo que piden a mano los amigos: con datos de hace un momento no se repite. */
+  async actualizarSiToca(id: string): Promise<Resultado<null>> {
+    const datos = this.datos(id)?.datos;
+    if (datos && Date.now() - Date.parse(datos.actualizadoEn) < DESCANSO_AMIGO) return { ok: true, datos: null };
+    return this.actualizar(id);
   }
 
   async actualizar(id: string): Promise<Resultado<null>> {
@@ -366,6 +382,46 @@ export class Liga extends DurableObject<Env> {
     }
   }
 
+  tokenBot(): string | null {
+    return this.kv.get<TelegramGuardado>("telegram")?.token ?? null;
+  }
+
+  private tokenCompartido() {
+    return this.env.LIGA.getByName("principal").tokenBot();
+  }
+
+  /** Para los amigos: un enlace que abre el bot compartido con un código suyo. */
+  async iniciarAvisos(): Promise<Resultado<{ url: string }>> {
+    const token = await this.tokenCompartido();
+    if (!token) return { ok: false, status: 409, error: "Quien te invitó aún no ha activado el bot de avisos." };
+    try {
+      const codigo = crypto.randomUUID().replaceAll("-", "");
+      const url = await enlaceBot(this.telegramBase, token, codigo);
+      this.kv.put("codigoAvisos", codigo);
+      return { ok: true, datos: { url } };
+    } catch (e) {
+      return { ok: false, status: 502, error: e instanceof Error ? e.message : "Telegram no responde." };
+    }
+  }
+
+  async terminarAvisos(): Promise<Resultado<{ nombre: string }>> {
+    const codigo = this.kv.get<string>("codigoAvisos");
+    const token = await this.tokenCompartido();
+    if (!codigo || !token) return { ok: false, status: 409, error: "Empieza de nuevo: abre antes el bot." };
+    try {
+      const chat = await chatDelCodigo(this.telegramBase, token, codigo);
+      if (!chat) return { ok: false, status: 409, error: "Aún no ha llegado tu mensaje: pulsa Iniciar en el bot y vuelve a probar." };
+      await enviar(this.telegramBase, { ...chat, token }, "✅ Avisos activados. Te escribiré unos 5 minutos antes de que se abra la cláusula de un jugador rentable que puedas pagar.");
+      this.kv.put("telegram", chat);
+      this.kv.delete("codigoAvisos");
+      this.kv.delete("falloAviso");
+      await this.programarAviso();
+      return { ok: true, datos: { nombre: chat.nombre } };
+    } catch (e) {
+      return { ok: false, status: 502, error: e instanceof Error ? e.message : "Telegram no responde." };
+    }
+  }
+
   /** Cláusulas rivales por abrirse que aún no se han mirado, de cada liga; la primera, delante. */
   private pendientes(): { liga: LigaElegida; abre: number }[] {
     const ahora = Date.now();
@@ -418,12 +474,14 @@ export class Liga extends DurableObject<Env> {
 
   /** Manda el mensaje con algún reintento: si falla, queda apuntado para /admin. */
   private async avisar(texto: () => Promise<string | null>): Promise<boolean> {
-    const t = this.kv.get<Telegram>("telegram");
-    if (!t) return false;
+    const guardado = this.kv.get<TelegramGuardado>("telegram");
+    if (!guardado) return false;
     for (let i = 1; i <= 3; i++) {
       try {
         const mensaje = await texto();
-        if (mensaje) await enviar(this.telegramBase, t, mensaje);
+        const token = guardado.token ?? (await this.tokenCompartido());
+        if (!token) throw new Error("El bot de avisos ya no está activado.");
+        if (mensaje) await enviar(this.telegramBase, { ...guardado, token }, mensaje);
         this.kv.delete("falloAviso");
         return true;
       } catch (e) {
@@ -437,7 +495,8 @@ export class Liga extends DurableObject<Env> {
   /** Sin sesión no habría avisos, y nadie se enteraría. */
   async avisarSiCaduco(): Promise<void> {
     if (!this.kv.get("loginCaducado") || this.kv.get("avisadoCaducado")) return;
-    const texto = "⚠️ La sesión de LaLiga ha caducado: no habrá más avisos hasta que vuelvas a entrar en la página /admin.";
+    const texto = "⚠️ La sesión de LaLiga ha caducado: no habrá más avisos hasta que vuelvas a entrar en la página " +
+      (this.esAmigo ? "Cuenta de la web." : "/admin.");
     if (await this.avisar(async () => texto)) this.kv.put("avisadoCaducado", true);
   }
 
@@ -703,10 +762,12 @@ function leerImporte(texto: string): number | null {
 
 // ---------- HTTP ----------
 
+const portador = (request: Request) => request.headers.get("Authorization")?.replace(/^Bearer /, "") ?? "";
+
 async function claveCorrecta(request: Request, clave: string | undefined): Promise<boolean> {
   // Sin clave configurada, o demasiado corta para aguantar pruebas, no entra nadie.
   if (!clave || clave.length < LARGO_MINIMO_CLAVE) return false;
-  const recibida = request.headers.get("Authorization")?.replace(/^Bearer /, "") ?? "";
+  const recibida = portador(request);
   const enc = new TextEncoder();
   const [a, b] = await Promise.all([
     crypto.subtle.digest("SHA-256", enc.encode(recibida)),
@@ -732,7 +793,7 @@ function cors(request: Request, env: Env): Record<string, string> {
   return {
     ...base,
     "Access-Control-Allow-Origin": origen,
-    "Access-Control-Allow-Headers": "Authorization",
+    "Access-Control-Allow-Headers": "Authorization, Content-Type",
     "Access-Control-Max-Age": "86400",
   };
 }
@@ -746,10 +807,103 @@ async function leerCampos(request: Request): Promise<(nombre: string) => string>
   };
 }
 
+const registroDe = (env: Env) => env.REGISTRO.getByName("registro");
+const ligaDeAmigo = (env: Env, id: string) => env.LIGA.getByName(`amigo:${id}`);
+
+/** El amigo al que pertenece la clave recibida, o null. */
+async function amigoDe(request: Request, env: Env): Promise<{ id: string; nombre: string } | null> {
+  // Lo que no tiene forma de clave no llega a despertar al registro.
+  const p = partir(portador(request), "amigo");
+  const ficha = p && (await registroDe(env).validar(p.id, p.secreto));
+  return ficha ? { id: p.id, nombre: ficha.nombre } : null;
+}
+
+/** Lo que cada amigo puede hacer con su propia cuenta, y solo con ella. */
+async function gestionarCuenta(accion: string, amigo: { id: string; nombre: string }, env: Env, campo: (n: string) => string) {
+  const liga = ligaDeAmigo(env, amigo.id);
+  switch (accion) {
+    case "estado":
+      return json({ datos: { nombre: amigo.nombre, ...(await liga.estado()) } });
+    case "login/iniciar":
+      return respuesta(await liga.iniciarLogin());
+    case "login/terminar":
+      return respuesta(await liga.terminarLogin(campo("direccion")));
+    case "ligas":
+      return respuesta(await liga.ligas());
+    case "liga":
+      return respuesta(await liga.anadirLiga(campo("id")));
+    case "liga/quitar":
+      return respuesta(await liga.quitarLiga(campo("id")));
+    case "actualizar":
+      return respuesta(await liga.actualizarSiToca(campo("liga")));
+    case "avisos/iniciar":
+      return respuesta(await liga.iniciarAvisos());
+    case "avisos/terminar":
+      return respuesta(await liga.terminarAvisos());
+    case "avisos/quitar":
+      return respuesta(await liga.activarAvisos(""));
+    case "desconectar":
+      await liga.desconectar();
+      return json({ datos: null });
+    case "borrar":
+      await registroDe(env).quitar(amigo.id);
+      await liga.desconectar();
+      return json({ datos: null });
+  }
+  return json({ error: "No existe" }, 404);
+}
+
+/** A quien invita solo se le dice si la cuenta funciona: ni ligas, ni equipos, ni saldo. */
+async function listaDeAmigos(env: Env): Promise<(Amigo & { conectado: boolean; ultimaActualizacion: string | null })[]> {
+  return Promise.all(
+    (await registroDe(env).lista()).map(async (a) => {
+      if (!a.aceptada) return { ...a, conectado: false, ultimaActualizacion: null };
+      const { conectado, ligas } = await ligaDeAmigo(env, a.id).estado();
+      const fechas = ligas.flatMap((l) => l.ultimaActualizacion ?? []).sort();
+      return { ...a, conectado, ultimaActualizacion: fechas.at(-1) ?? null };
+    })
+  );
+}
+
+/** Actualiza una cuenta; de una liga en una. false si LaLiga pide parar. */
+async function repasar(liga: DurableObjectStub<Liga>, quien: string): Promise<boolean> {
+  const estado = await liga.estado();
+  if (estado.loginCaducado) await liga.avisarSiCaduco();
+  if (!estado.conectado) return true;
+  for (const { id } of estado.ligas) {
+    const r = await liga.actualizar(id);
+    if (r.ok) continue;
+    console.warn(`Actualización fallida de ${quien}:`, r.error);
+    await liga.avisarSiCaduco();
+    if (r.status === 429) return false;
+  }
+  return true;
+}
+
 export default {
   async fetch(request, env): Promise<Response> {
     const { pathname, searchParams } = new URL(request.url);
-    const liga = env.LIGA.getByName("principal");
+    const principal = env.LIGA.getByName("principal");
+
+    if (pathname === "/alta" || pathname.startsWith("/cuenta/")) {
+      const cabeceras = cors(request, env);
+      if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cabeceras });
+      if (request.method !== "POST") return json({ error: "Método no permitido" }, 405, cabeceras);
+      const conCors = (r: Response) => {
+        for (const [k, v] of Object.entries(cabeceras)) r.headers.set(k, v);
+        return r;
+      };
+      if (pathname === "/alta") {
+        const invitacion = (await leerCampos(request))("invitacion");
+        const alta = partir(invitacion, "invitacion") && (await registroDe(env).aceptar(invitacion));
+        if (!alta) return json({ error: "Esta invitación no vale: ya se ha usado o ha caducado. Pide otra." }, 400, cabeceras);
+        await ligaDeAmigo(env, alta.id).invitar();
+        return json({ datos: { clave: alta.clave, nombre: alta.nombre } }, 200, cabeceras);
+      }
+      const amigo = await amigoDe(request, env);
+      if (!amigo) return json({ error: "Clave incorrecta" }, 401, cabeceras);
+      return conCors(await gestionarCuenta(pathname.slice("/cuenta/".length), amigo, env, await leerCampos(request)));
+    }
 
     if (["/ligas", "/liga", "/operaciones", "/mercado"].includes(pathname)) {
       const cabeceras = cors(request, env);
@@ -758,12 +912,19 @@ export default {
       if (request.method !== "GET") return json({ error: "Método no permitido" }, 405, cabeceras);
       // Sin clave, solo el mercado de la liga principal: lo ve todo el grupo y no lleva
       // nombres de mánagers ni pujas.
-      const publico = pathname === "/mercado" && !id;
+      const publico = pathname === "/mercado" && !id && !portador(request);
+      let liga = principal;
       if (!publico && !(await claveCorrecta(request, env.READ_KEY))) {
-        return json({ error: "Clave incorrecta" }, 401, cabeceras);
+        const amigo = await amigoDe(request, env);
+        if (!amigo) return json({ error: "Clave incorrecta" }, 401, cabeceras);
+        liga = ligaDeAmigo(env, amigo.id);
       }
       const ligas = await liga.seguidas();
-      if (pathname === "/ligas") return json(ligas, 200, cabeceras);
+      if (pathname === "/ligas") {
+        // Los premios en euros son los del grupo de la principal.
+        const [conPremios] = await principal.seguidas();
+        return json(ligas.map((l) => ({ ...l, premios: l.id === conPremios?.id })), 200, cabeceras);
+      }
       if (id && !ligas.some((l) => l.id === id)) return json({ error: "Esa liga ya no se sigue." }, 404, cabeceras);
       if (pathname === "/mercado") {
         const mercado = await liga.mercado(id);
@@ -783,7 +944,7 @@ export default {
     // Sin clave: es lo mismo que ya enseña el Google Sheet compartido del grupo.
     if (pathname === "/premios" && request.method === "GET") {
       const cabeceras = cors(request, env);
-      const premios = await liga.premios();
+      const premios = await principal.premios();
       if (!premios) return json({ error: "Todavía no hay resultados de las jornadas." }, 503, cabeceras);
       return json(premios, 200, { ...cabeceras, "Cache-Control": "public, max-age=60" });
     }
@@ -793,7 +954,25 @@ export default {
     if (pathname.startsWith("/admin/") && request.method === "POST") {
       if (!(await claveCorrecta(request, env.ADMIN_KEY))) return json({ error: "Clave incorrecta" }, 401);
       const campo = await leerCampos(request);
+      const liga = principal;
       switch (pathname) {
+        case "/admin/amigos":
+          return json({ datos: await listaDeAmigos(env) });
+        case "/admin/amigos/invitar": {
+          const nombre = campo("nombre").trim().slice(0, 40);
+          if (!nombre) return json({ error: "Falta el nombre." }, 400);
+          const invitacion = await registroDe(env).invitar(nombre);
+          if (!invitacion) return json({ error: "La beta está llena: quita a alguien antes." }, 400);
+          // Detrás de #, para que no llegue a ningún servidor ni a sus registros.
+          return json({ datos: { url: `${new URL("cuenta", env.VALORES_URL)}#invitacion=${invitacion}` } });
+        }
+        case "/admin/amigos/quitar": {
+          const id = campo("id");
+          if (!(await registroDe(env).lista()).some((a) => a.id === id)) return json({ error: "Ese amigo ya no está." }, 400);
+          await registroDe(env).quitar(id);
+          await ligaDeAmigo(env, id).desconectar();
+          return json({ datos: null });
+        }
         case "/admin/estado":
           return json({ datos: await liga.estado() });
         case "/admin/login/iniciar":
@@ -823,17 +1002,14 @@ export default {
   },
 
   async scheduled(_evento, env): Promise<void> {
-    const liga = env.LIGA.getByName("principal");
-    const estado = await liga.estado();
-    if (estado.loginCaducado) await liga.avisarSiCaduco();
-    if (!estado.conectado) return;
-    // De una en una, para no juntar peticiones a LaLiga; si una falla, las demás siguen.
-    for (const { id, nombre } of estado.ligas) {
-      const r = await liga.actualizar(id);
-      if (!r.ok) {
-        console.warn(`Actualización fallida de ${nombre}:`, r.error);
-        await liga.avisarSiCaduco();
-      }
+    if (!(await repasar(env.LIGA.getByName("principal"), "la cuenta principal"))) return;
+    const amigos = (await registroDe(env).lista()).filter((a) => a.aceptada);
+    // Pocas a la vez, para no juntar peticiones a LaLiga; si una falla, las demás siguen.
+    for (let i = 0; i < amigos.length; i += CUENTAS_A_LA_VEZ) {
+      const grupo = await Promise.allSettled(
+        amigos.slice(i, i + CUENTAS_A_LA_VEZ).map((a) => repasar(ligaDeAmigo(env, a.id), `la cuenta ${a.id}`))
+      );
+      if (grupo.some((r) => r.status === "fulfilled" && !r.value)) return;
     }
   },
 } satisfies ExportedHandler<Env>;

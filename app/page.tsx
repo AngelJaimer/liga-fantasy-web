@@ -85,7 +85,7 @@ function Ganadores({ ganadores }: { ganadores: Premios["ganadores"] }) {
 }
 
 /** Las reglas y los pagos son los del grupo de la principal: en las demás no hay euros. */
-function JornadasGanadas({ datos, clave, ligaId, principal }: { datos: DatosVivos; clave: string; ligaId: string; principal: string }) {
+function JornadasGanadas({ datos, clave, ligaId, conEuros }: { datos: DatosVivos; clave: string; ligaId: string; conEuros?: string }) {
   const [resumen, setResumen] = useState<Premios | null>(null);
   const [error, setError] = useState<string | null>(null);
   const { equipos } = datos;
@@ -111,7 +111,7 @@ function JornadasGanadas({ datos, clave, ligaId, principal }: { datos: DatosVivo
   return (
     <>
       <p className="text-sm text-neutral-400">
-        Los premios en euros son solo de {principal}. Aquí ves quién ha ganado más jornadas.
+        {conEuros && `Los premios en euros son solo de ${conEuros}. `}Quién ha ganado más jornadas.
       </p>
       <ul className={REJILLA}>
         {orden.map((e) => (
@@ -130,19 +130,20 @@ function JornadasGanadas({ datos, clave, ligaId, principal }: { datos: DatosVivo
 }
 
 export default function PremiosPage() {
-  const { ligaId, ligas, clave, datos, ahora } = useLiga();
+  const { ligaId, ligas, clave, datos, ahora, conPremios } = useLiga();
   const [premios, setPremios] = useState<PremiosVivos | null>(null);
   const [pagos, setPagos] = useState<Map<string, boolean> | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [errorPagos, setErrorPagos] = useState(false);
 
   useEffect(() => {
+    if (!conPremios) return;
     leerPagos().then(setPagos, () => setErrorPagos(true));
     if (!LIGA_API_URL) return;
     cargarPremios().then(setPremios, (e) =>
       setError(e instanceof Error ? e.message : "Error desconocido")
     );
-  }, []);
+  }, [conPremios]);
 
   const avisos = [
     premios && premios.faltan.length > 0 && `Falta el resultado de ${js(premios.faltan)}: los premios pueden cambiar.`,
@@ -151,13 +152,13 @@ export default function PremiosPage() {
     errorPagos && "No se pudo leer en el Google Sheet quién ha pagado.",
   ].filter((t): t is string => !!t);
 
-  if (ligaId) {
+  if (!conPremios) {
     return (
       <div className="space-y-5">
         <Titulo actualizado={datos?.actualizadoEn} ahora={ahora}>Jornadas ganadas</Titulo>
         <EstadoLiga />
-        {datos && clave && (
-          <JornadasGanadas key={ligaId} datos={datos} clave={clave} ligaId={ligaId} principal={ligas[0]?.nombre ?? "la liga principal"} />
+        {datos && clave && ligaId !== null && (
+          <JornadasGanadas key={ligaId} datos={datos} clave={clave} ligaId={ligaId} conEuros={ligas.find((l) => l.premios !== false)?.nombre} />
         )}
       </div>
     );

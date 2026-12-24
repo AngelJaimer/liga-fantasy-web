@@ -7,6 +7,8 @@ export const ANTELACION = 6 * MINUTO;
 const MAX_ROBOS = 5;
 
 export type Telegram = { token: string; chat: number; nombre: string };
+/** Los amigos usan el bot de quien invita: sin token propio, se le pide cada vez. */
+export type TelegramGuardado = Omit<Telegram, "token"> & { token?: string };
 type Apertura = { jugador: JugadorLiga; abre: number };
 
 /** Cuándo se podrá pagar; 0 si ya se puede. En las 24 h antes de una jornada no se puede. */
@@ -90,4 +92,26 @@ export async function buscarChat(base: string, token: string): Promise<Telegram>
   const chat = mensajes.map((m) => m.message?.chat).findLast((c) => c?.type === "private");
   if (!chat) throw new Error("Abre tu bot en Telegram, pulsa Iniciar y vuelve a intentarlo.");
   return { token, chat: chat.id, nombre: chat.first_name ?? "tu chat" };
+}
+
+async function pedir(base: string, token: string, metodo: string): Promise<unknown> {
+  const res = await fetch(`${base}/bot${token}/${metodo}`, { signal: AbortSignal.timeout(15_000) });
+  if (!res.ok) throw new Error("Telegram no responde. Prueba en un rato.");
+  return ((await res.json()) as { result?: unknown }).result;
+}
+
+/** Enlace que abre el bot y le manda el código al pulsar Iniciar. */
+export async function enlaceBot(base: string, token: string, codigo: string): Promise<string> {
+  const { username } = ((await pedir(base, token, "getMe")) ?? {}) as { username?: string };
+  if (!username) throw new Error("Telegram no ha dicho el nombre del bot.");
+  return `https://t.me/${username}?start=${codigo}`;
+}
+
+/** El chat privado desde el que se mandó ese código; null si aún no ha llegado. */
+export async function chatDelCodigo(base: string, token: string, codigo: string): Promise<Omit<Telegram, "token"> | null> {
+  const nuevos = ((await pedir(base, token, "getUpdates")) ?? []) as {
+    message?: { text?: string; chat?: { id: number; type?: string; first_name?: string } };
+  }[];
+  const m = nuevos.findLast((u) => u.message?.text === `/start ${codigo}` && u.message.chat?.type === "private");
+  return m ? { chat: m.message!.chat!.id, nombre: m.message!.chat!.first_name ?? "Telegram" } : null;
 }

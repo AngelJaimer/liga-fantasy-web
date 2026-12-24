@@ -19,7 +19,7 @@ const telegram = { updates: [], mensajes: [] };
 let bloqueo = FUTURO;
 let dinero = 5000;
 
-const falso = { valido: "", refresh: "", renovaciones: 0, romper: null, peticiones: 0, metodos: new Set() };
+const falso = { valido: "", refresh: "", renovaciones: 0, romper: null, peticiones: 0, metodos: new Set(), otras: new Set() };
 const jwt = (n, segundos) =>
   `x.${Buffer.from(JSON.stringify({ n, exp: Math.floor(Date.now() / 1000) + segundos })).toString("base64url")}.x`;
 
@@ -120,6 +120,7 @@ const servidor = http.createServer(async (req, res) => {
   }
   if (pathname.startsWith("/bot")) {
     if (!pathname.startsWith(`/bot${TOKEN}/`)) return enviar(401, {});
+    if (pathname.endsWith("/getMe")) return enviar(200, { ok: true, result: { username: "robos_bot" } });
     if (pathname.endsWith("/getUpdates")) return enviar(200, { ok: true, result: telegram.updates });
     telegram.mensajes.push(JSON.parse(cuerpo));
     return enviar(200, { ok: true, result: {} });
@@ -128,10 +129,13 @@ const servidor = http.createServer(async (req, res) => {
   falso.peticiones++;
   falso.metodos.add(req.method);
   if (falso.romper?.ruta === pathname) return enviar(falso.romper.status, {});
-  if (!PUBLICAS.includes(pathname) && req.headers.authorization !== `Bearer ${falso.valido}`) return enviar(401, {});
+  if (!PUBLICAS.includes(pathname) && !sesionBuena(req.headers.authorization)) return enviar(401, {});
   const r = rutas(pathname);
   return r ? enviar(200, r) : enviar(404, {});
 });
+
+/** `otras`: sesiones de más cuentas, abiertas a la vez. */
+const sesionBuena = (h = "") => [falso.valido, ...falso.otras].includes(h.replace("Bearer ", ""));
 
 let proceso, base, dir;
 const admin = async (ruta, cuerpo = {}, clave = ADMIN) => {
@@ -355,7 +359,9 @@ test("sigue varias ligas sin mezclar sus datos, y avisa de las dos", async () =>
   assert.equal((await admin("liga", { id: "L2" })).status, 200);
   assert.equal((await admin("liga", { id: "L2" })).status, 200); // repetirla no la duplica
   assert.equal((await leer("/ligas", "")).status, 401);
-  assert.deepEqual(await (await leer("/ligas")).json(), [{ id: "L1", nombre: "Los amigos" }, { id: "L2", nombre: "La oficina" }]);
+  assert.deepEqual(await (await leer("/ligas")).json(), [
+    { id: "L1", nombre: "Los amigos", premios: true }, { id: "L2", nombre: "La oficina", premios: false },
+  ]);
 
   assert.equal((await admin("actualizar", { liga: "L2" })).status, 200);
   const otra = await (await leer("/liga?liga=L2")).json();
@@ -431,4 +437,92 @@ test("solo hace lecturas, y desconectar borra todo", async () => {
   assert.equal((await admin("desconectar")).status, 200);
   assert.equal((await admin("estado")).datos.conectado, false);
   assert.equal((await liga()).status, 503);
+});
+
+test("amigos: invitación de un uso, cuenta propia y nada en común con la principal", async () => {
+  const cuenta = async (ruta, clave, cuerpo = {}) => {
+    const res = await fetch(`${base}/${ruta}`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${clave}`, Origin: ORIGEN, "Content-Type": "application/json" },
+      body: JSON.stringify(cuerpo),
+    });
+    return { status: res.status, origen: res.headers.get("access-control-allow-origin"), ...(await res.json()) };
+  };
+  const leer = (ruta, clave) => fetch(`${base}${ruta}`, { headers: { Authorization: `Bearer ${clave}`, Origin: ORIGEN } });
+  const entrar = async (iniciar, terminar) => {
+    const state = new URL((await iniciar()).datos.url).searchParams.get("state");
+    return terminar(`authredirect://com.lfp.laligafantasy/?state=${state}&code=bueno`);
+  };
+  // La principal, conectada a L1 y con el bot.
+  await entrar(() => admin("login/iniciar"), (direccion) => admin("login/terminar", { direccion }));
+  await admin("liga", { id: "L1" });
+  assert.equal((await admin("actualizar")).status, 200);
+  telegram.updates = [{ message: { chat: { id: 7, type: "private", first_name: "Yo" }, text: "hola" } }];
+  assert.equal((await admin("avisos", { token: TOKEN })).status, 200);
+
+  const invitar = async (nombre) => (await admin("amigos/invitar", { nombre })).datos.url.split("#invitacion=")[1];
+  assert.equal((await admin("amigos/invitar", { nombre: "x" }, READ)).status, 401);
+  const invitacion = await invitar("Marta");
+  // Dos a la vez: solo entra una.
+  const altas = await Promise.all([cuenta("alta", "", { invitacion }), cuenta("alta", "", { invitacion })]);
+  assert.deepEqual(altas.map((a) => a.status).sort(), [200, 400]);
+  const { clave, nombre } = altas.find((a) => a.status === 200).datos;
+  assert.equal(nombre, "Marta");
+  assert.equal((await cuenta("alta", "", { invitacion: clave })).status, 400);
+
+  // Con su clave no ve nada de la principal, y ninguna otra clave gestiona su cuenta.
+  assert.equal((await leer("/liga", clave)).status, 503);
+  assert.deepEqual(await (await leer("/ligas", clave)).json(), []);
+  assert.equal((await leer("/mercado", clave)).status, 503);
+  assert.equal((await leer("/liga?liga=L1", clave)).status, 404);
+  assert.equal((await admin("estado", {}, clave)).status, 401);
+  for (const mala of [READ, ADMIN, "", invitacion, clave.replace(/.$/, (c) => (c === "0" ? "1" : "0"))]) {
+    assert.equal((await cuenta("cuenta/estado", mala)).status, 401);
+  }
+
+  const e = await cuenta("cuenta/estado", clave);
+  assert.deepEqual([e.origen, e.datos.nombre, e.datos.conectado], [ORIGEN, "Marta", false]);
+  falso.otras.add(falso.valido); // la de la principal sigue abierta
+  const fin = await entrar(() => cuenta("cuenta/login/iniciar", clave), (direccion) => cuenta("cuenta/login/terminar", clave, { direccion }));
+  assert.equal(fin.status, 200);
+  for (const id of ["L2", "L1"]) assert.equal((await cuenta("cuenta/liga", clave, { id })).status, 200);
+  assert.equal((await cuenta("cuenta/actualizar", clave, { liga: "L2" })).status, 200);
+  assert.equal((await (await leer("/liga", clave)).json()).liga, "La oficina");
+  assert.equal((await (await liga()).json()).liga, "Los amigos");
+  assert.deepEqual((await (await leer("/ligas", clave)).json()).map((l) => [l.id, l.premios]), [["L2", false], ["L1", true]]);
+  assert.deepEqual((await (await leer("/ligas", READ)).json()).map((l) => [l.id, l.premios]), [["L1", true]]);
+  // Pedirlo otra vez enseguida no vuelve a llamar a LaLiga.
+  const antes = falso.peticiones;
+  assert.equal((await cuenta("cuenta/actualizar", clave, { liga: "L2" })).status, 200);
+  assert.equal(falso.peticiones, antes);
+
+  // Avisos con el bot compartido, a su propio chat.
+  const { url } = (await cuenta("cuenta/avisos/iniciar", clave)).datos;
+  assert.match(url, /^https:\/\/t\.me\/robos_bot\?start=/);
+  assert.equal((await cuenta("cuenta/avisos/terminar", clave)).status, 409);
+  telegram.updates.push({ message: { chat: { id: 55, type: "private", first_name: "Marta" }, text: `/start ${url.split("=")[1]}` } });
+  assert.equal((await cuenta("cuenta/avisos/terminar", clave)).datos.nombre, "Marta");
+  assert.equal(telegram.mensajes.at(-1).chat_id, 55);
+  assert.ok(!JSON.stringify(await cuenta("cuenta/estado", clave)).includes(TOKEN));
+
+  // Quien invita sabe si funciona, pero no qué ligas ni qué saldo tiene.
+  const { datos: amigos } = await admin("amigos");
+  assert.deepEqual(Object.keys(amigos[0]).sort(), ["aceptada", "conectado", "creadaEn", "id", "nombre", "ultimaActualizacion"]);
+  assert.equal(amigos[0].conectado, true);
+
+  // El repaso de cada media hora también le llega.
+  const de = async () => (await (await leer("/liga", clave)).json()).actualizadoEn;
+  const previa = await de();
+  assert.equal((await fetch(`${base}/__scheduled?cron=*+*+*+*+*`)).status, 200);
+  assert.ok((await de()) > previa);
+
+  // Puede quitar la primera liga: en su cuenta ninguna es pública.
+  assert.equal((await cuenta("cuenta/liga/quitar", clave, { id: "L2" })).status, 200);
+  assert.equal((await cuenta("cuenta/borrar", clave)).status, 200);
+  assert.equal((await leer("/ligas", clave)).status, 401);
+  assert.deepEqual((await admin("amigos")).datos, []);
+  assert.equal((await liga()).status, 200);
+  const otra = (await cuenta("alta", "", { invitacion: await invitar("Leo") })).datos.clave;
+  assert.equal((await admin("amigos/quitar", { id: otra.split(".")[1] })).status, 200);
+  assert.equal((await cuenta("cuenta/estado", otra)).status, 401);
 });

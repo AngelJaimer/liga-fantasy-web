@@ -41,7 +41,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
             <Cabecera />
             <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6">{children}</main>
             <footer className="px-4 pb-[calc(5rem+env(safe-area-inset-bottom))] pt-4 text-center text-xs text-neutral-500 md:pb-6">
-              Datos de LaLiga Fantasy. Los pagos salen del Google Sheet de la liga.
+              Web no oficial, sin relación con LaLiga. Datos de LaLiga Fantasy.
             </footer>
             <BarraInferior />
           </LigaProvider>

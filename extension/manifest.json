@@ -1,0 +1,12 @@
+{
+  "manifest_version": 3,
+  "name": "Conectar Liga Fantasy",
+  "version": "1.0",
+  "description": "Termina el login de LaLiga Fantasy y te devuelve a la web de la liga. Puedes quitarla después.",
+  "permissions": ["webRequest"],
+  "host_permissions": ["https://login.laliga.es/*"],
+  "background": { "service_worker": "fondo.js" },
+  "content_scripts": [
+    { "matches": ["https://angeljaimer.github.io/liga-fantasy-web/cuenta*"], "js": ["aviso.js"] }
+  ]
+}

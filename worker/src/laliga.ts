@@ -492,3 +492,19 @@ export function normalizarJornada(crudo: unknown): PuntosJornada[] | null {
   });
   return filas.some((f) => f.puntos > 0) ? filas : null;
 }
+
+export type LigaElegida = { id: string; nombre: string };
+
+/** Cómo va una cuenta, para /admin y la página Cuenta. */
+export type Estado = {
+  conectado: boolean;
+  loginCaducado: boolean;
+  /** La primera es la principal: la que se ve sin clave en Premios y Mercado. */
+  ligas: (LigaElegida & { ultimaActualizacion: string | null; ultimoError: string | null })[];
+  /** De la cuenta o, si no, de la primera liga que falle. */
+  ultimoError: string | null;
+  enPausaHasta: string | null;
+  /** Nombre del chat de Telegram que recibe los avisos. */
+  avisos: string | null;
+  ultimoFalloAviso: string | null;
+};
