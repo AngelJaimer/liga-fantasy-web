@@ -5,7 +5,7 @@
  *
  * No es una predicción oficial. Se agrupan todos los casos de la temporada por
  * su cambio diario (en 8 grupos iguales) y se mira qué pasó después: hasta dónde
- * llegó el valor en 14 y 30 días. La probabilidad de recuperar una cláusula es
+ * llegó el valor en 7, 14 y 30 días. La probabilidad de recuperar una cláusula es
  * la fracción de casos parecidos cuyo valor alcanzó ese múltiplo.
  */
 import { writeFileSync } from "node:fs";
@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
 import { descargarHistoricos } from "./historico-laliga.mjs";
 
 const SALIDA = path.join(path.dirname(fileURLToPath(import.meta.url)), "../public/proyecciones.json");
-const HORIZONTES = [14, 30];
+const HORIZONTES = [7, 14, 30];
 const GRUPOS = 8;
 // Por debajo de 1M manda el suelo de precio del juego y la tendencia no dice nada.
 const VALOR_MINIMO = 1_000_000;

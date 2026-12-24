@@ -3,7 +3,7 @@ import type { NextConfig } from "next";
 
 // GitHub Pages sirve el repo bajo /<nombre-del-repo>/, así que hay que
 // avisar a Next del prefijo (basePath) para que las rutas y los assets
-// estáticos (public/mercado.json incluido) se resuelvan bien.
+// estáticos (public/proyecciones.json incluido) se resuelvan bien.
 const BASE_PATH = "/liga-fantasy-web";
 
 const nextConfig: NextConfig = {

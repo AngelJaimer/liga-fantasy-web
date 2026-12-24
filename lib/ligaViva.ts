@@ -1,4 +1,5 @@
-import type { DatosLiga } from "../worker/src/laliga";
+import type { DatosLiga, MercadoPublico } from "../worker/src/laliga";
+import type { Premios } from "../worker/src/premios";
 import type { Proyecciones } from "./robos";
 
 // URL pública del Worker (ver worker/README.md). No es un secreto: la
@@ -20,6 +21,21 @@ export async function cargarLiga(clave: string): Promise<DatosVivos> {
   if (!res.ok || !cuerpo) throw new Error(cuerpo?.error ?? `HTTP ${res.status}`);
   return cuerpo as DatosVivos;
 }
+
+async function leerPublico<T>(ruta: string): Promise<T> {
+  const res = await fetch(`${LIGA_API_URL}${ruta}`);
+  const cuerpo = await res.json().catch(() => null);
+  if (!res.ok || !cuerpo) throw new Error(cuerpo?.error ?? `HTTP ${res.status}`);
+  return cuerpo as T;
+}
+
+/** No necesita clave: el Worker solo publica jugador, precio y cierre. */
+export const cargarMercado = () => leerPublico<MercadoPublico>("/mercado");
+
+export type PremiosVivos = Premios & { actualizadoEn: string };
+
+/** Tampoco necesita clave: es lo mismo que enseña el Google Sheet del grupo. */
+export const cargarPremios = () => leerPublico<PremiosVivos>("/premios");
 
 export async function cargarProyecciones(): Promise<Proyecciones> {
   const res = await fetch(`${BASE_PATH}/proyecciones.json`, { cache: "no-cache" });

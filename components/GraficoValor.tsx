@@ -16,8 +16,8 @@ export function fechaDe(t: Tendencia, i: number): string {
   return d.toLocaleDateString("es-ES", { day: "2-digit", month: "2-digit", timeZone: "UTC" });
 }
 
-/** Valor de los últimos 30 días, con la cláusula como línea de referencia. */
-export default function GraficoValor({ t, clausula }: { t: Tendencia; clausula: number }) {
+/** Valor de los últimos 30 días, con la cláusula (si la hay) como línea de referencia. */
+export default function GraficoValor({ t, clausula }: { t: Tendencia; clausula?: number }) {
   const [activo, setActivo] = useState<number | null>(null);
   const v = t.valores;
   if (v.length < 2) return null;
@@ -25,7 +25,7 @@ export default function GraficoValor({ t, clausula }: { t: Tendencia; clausula: 
   const minV = Math.min(...v);
   const maxV = Math.max(...v);
   // La cláusula solo entra en la escala si no aplasta la línea del valor.
-  const conClausula = clausula <= maxV * 1.5 && clausula >= minV / 1.5;
+  const conClausula = clausula !== undefined && clausula <= maxV * 1.5 && clausula >= minV / 1.5;
   const lo0 = conClausula ? Math.min(minV, clausula) : minV;
   const hi0 = conClausula ? Math.max(maxV, clausula) : maxV;
   const aire = (hi0 - lo0 || hi0 * 0.1) * 0.08;

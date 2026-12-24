@@ -1,4 +1,4 @@
-import type { DatosLiga, JugadorLiga, Semana } from "../worker/src/laliga";
+import type { DatosLiga, EnMercado, JugadorLiga, Semana } from "../worker/src/laliga";
 
 type Grupo = { casos: number; mediana: number; maximos: number[] };
 type Modelo = { bordes: number[]; grupos: Grupo[] };
@@ -14,9 +14,12 @@ export type Tendencia = {
 export type Proyecciones = {
   actualizadoEn: string;
   valorMinimo: number;
-  modelos: Record<"14" | "30", Modelo>;
+  modelos: Record<"7" | "14" | "30", Modelo>;
   jugadores: Record<string, Tendencia>;
 };
+
+/** Valor central estimado a 7, 14 y 30 días. */
+export type Proyeccion = Record<7 | 14 | 30, number>;
 
 export type Robo = {
   jugador: JugadorLiga;
@@ -24,11 +27,13 @@ export type Robo = {
   /** Cuánto cuesta la cláusula por encima del valor (0.2 = 20 % más cara). */
   sobrecoste: number;
   cambioDiario: number | null;
-  /** Valor central estimado a 30 días. */
-  proyeccion30: number | null;
-  /** Probabilidad (0-1) de que el valor llegue a la cláusula en ese plazo. */
+  proyeccion: Proyeccion | null;
+  /**
+   * Probabilidad (0-1) de que el valor llegue a la cláusula en ese plazo. El
+   * principal es 14 días: lo que dura el bloqueo de una cláusula.
+   */
+  prob7: number | null;
   prob14: number | null;
-  prob30: number | null;
   casos: number;
   tendencia: Tendencia | null;
 };
@@ -62,33 +67,41 @@ function probabilidad(grupo: Grupo, multiplo: number): number | null {
   return grupo.maximos.filter((m) => m >= multiplo).length / grupo.maximos.length;
 }
 
+function ultimoCambio(t: Tendencia | null): number | null {
+  const [previo, ultimo] = t?.valores.slice(-2) ?? [];
+  return previo && ultimo ? ultimo / previo - 1 : null;
+}
+
+function proyectar(p: Proyecciones, valor: number, cambio: number): Proyeccion {
+  const a = (dias: 7 | 14 | 30) => valor * grupoDe(p.modelos[dias], cambio).mediana;
+  return { 7: a(7), 14: a(14), 30: a(30) };
+}
+
 export function evaluarRobo(jugador: JugadorLiga, p: Proyecciones | null): Robo | null {
   const { clausula, valor } = jugador;
   if (!clausula || !valor) return null;
   const tendencia = p?.jugadores[jugador.id] ?? null;
-  const [previo, ultimo] = tendencia?.valores.slice(-2) ?? [];
-  const cambioDiario = previo && ultimo ? ultimo / previo - 1 : null;
+  const cambioDiario = ultimoCambio(tendencia);
   const multiplo = clausula / valor;
   const robo: Robo = {
     jugador,
     clausula,
     sobrecoste: multiplo - 1,
     cambioDiario,
-    proyeccion30: null,
+    proyeccion: null,
+    prob7: multiplo <= 1 ? 1 : null,
     prob14: multiplo <= 1 ? 1 : null,
-    prob30: multiplo <= 1 ? 1 : null,
     casos: 0,
     tendencia,
   };
   if (!p || cambioDiario === null || valor < p.valorMinimo) return robo;
   const g14 = grupoDe(p.modelos["14"], cambioDiario);
-  const g30 = grupoDe(p.modelos["30"], cambioDiario);
   return {
     ...robo,
-    proyeccion30: valor * g30.mediana,
+    proyeccion: proyectar(p, valor, cambioDiario),
+    prob7: probabilidad(grupoDe(p.modelos["7"], cambioDiario), multiplo),
     prob14: probabilidad(g14, multiplo),
-    prob30: probabilidad(g30, multiplo),
-    casos: g30.casos,
+    casos: g14.casos,
   };
 }
 
@@ -104,8 +117,9 @@ export type Filtros = {
   orden: Orden;
 };
 
+/** Lo que se ganaría a 14 días según la proyección. */
 export function margen(r: Robo): number | null {
-  return r.proyeccion30 === null ? null : r.proyeccion30 - r.clausula;
+  return r.proyeccion === null ? null : r.proyeccion[14] - r.clausula;
 }
 
 export function buscarRobos(
@@ -116,7 +130,7 @@ export function buscarRobos(
 ): Robo[] {
   const nulosAlFinal = (n: number | null) => n ?? -Infinity;
   const clave: Record<Orden, (r: Robo) => number> = {
-    prob: (r) => nulosAlFinal(r.prob30),
+    prob: (r) => nulosAlFinal(r.prob14),
     margen: (r) => nulosAlFinal(margen(r)),
     sobrecoste: (r) => -r.sobrecoste,
     clausula: (r) => -r.clausula,
@@ -128,12 +142,51 @@ export function buscarRobos(
     .filter((j) => f.abreEnDias === null || abreEn(j, ahora) <= ahora + f.abreEnDias * DIA_MS)
     .flatMap((j) => evaluarRobo(j, p) ?? [])
     .filter((r) => f.clausulaMax === null || r.clausula <= f.clausulaMax)
-    .filter((r) => f.probMin === 0 || (r.prob30 ?? 0) >= f.probMin)
+    .filter((r) => f.probMin === 0 || (r.prob14 ?? 0) >= f.probMin)
     .sort(
       (a, b) =>
         comparar(clave[f.orden](a), clave[f.orden](b)) ||
         comparar(nulosAlFinal(margen(a)), nulosAlFinal(margen(b)))
     );
+}
+
+export type Oferta = {
+  jugador: EnMercado;
+  cambioDiario: number | null;
+  proyeccion: Proyeccion | null;
+  /**
+   * Precio que el valor alcanzó en 14 días en la mitad de los casos parecidos.
+   * 0 = no compensa ni al precio de salida; null = no hay datos para estimarlo.
+   */
+  puja: number | null;
+  tendencia: Tendencia | null;
+};
+
+/** Ofertas aún abiertas, primero las que más margen dejan sobre el precio de salida. */
+export function evaluarMercado(
+  mercado: EnMercado[],
+  p: Proyecciones | null,
+  ahora: number
+): Oferta[] {
+  const margenPuja = (o: Oferta) =>
+    o.puja === null ? -2 : o.puja === 0 ? -1 : o.puja / (o.jugador.precio ?? o.jugador.valor) - 1;
+  return mercado
+    .filter((j) => !j.cierra || Date.parse(j.cierra) > ahora)
+    .map((jugador): Oferta => {
+      const tendencia = p?.jugadores[jugador.id] ?? null;
+      const cambioDiario = ultimoCambio(tendencia);
+      const oferta: Oferta = { jugador, cambioDiario, proyeccion: null, puja: null, tendencia };
+      if (!p || cambioDiario === null || jugador.valor < p.valorMinimo) return oferta;
+      const grupo = grupoDe(p.modelos["14"], cambioDiario);
+      if (grupo.maximos.length === 0) return oferta;
+      const puja = jugador.valor * grupo.maximos[Math.floor(grupo.maximos.length / 2)];
+      return {
+        ...oferta,
+        proyeccion: proyectar(p, jugador.valor, cambioDiario),
+        puja: puja >= (jugador.precio ?? jugador.valor) ? puja : 0,
+      };
+    })
+    .sort((a, b) => margenPuja(b) - margenPuja(a));
 }
 
 /** Jugadores cuya cláusula está bloqueada, el que antes se abre primero. */

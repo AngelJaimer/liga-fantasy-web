@@ -1,11 +1,10 @@
-name: Scrapear mercado y publicar en GitHub Pages
+name: Calcular proyecciones y publicar en GitHub Pages
 
 on:
   push:
     branches: [main]
   schedule:
-    # 03:00 UTC ≈ poco después de que FútbolFantasy.com recalcule el
-    # mercado a las 00:17 hora española (CET/CEST según época del año).
+    # LaLiga recalcula los valores poco después de las 00:00 hora española.
     - cron: "0 3 * * *"
   workflow_dispatch: {}
 
@@ -32,13 +31,6 @@ jobs:
       - name: Instalar dependencias
         run: npm ci
 
-      # Se hace ANTES del build para que el índice quede horneado en el
-      # export estático, y también se comitea a main para que quede en el
-      # repo (útil para `npm run dev` en local sin tener que esperar el
-      # scrape completo).
-      - name: Scrapear mercado (jugadores + puja máxima rentable)
-        run: node scripts/scrape-mercado.mjs
-
       # Histórico oficial de LaLiga Fantasy para /liga. Si falla, se publica
       # con las últimas proyecciones comiteadas en vez de parar todo el sitio.
       - name: Calcular proyecciones de valor
@@ -49,8 +41,8 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add public/mercado.json public/proyecciones.json
-          git diff --cached --quiet && echo "Sin cambios en el mercado" || git commit -m "chore: actualizar mercado $(date -u +%F)"
+          git add public/proyecciones.json
+          git diff --cached --quiet && echo "Sin cambios" || git commit -m "chore: actualizar proyecciones $(date -u +%F)"
           git push
 
       - name: Build estático
