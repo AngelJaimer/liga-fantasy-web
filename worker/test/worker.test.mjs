@@ -17,6 +17,16 @@ const falso = { valido: "", refresh: "", renovaciones: 0, romper: null, peticion
 const jwt = (n, segundos) =>
   `x.${Buffer.from(JSON.stringify({ n, exp: Math.floor(Date.now() / 1000) + segundos })).toString("base64url")}.x`;
 
+const DIA = 86_400_000;
+const hace = (dias) => new Date(Date.now() - dias * DIA).toISOString();
+const evento = (id, activityTypeId, dias, x) => ({ id, activityTypeId, createdAt: hace(dias), ...x });
+/** 10 páginas (más de las que se leen de una vez), de lo más nuevo a lo más viejo. */
+let tablon = [
+  [evento("v", 33, 1.5, { user1Id: "u1", playerMasterId: 50, amount: 2_000_000 })],
+  ...Array.from({ length: 8 }, (_, i) => [evento(`r${i}`, 6, 2 + i, { user1Id: "u1", amount: 1_000_000 })]),
+  [evento("c", 31, 10.5, { user1Id: "u1", playerMasterId: 50, amount: 3_000_000 })],
+];
+
 function rutas(ruta) {
   return {
     [`${C}/week/current`]: { weekNumber: 18, isLive: false, openingWeekDate: "2027-01-02T14:00:00+01:00" },
@@ -28,7 +38,7 @@ function rutas(ruta) {
     [`${C}/teams/T2/money`]: { teamMoney: 5000, teamInvestment: 1200 },
     [`${C}/leagues`]: [{ id: "L1", name: "Los amigos" }],
     [`${C}/leagues/L1/standing`]: [
-      { id: "T1", manager: "Ana", points: 40, position: 1 },
+      { id: "T1", manager: "Ana", points: 40, position: 1, team: { id: "T1", manager: { id: "u1" } } },
       { position: 2, team: { id: "T2", teamPoints: 35, manager: { id: "u2", managerName: "Beto" } } },
     ],
     ...Object.fromEntries(
@@ -40,6 +50,7 @@ function rutas(ruta) {
         ],
       ])
     ),
+    ...Object.fromEntries(tablon.map((filas, i) => [`${C}/leagues/L1/activity/${i}`, filas])),
     [`${C}/league/L1/market`]: [
       { discr: "marketPlayerLeague", salePrice: 100, expirationDate: FUTURO, bid: { money: 777 }, playerMaster: { id: "10", marketValue: 100 } },
       { discr: "marketPlayerTeam", salePrice: 95, sellerTeam: { manager: { managerName: "Beto" } }, playerMaster: { id: "11", nickname: "Otro", positionId: 2, marketValue: 80 } },
@@ -164,7 +175,7 @@ test("elige liga, renueva el token y publica los datos", async () => {
   const d = JSON.parse(texto);
   assert.deepEqual(d.equipos.map((e) => [e.id, e.nombre, e.puntos]), [["T1", "Ana", 40], ["T2", "Beto", 35]]);
   assert.deepEqual(d.jugadores.map((j) => j.id), ["10", "11"]); // sin el entrenador
-  assert.deepEqual(d.miEquipo, { id: "T2", disponible: 3800 });
+  assert.deepEqual(d.miEquipo, { id: "T2", saldo: 5000, disponible: 3800 });
   assert.equal(d.jugadores[0].club, "FC Barcelona");
   assert.equal(d.jugadores[0].bloqueadaHasta, "2098-12-31T23:00:00.000Z");
   assert.equal(d.jugadores[1].blindadoHasta, "2099-02-01T00:00:00.000Z");
@@ -191,13 +202,34 @@ test("los premios salen de las jornadas y no se releen todas cada vez", async ()
   assert.deepEqual(p.equipos.map((e) => [e.nombre, e.total]), [["Ana", 42], ["Beto", 32]]);
   const antes = falso.peticiones;
   assert.equal((await admin("actualizar")).status, 200);
-  assert.ok(falso.peticiones - antes < 12);
+  assert.ok(falso.peticiones - antes < 15);
+});
+
+test("el tablón se baja a trozos, y con él completo salen los saldos", async () => {
+  const saldos = async () => (await (await liga()).json()).saldos;
+  const s = await saldos(); // tras dos actualizaciones: 8 páginas y luego el resto
+  assert.equal(s.completo, true);
+  assert.equal(s.movimientos, 10);
+  // 100 − 3 + 8 + 2 = 107 M, más 11 recompensas diarias como mucho.
+  assert.deepEqual(s.equipos, [{ equipoId: "T1", min: 107e6, max: 108.1e6 }]);
+  assert.equal(s.control.real, 5000);
+
+  // Página nueva entera y fallo en la siguiente: queda un hueco y no se estima.
+  tablon = [[evento("n", 6, 0.1, { user1Id: "u1", amount: 5_000_000 })], ...tablon];
+  tablon.splice(1, 0, [evento("n2", 6, 0.2, { user1Id: "u1", amount: 5_000_000 })]);
+  falso.romper = { ruta: `${C}/leagues/L1/activity/1`, status: 500 };
+  assert.equal((await admin("actualizar")).status, 200);
+  assert.equal((await saldos()).completo, false);
+  falso.romper = null;
+  for (let i = 0; i < 2; i++) assert.equal((await admin("actualizar")).status, 200);
+  const t = await saldos();
+  assert.deepEqual([t.completo, t.movimientos, t.equipos[0].min], [true, 12, 117e6]);
 });
 
 test("si falla el saldo, se sigue sabiendo cuál es mi equipo", async () => {
   falso.romper = { ruta: `${C}/teams/T2/money`, status: 500 };
   assert.equal((await admin("actualizar")).status, 200);
-  assert.deepEqual((await (await liga()).json()).miEquipo, { id: "T2", disponible: null });
+  assert.deepEqual((await (await liga()).json()).miEquipo, { id: "T2", saldo: null, disponible: null });
   falso.romper = null;
 });
 

@@ -53,6 +53,12 @@ volver a desplegarlo (las claves y la sesión se conservan):
 npx wrangler deploy
 ```
 
+## Saldo de los rivales
+
+LaLiga solo enseña el saldo propio. El de los demás se estima con el tablón de la liga
+(ver `src/saldos.ts`). La primera vez se descarga todo el historial, 8 páginas por
+actualización, así que puede tardar varias. Al cambiar de liga se empieza de cero.
+
 ## Qué pasa cuando algo falla
 
 - **La sesión caduca:** `/admin` lo dice y hay que volver a entrar. Se renueva sola

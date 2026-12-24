@@ -8,6 +8,8 @@
  * Aquí solo hay GET: este Worker no puede pujar, vender ni pagar cláusulas.
  */
 
+import type { Movimiento, Saldos } from "./saldos.ts";
+
 const POLITICA = "B2C_1A_5ULAIP_PARAMETRIZED_SIGNIN";
 const CLIENT_ID = "af88bcff-1157-40a0-b579-030728aacf0b";
 const REDIRECT_URI = "authredirect://com.lfp.laligafantasy";
@@ -181,6 +183,9 @@ export const RUTAS = {
     `${COMPETICION}/leagues/${encodeURIComponent(liga)}/standing/${n}`,
   plantilla: (liga: string, equipo: string) =>
     `${COMPETICION}/leagues/${encodeURIComponent(liga)}/teams/${encodeURIComponent(equipo)}`,
+  /** De más reciente a más antiguo, en páginas de tamaño variable. */
+  actividad: (liga: string, pagina: number) =>
+    `${COMPETICION}/leagues/${encodeURIComponent(liga)}/activity/${pagina}`,
   jugadores: `${COMPETICION}/players`,
   semana: `${COMPETICION}/week/current`,
   clubes: "/api/v3/teams-master",
@@ -239,10 +244,13 @@ export type DatosLiga = {
   mercado: EnMercado[] | null;
   /** El equipo de la cuenta conectada; null si no se pudo identificar. */
   miEquipo: MiEquipo | null;
+  /** null si no se pudo leer el tablón o falta el id de los mánagers. */
+  saldos: Saldos | null;
 };
 
 export type MiEquipo = {
   id: string;
+  saldo: number | null;
   /** Saldo menos lo comprometido en pujas; null si no se pudo leer. */
   disponible: number | null;
 };
@@ -323,6 +331,16 @@ export function normalizarClasificacion(crudo: unknown): Equipo[] {
   return equipos;
 }
 
+function idUsuario(fila: Json): string | null {
+  const equipo = objeto(fila.team);
+  return (
+    texto(objeto(equipo.manager).id) ??
+    texto(equipo.managerId) ??
+    texto(fila.managerId) ??
+    texto(fila.userId)
+  );
+}
+
 /** Busca en la clasificación el equipo del usuario conectado. */
 export function equipoPropio(clasificacion: unknown, yo: unknown): string | null {
   const usuario = objeto(yo);
@@ -330,16 +348,44 @@ export function equipoPropio(clasificacion: unknown, yo: unknown): string | null
   if (!mio) return null;
   for (const fila of lista(clasificacion, "clasificación")) {
     const equipo = objeto(fila.team);
-    const manager = texto(objeto(equipo.manager).id) ?? texto(equipo.managerId) ?? texto(fila.managerId);
-    if (manager === mio) return texto(equipo.id) ?? texto(fila.teamId);
+    if (idUsuario(fila) === mio) return texto(equipo.id) ?? texto(fila.teamId);
   }
   return null;
 }
 
-export function normalizarDinero(crudo: unknown): number | null {
+export function normalizarDinero(crudo: unknown): Omit<MiEquipo, "id"> {
   const d = objeto(crudo);
   const saldo = numero(d.teamMoney);
-  return saldo === null ? null : saldo - (numero(d.teamInvestment) ?? 0);
+  return { saldo, disponible: saldo === null ? null : saldo - (numero(d.teamInvestment) ?? 0) };
+}
+
+/** El tablón nombra a los mánagers por su id de usuario, no por el de su equipo. */
+export function usuariosDe(clasificacion: unknown): Record<string, string> {
+  return Object.fromEntries(
+    lista(clasificacion, "clasificación").flatMap((fila) => {
+      const equipo = objeto(fila.team);
+      const usuario = idUsuario(fila);
+      const id = texto(equipo.id) ?? texto(fila.teamId);
+      return usuario && id ? [[usuario, id]] : [];
+    })
+  );
+}
+
+export function normalizarActividad(crudo: unknown): Movimiento[] {
+  return lista(Array.isArray(crudo) ? crudo : objeto(crudo).data, "tablón").flatMap((e) => {
+    const cuando = fechaIso(e.createdAt);
+    const tipo = numero(e.activityTypeId);
+    if (!cuando || tipo === null) return [];
+    const m = {
+      tipo,
+      en: Date.parse(cuando),
+      usuario1: texto(e.user1Id),
+      usuario2: texto(e.user2Id),
+      jugador: texto(e.playerMasterId),
+      importe: numero(e.amount) ?? 0,
+    };
+    return [{ id: texto(e.id) ?? Object.values(m).join("/"), ...m }];
+  });
 }
 
 export function normalizarMaestro(jugadores: unknown, clubes: unknown): Record<string, FichaMaestra> {

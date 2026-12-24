@@ -1,6 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { PAGINA_ADMIN } from "./admin.ts";
 import { calcularPremios, type Premios } from "./premios.ts";
+import { detectarSubidas, estimarSaldos, type Movimiento, type Subida } from "./saldos.ts";
 import {
   ErrorLaLiga,
   RUTAS,
@@ -10,6 +11,7 @@ import {
   extraerCodigo,
   jornadasCerradas,
   leer,
+  normalizarActividad,
   normalizarClasificacion,
   normalizarDinero,
   normalizarJornada,
@@ -19,6 +21,7 @@ import {
   normalizarPlantilla,
   normalizarSemana,
   renovar,
+  usuariosDe,
   type Bases,
   type DatosLiga,
   type MiEquipo,
@@ -48,11 +51,23 @@ const MAESTRO_TTL = 6 * HORA;
 const PAUSA_BLOQUEO = 6 * HORA;
 const PAUSA_ENTRE_PLANTILLAS = 300;
 const LARGO_MINIMO_CLAVE = 16;
+/**
+ * El historial se baja a trozos: el plan gratuito de Cloudflare limita las
+ * peticiones de cada ejecución. Una liga grande tarda varias actualizaciones.
+ */
+const PAGINAS_POR_VEZ = 8;
 
 /** Una jornada cerrada aún puede cambiar (partidos aplazados, correcciones). */
 const RELEER_JORNADA = 24 * HORA;
 
 type JornadasGuardadas = Record<number, { leidaEn: number; filas: PuntosJornada[] }>;
+type Tablon = {
+  movimientos: Movimiento[];
+  /** true si se llegó al principio y no quedan huecos. */
+  completo: boolean;
+  /** Primera página sin leer, mientras no está completo. */
+  siguiente: number;
+};
 type LigaElegida = { id: string; nombre: string };
 type Resultado<T> = { ok: true; datos: T } | { ok: false; status: number; error: string };
 
@@ -135,6 +150,8 @@ export class Liga extends DurableObject<Env> {
     if (this.kv.get<LigaElegida>("liga")?.id !== id) {
       this.kv.delete("datos");
       this.kv.delete("jornadas");
+      this.kv.delete("tablon");
+      this.kv.delete("subidas");
     }
     this.kv.put("liga", liga);
     return { ok: true, datos: null };
@@ -171,9 +188,16 @@ export class Liga extends DurableObject<Env> {
     );
     const miEquipo = await this.leerMiEquipo(clasificacion);
     const jornadas = semana ? await this.leerJornadas(liga.id, semana) : null;
+    const tablon = await this.leerTablon(liga.id);
     // Si han elegido otra liga (o desconectado) mientras tanto, esto ya no vale.
     if (this.kv.get<LigaElegida>("liga")?.id !== liga.id) return null;
     // Todo o nada: con una plantilla sin leer se conservan los datos anteriores.
+    const ahora = Date.now();
+    const subidas = [
+      ...(this.kv.get<Subida[]>("subidas") ?? []),
+      ...detectarSubidas(this.kv.get<DatosLiga>("datos")?.jugadores ?? [], jugadores, ahora),
+    ];
+    const usuarios = usuariosDe(clasificacion);
     const datos: DatosLiga = {
       liga: liga.nombre,
       actualizadoEn: new Date().toISOString(),
@@ -182,8 +206,21 @@ export class Liga extends DurableObject<Env> {
       jugadores,
       mercado,
       miEquipo,
+      saldos:
+        Object.keys(usuarios).length < equipos.length
+          ? null
+          : estimarSaldos({
+              ...tablon,
+              usuarios,
+              jugadores,
+              subidas,
+              propio: miEquipo?.saldo != null ? { equipoId: miEquipo.id, saldo: miEquipo.saldo } : null,
+              ahora,
+            }),
     };
     this.kv.put("datos", datos);
+    this.kv.put("tablon", tablon);
+    this.kv.put("subidas", subidas);
     if (jornadas) this.kv.put("jornadas", jornadas);
     this.kv.delete("ultimoError");
     return null;
@@ -206,10 +243,56 @@ export class Liga extends DurableObject<Env> {
       equipoPropio(clasificacion, await this.leerConSesion(RUTAS.yo))
     );
     if (!id) return null;
-    const disponible = await this.opcional("el saldo", async () =>
+    const dinero = await this.opcional("el saldo", async () =>
       normalizarDinero(await this.leerConSesion(RUTAS.dinero(id)))
     );
-    return { id, disponible };
+    return { id, saldo: null, disponible: null, ...dinero };
+  }
+
+  /** Trae lo nuevo del tablón y, si falta historial, sigue por donde iba. */
+  private async leerTablon(ligaId: string): Promise<Tablon> {
+    const previo = this.kv.get<Tablon>("tablon") ?? { movimientos: [], completo: false, siguiente: 0 };
+    const porId = new Map(previo.movimientos.map((m) => [m.id, m]));
+    const hasta = (completo: boolean, siguiente: number): Tablon => ({
+      movimientos: [...porId.values()],
+      completo,
+      siguiente,
+    });
+    let enlazado = false;
+    let pagina = 0;
+    for (let i = 0; i < PAGINAS_POR_VEZ; i++) {
+      await scheduler.wait(PAUSA_ENTRE_PLANTILLAS);
+      const filas = await this.opcional(`la página ${pagina} del tablón`, () =>
+        this.leerPaginaTablon(ligaId, pagina)
+      );
+      if (!filas) {
+        // Sin nada nuevo leído, sigue valiendo lo que había.
+        if (pagina === 0) return previo;
+        break;
+      }
+      if (filas.length === 0) return hasta(porId.size > 0, pagina);
+      const conocida = filas.some((m) => porId.has(m.id));
+      for (const m of filas) porId.set(m.id, m);
+      pagina++;
+      if (conocida && !enlazado) {
+        if (previo.completo) return hasta(true, pagina);
+        // Lo nuevo empuja lo viejo hacia delante, así que volver a `siguiente` no salta nada.
+        enlazado = true;
+        pagina = Math.max(pagina, previo.siguiente);
+      }
+    }
+    // Se quedó a medias: la próxima vez sigue desde aquí, sin dejar huecos.
+    return hasta(false, pagina);
+  }
+
+  private async leerPaginaTablon(ligaId: string, pagina: number): Promise<Movimiento[]> {
+    try {
+      return normalizarActividad(await this.leerConSesion(RUTAS.actividad(ligaId, pagina)));
+    } catch (e) {
+      // Pasada la última página, un 404 es el final; en la primera es un fallo.
+      if (pagina > 0 && e instanceof ErrorLaLiga && e.status === 404) return [];
+      throw e;
+    }
   }
 
   /** Lee la última jornada cerrada siempre, y las demás una vez al día. */
