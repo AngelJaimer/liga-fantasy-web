@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { detectarSubidas, estimarSaldos, medirTendencia, ponerClausulas, ponerValores, type Movimiento } from "../worker/src/saldos.ts";
+import { detectarSubidas, estimarSaldos, medirTendencia, ponerClausulas, ponerValores, saldoProbable, type Movimiento } from "../worker/src/saldos.ts";
 
 const T0 = Date.parse("2026-08-01T00:00:00Z");
 const DIA = 86_400_000;
@@ -92,6 +92,41 @@ test("desde un saldo conocido solo cuenta lo de después", () => {
   assert.deepEqual(de(r, "A"), [39, 41]);
   assert.deepEqual(r.equipos[0].partida, partidas.A);
   assert.equal(r.equipos[1].partida, null);
+});
+
+test("quien puntuó no estaba en negativo al empezar la jornada", () => {
+  // A vende por 60 M (comprado por 10) y se queda en 0 o en −25 M según si fue una subida.
+  const movs = [mov(31, 1, "ua", 10_000_001, "p"), mov(1, 20, "ub", 60_000_100, "p", "ua"), mov(31, 21, "ua", 150 * M, "q")];
+  const jornada = { inicio: T0 + 25 * DIA, puntuaron: ["A"] };
+  assert.ok(de(estimar(movs), "A")[0] < -24);
+  assert.equal(de(estimar(movs, { jornadas: [jornada] }), "A")[0], 0);
+  assert.ok(de(estimar(movs, { jornadas: [{ ...jornada, puntuaron: ["B"] }] }), "A")[0] < -24);
+  assert.ok(de(estimar(movs, { jornadas: [{ ...jornada, inicio: T0 + 60 * DIA }] }), "A")[0] < -24); // aún no ha empezado
+});
+
+test("en las 24 horas antes de una jornada solo caben ofertas", () => {
+  const movs = [mov(31, 1, "ua", 10_000_001, "p"), mov(1, 20, "ub", 60_000_100, "p", "ua")];
+  const posible = (dia: number) =>
+    estimar(movs, { jornadas: [{ inicio: T0 + dia * DIA, puntuaron: [] }] }).equipos[0].desglose.subidas[1];
+  assert.equal(posible(20.5), 0);
+  assert.ok(posible(22) > 24 * M);
+  assert.ok(posible(19.9) > 24 * M);
+});
+
+test("una cifra redonda parece una oferta: sube el saldo probable, no el mínimo", () => {
+  const con = (importe: number) => estimar([mov(31, 1, "ua", 10_000_001, "p"), mov(1, 20, "ub", importe, "p", "ua")]).equipos[0];
+  const [oferta, dudosa] = [con(30 * M), con(30_000_100)];
+  assert.ok(oferta.suelo > oferta.min + 9 * M);
+  assert.equal(dudosa.suelo, dudosa.min);
+  assert.ok(saldoProbable(oferta, 1) > saldoProbable(dudosa, 1) + 9 * M);
+  assert.equal(saldoProbable(oferta, 50), oferta.min);
+});
+
+test("los premios por puntos y los del once ideal se cuentan aparte", () => {
+  const r = estimar([mov(6, 5, "ua", 4 * M), mov(12, 5, "ua", M), mov(20, 6, "ua", M), mov(40, 7, "ua", M)]);
+  const { premios, otrosPremios } = r.equipos[0].desglose;
+  assert.deepEqual([premios, otrosPremios, de(r, "A")[0]], [4 * M, 2 * M, 106]);
+  assert.deepEqual(r.sinContar, [40]); // un tipo nuevo no se cuela en silencio
 });
 
 test("un traspaso antes de 14 días o por debajo de la cláusula no es una cláusula", () => {

@@ -79,6 +79,15 @@ for (const p of futuros) {
   }
 }
 
+// Comienzo de cada jornada. Un partido adelantado no cuenta: hacen falta 4 en 3 días.
+const TRES_DIAS = 3 * 86_400_000;
+const inicios = {};
+for (const n of new Set(partidos.map((p) => p.jornada))) {
+  const horas = partidos.filter((p) => p.jornada === n).map((p) => Date.parse(p.matchDate)).sort((a, b) => a - b);
+  const primero = horas.find((h, i) => horas[i + 3] - h <= TRES_DIAS);
+  if (primero) inicios[n] = new Date(primero).toISOString();
+}
+
 const ultimas = [...new Set(jugados.map((p) => p.jornada))].sort((a, b) => b - a).slice(0, 5);
 const jugadores = {};
 const todos = [];
@@ -100,6 +109,6 @@ if (todos.length < 1000 && semana.weekNumber > 5) throw new Error("Muy pocos dat
 
 writeFileSync(
   SALIDA,
-  JSON.stringify({ actualizadoEn: new Date().toISOString(), mediaLiga: redondear(media(todos)), clubes, jugadores })
+  JSON.stringify({ actualizadoEn: new Date().toISOString(), mediaLiga: redondear(media(todos)), inicios, clubes, jugadores })
 );
 console.log(`Guardado: ${Object.keys(jugadores).length} jugadores, ${futuros.length} partidos por jugar`);

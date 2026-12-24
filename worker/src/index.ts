@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { PAGINA_ADMIN } from "./admin.ts";
 import { calcularPremios, type Premios } from "./premios.ts";
-import { detectarSubidas, estimarSaldos, medirTendencia, ponerClausulas, ponerValores, type Movimiento, type Partida, type Subida, type ValoresDiarios } from "./saldos.ts";
+import { detectarSubidas, estimarSaldos, medirTendencia, ponerClausulas, ponerValores, type Jornada, type Movimiento, type Partida, type Saldos, type Subida, type ValoresDiarios } from "./saldos.ts";
 import {
   ErrorLaLiga,
   RUTAS,
@@ -39,7 +39,7 @@ export interface Env {
   ADMIN_KEY?: string;
   READ_KEY?: string;
   ORIGENES: string;
-  /** valores.json publicado con la web. */
+  /** valores.json publicado con la web; partidos.json está al lado. */
   VALORES_URL: string;
   /** Solo para las pruebas: apuntan a un servidor falso. */
   API_BASE?: string;
@@ -221,6 +221,7 @@ export class Liga extends DurableObject<Env> {
       jugadores,
       subidas,
       propio: miEquipo?.saldo != null ? { equipoId: miEquipo.id, saldo: miEquipo.saldo } : null,
+      jornadas: await this.jornadasEmpezadas(jornadas ?? {}, ahora),
       ahora,
     };
     const datos: DatosLiga = {
@@ -234,7 +235,7 @@ export class Liga extends DurableObject<Env> {
       saldos:
         Object.keys(usuarios).length < equipos.length
           ? null
-          : { ...estimarSaldos({ ...base, partidas }), tendencia: medirTendencia(estimarSaldos(base)) },
+          : this.saldos(base, partidas),
     };
     this.kv.put("datos", datos);
     this.kv.put("tablon", tablon);
@@ -329,6 +330,36 @@ export class Liga extends DurableObject<Env> {
     }
     // Se quedó a medias: la próxima vez sigue desde aquí, sin dejar huecos.
     return hasta(false, pagina);
+  }
+
+  private saldos(base: Parameters<typeof estimarSaldos>[0], partidas: Record<string, Partida>): Saldos {
+    const libre = estimarSaldos(base);
+    return {
+      ...estimarSaldos({ ...base, partidas }),
+      tendencia: medirTendencia(libre),
+      sinPartida: libre.control && { min: libre.control.min, max: libre.control.max },
+    };
+  }
+
+  /** Cuándo empezó cada jornada y quién puntuó. Un extra: sin ello, el rango es más ancho. */
+  private async jornadasEmpezadas(guardadas: JornadasGuardadas, ahora: number): Promise<Jornada[]> {
+    let inicios = this.kv.get<{ en: number; fechas: Record<string, string> }>("inicios");
+    if (!inicios || ahora - inicios.en > RELEER_JORNADA) {
+      try {
+        const res = await fetch(new URL("partidos.json", this.env.VALORES_URL), { signal: AbortSignal.timeout(15_000) });
+        const fechas = res.ok ? ((await res.json()) as { inicios?: Record<string, string> }).inicios : undefined;
+        if (!fechas) throw new Error(`HTTP ${res.status}, sin fechas`);
+        inicios = { en: ahora, fechas };
+        this.kv.put("inicios", inicios);
+      } catch (e) {
+        console.warn("No se pudo leer cuándo empezó cada jornada:", e instanceof Error ? e.message : e);
+      }
+    }
+    return Object.entries(guardadas).flatMap(([n, { filas }]) => {
+      const inicio = Date.parse(inicios?.fechas[n] ?? "");
+      if (!(inicio < ahora)) return [];
+      return [{ inicio, puntuaron: filas.filter((f) => f.puntos > 0).map((f) => f.equipoId) }];
+    });
   }
 
   /** Es un extra: sin los valores se estima igual, con un rango más ancho. */

@@ -94,6 +94,7 @@ const servidor = http.createServer(async (req, res) => {
     // El jugador 50 valía 4 M al ficharlo por 3: empezó con 4 M de cláusula.
     return enviar(200, { desde: hace(20).slice(0, 10), valores: { 50: Array(21).fill(4000), 10: Array(21).fill(1) } });
   }
+  if (pathname === "/partidos.json") return enviar(200, { inicios: { 1: hace(9), 2: hace(2) } });
   falso.peticiones++;
   falso.metodos.add(req.method);
   if (falso.romper?.ruta === pathname) return enviar(falso.romper.status, {});
@@ -235,6 +236,7 @@ test("un saldo real apuntado sustituye a la estimación, y el propio se apunta s
   const saldos = async () => (await (await liga()).json()).saldos;
   const { control } = await saldos();
   assert.equal(control.partida.saldo, 5000);
+  assert.ok((await saldos()).sinPartida.max > 5000);
   assert.ok(control.min <= 5000 && control.max - control.min <= 100_000);
 
   assert.deepEqual((await admin("rivales")).datos.map((r) => [r.id, r.partida]), [["T1", null]]);
