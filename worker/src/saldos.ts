@@ -70,12 +70,14 @@ export type ValoresDiarios = { desde: string; valores: Record<string, (number | 
 export type Recompensa = { en: number; veces: number; normal: number; premium: number };
 
 /**
- * El 24 de agosto de 2026 se cobraba una vez al día; en diciembre, dos. No se sabe
- * cuándo cambió: para el máximo se supone que enseguida.
+ * Una vez al día al empezar la temporada. Dos en el parón de selecciones de noviembre y,
+ * de nuevo, desde hace un mes: lo ha contado quien juega, así que las fechas son aproximadas.
  */
 export const RECOMPENSAS: Recompensa[] = [
   { en: 0, veces: 1, normal: 100_000, premium: 200_000 },
-  { en: Date.parse("2026-08-25T00:00:00Z"), veces: 2, normal: 100_000, premium: 200_000 },
+  { en: Date.parse("2026-11-09T00:00:00Z"), veces: 2, normal: 100_000, premium: 200_000 },
+  { en: Date.parse("2026-11-18T00:00:00Z"), veces: 1, normal: 100_000, premium: 200_000 },
+  { en: Date.parse("2026-11-24T00:00:00Z"), veces: 2, normal: 100_000, premium: 200_000 },
 ];
 
 /** Desde cuándo es premium la liga: por el tablón o, si nació así, desde siempre. null si no lo es. */

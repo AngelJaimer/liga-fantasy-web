@@ -628,7 +628,9 @@ export class Liga extends DurableObject<Env> {
 
   /** Se apunta cada cambio: LaLiga ya la ha subido otras veces y no guarda lo anterior. */
   private async leerRecompensas(): Promise<Recompensa[]> {
-    const { en = 0, lista = RECOMPENSAS } = this.kv.get<{ en: number; lista: Recompensa[] }>("recompensas") ?? {};
+    // Solo se guardan los cambios vistos, para poder corregir lo anterior en el código.
+    const { en = 0, cambios = [] } = this.kv.get<{ en: number; cambios: Recompensa[] }>("cambiosRecompensa") ?? {};
+    const lista = [...RECOMPENSAS, ...cambios];
     const ahora = Date.now();
     if (ahora - en < RELEER_VALORES) return lista;
     const hoy = await this.opcional("la recompensa diaria", async () =>
@@ -637,9 +639,9 @@ export class Liga extends DurableObject<Env> {
     if (!hoy) return lista;
     const ultima = lista.at(-1)!;
     const igual = ultima.veces === hoy.veces && ultima.normal === hoy.normal && ultima.premium === hoy.premium;
-    const nueva = igual ? lista : [...lista, { en: ahora, ...hoy }];
-    this.kv.put("recompensas", { en: ahora, lista: nueva });
-    return nueva;
+    const nuevos = igual ? cambios : [...cambios, { en: ahora, ...hoy }];
+    this.kv.put("cambiosRecompensa", { en: ahora, cambios: nuevos });
+    return [...RECOMPENSAS, ...nuevos];
   }
 
   private async leerPremium(ligaId: string): Promise<boolean> {
