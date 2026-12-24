@@ -3,7 +3,7 @@ import type { Proyecciones } from "../../lib/robos.ts";
 import { PAGINA_ADMIN } from "./admin.ts";
 import { ANTELACION, aperturas, buscarChat, enviar, mensajeRobos, robosListos, type Telegram } from "./alertas.ts";
 import { calcularPremios, type Premios } from "./premios.ts";
-import { detectarSubidas, estimarSaldos, medirTendencia, ponerClausulas, ponerValores, type Jornada, type Movimiento, type Partida, type Saldos, type Subida, type ValoresDiarios } from "./saldos.ts";
+import { detectarSubidas, dineroQueFalta, estimarSaldos, medirTendencia, plantillasIniciales, ponerClausulas, ponerValores, type Jornada, type Movimiento, type Partida, type PlantillaInicial, type Saldos, type Subida, type ValoresDiarios } from "./saldos.ts";
 import {
   ErrorLaLiga,
   RUTAS,
@@ -166,6 +166,7 @@ export class Liga extends DurableObject<Env> {
       this.kv.delete("subidas");
       this.kv.delete("partidas");
       this.kv.delete("valoresEn");
+      this.kv.delete("plantillas");
       this.kv.delete("revisadoHasta");
     }
     this.kv.put("liga", liga);
@@ -205,7 +206,7 @@ export class Liga extends DurableObject<Env> {
     const miEquipo = await this.leerMiEquipo(clasificacion);
     const dineroEn = Date.now();
     const jornadas = semana ? await this.leerJornadas(liga.id, semana) : null;
-    const tablon = await this.conValores(await this.leerTablon(liga.id));
+    const tablon = await this.conValores(await this.leerTablon(liga.id), usuariosDe(clasificacion), jugadores);
     // Si han elegido otra liga (o desconectado) mientras tanto, esto ya no vale.
     if (this.kv.get<LigaElegida>("liga")?.id !== liga.id) return null;
     // Todo o nada: con una plantilla sin leer se conservan los datos anteriores.
@@ -426,10 +427,12 @@ export class Liga extends DurableObject<Env> {
 
   private saldos(base: Parameters<typeof estimarSaldos>[0], partidas: Record<string, Partida>): Saldos {
     const libre = estimarSaldos(base);
+    const plantillas = this.kv.get<PlantillaInicial[]>("plantillas");
     return {
       ...estimarSaldos({ ...base, partidas }),
       tendencia: medirTendencia(libre),
       sinPartida: libre.control && { min: libre.control.min, max: libre.control.max },
+      prueba: plantillas ? { faltan: dineroQueFalta(libre), plantillas } : null,
     };
   }
 
@@ -455,13 +458,16 @@ export class Liga extends DurableObject<Env> {
   }
 
   /** Es un extra: sin los valores se estima igual, con un rango más ancho. */
-  private async conValores(tablon: Tablon): Promise<Tablon> {
+  private async conValores(tablon: Tablon, usuarios: Record<string, string>, jugadores: JugadorLiga[]): Promise<Tablon> {
     // Con el historial a medias se espera, para no bajar el fichero varias veces.
-    if (!tablon.completo || Date.now() - (this.kv.get<number>("valoresEn") ?? 0) < RELEER_VALORES) return tablon;
+    const recientes = Date.now() - (this.kv.get<number>("valoresEn") ?? 0) < RELEER_VALORES;
+    if (!tablon.completo || (recientes && this.kv.get("plantillas"))) return tablon;
     try {
       const res = await fetch(this.env.VALORES_URL, { signal: AbortSignal.timeout(15_000) });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const movimientos = ponerValores(tablon.movimientos, (await res.json()) as ValoresDiarios);
+      const valores = (await res.json()) as ValoresDiarios;
+      const movimientos = ponerValores(tablon.movimientos, valores);
+      this.kv.put("plantillas", plantillasIniciales(movimientos, usuarios, jugadores, valores));
       this.kv.put("valoresEn", Date.now());
       return { ...tablon, movimientos };
     } catch (e) {
