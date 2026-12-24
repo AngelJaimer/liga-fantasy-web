@@ -17,6 +17,9 @@ Pages) más un Worker de Cloudflare que lee LaLiga Fantasy.
   `worker/src/premios.ts`). Del Google Sheet solo se lee quién ha pagado, vía
   su export CSV público (`gviz`), así que tiene que seguir compartido como
   "cualquiera con el enlace: lector".
+- **La liga se elige en la cabecera** y vale para todas las páginas
+  (`lib/LigaProvider.tsx`). Los premios en euros son solo de la principal: en las
+  demás, `/` enseña las jornadas ganadas.
 - **`/mercado`**: los jugadores que hay ahora en el mercado de la liga, con una
   estimación de puja rentable. Lo ve todo el grupo, sin clave: el Worker solo
   publica jugador, precio y cierre, sin nombres de mánagers ni pujas.
@@ -25,7 +28,7 @@ Pages) más un Worker de Cloudflare que lee LaLiga Fantasy.
   Pide la clave de lectura del Worker.
 - **`/inteligencia`** (Liga Intelligence, beta): qué hacer ahora con tu equipo.
   Cláusulas que conviene subir, a quién vender, por quién pujar (solo a LaLiga),
-  a quién robar y a quién fichar, según valor, rendimiento, próximo rival y saldo. Las reglas están en
+  a quién robar y a quién fichar, y el riesgo de perder dinero si no vendes, según valor, rendimiento, próximo rival y saldo. Las reglas están en
   `lib/inteligencia.ts`. Pide la clave de lectura, porque enseña tu saldo.
 - **Un gate de contraseña** (`components/PasswordGate.tsx`) protege todo el
   sitio — no es seguridad real (el sitio es estático y público, cualquiera

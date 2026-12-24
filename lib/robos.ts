@@ -1,6 +1,9 @@
 import type { DatosLiga, EnMercado, JugadorLiga, Semana } from "../worker/src/laliga";
 
-type Grupo = { casos: number; mediana: number; maximos: number[] };
+type Grupo = { casos: number; mediana: number;
+  /** Faltan en las proyecciones publicadas antes de añadir el riesgo. */
+  cae?: number;
+  peor?: number; maximos: number[] };
 type Modelo = { bordes: number[]; grupos: Grupo[] };
 
 export type Tendencia = {
@@ -112,6 +115,20 @@ export function maximoEn14(j: JugadorLiga, p: Proyecciones, cuantil: number): nu
   if (cambio === null || j.valor < p.valorMinimo) return null;
   const { maximos } = grupoDe(p.modelos["14"], cambio);
   return maximos.length ? j.valor * maximos[Math.floor(cuantil * (maximos.length - 1))] : null;
+}
+
+export type Riesgo = { dias: 7 | 14; prob: number; perdida: number };
+
+/** Riesgo de quedarse a un jugador: probabilidad de que valga menos y pérdida en el peor 10% de los casos. */
+export function riesgoDePerder(j: JugadorLiga, p: Proyecciones | null): Riesgo[] {
+  const cambio = ultimoCambio(p?.jugadores[j.id] ?? null);
+  if (!p || cambio === null || j.valor < p.valorMinimo) return [];
+  return ([7, 14] as const).flatMap((dias) => {
+    const { cae, peor } = grupoDe(p.modelos[dias], cambio);
+    return cae === undefined || peor === undefined
+      ? []
+      : [{ dias, prob: cae, perdida: Math.max(0, j.valor * (1 - peor)) }];
+  });
 }
 
 export type Orden = "prob" | "margen" | "sobrecoste" | "clausula";

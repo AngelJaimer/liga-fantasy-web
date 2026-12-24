@@ -540,6 +540,7 @@ export class Liga extends DurableObject<Env> {
         min: libre.control.min,
         max: libre.control.max,
         porHabitos: frecuencia == null ? null : saldoConFrecuencia(libre.control, frecuencia),
+        porPrecio: frecuencia == null ? null : saldoConFrecuencia(libre.control, frecuencia, true),
       },
     };
   }

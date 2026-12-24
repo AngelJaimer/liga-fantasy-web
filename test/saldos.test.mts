@@ -190,3 +190,31 @@ test("detectar subidas: mismo dueño y cláusula mayor", () => {
     [{ equipoId: "A", jugadorId: "a", en: 5, coste: 2 }]
   );
 });
+
+test("no puntuar por saldo negativo pone un tope, sin contar dos veces lo subido antes", () => {
+  const jornadas = [{ inicio: T0 + 19 * DIA, puntuaron: ["B"] }];
+  const aviso = mov(8, 20, "ua", 0);
+  // En la jornada estaba a cero como mucho; después ganó 5 M y 21 recompensas.
+  const a = estimar([aviso, mov(6, 25, "ua", 5 * M)], { jornadas }).equipos.find((e) => e.equipoId === "A")!;
+  assert.deepEqual([a.max / M, a.sinTope! / M, a.negativas], [7.1, 109, 1]);
+  assert.ok(a.min <= a.max && a.min / M === 5);
+  // La cláusula de quien ya tenía se subió antes, así que no vuelve a restarse del tope.
+  const clausulaVista = 50 * M;
+  const v = [mov(31, 1, "ua", 30 * M, "p"), aviso, { ...mov(33, 30, "ua", 28 * M, "p"), clausulaVista }];
+  assert.equal(estimar(v, { jornadas }).equipos[0].max / M, 30.1);
+  // Un aviso sin jornada conocida no se usa.
+  assert.equal(estimar([aviso]).equipos[0].negativas, undefined);
+});
+
+test("por el precio: vender por debajo del valor fue cláusula, una cifra redonda fue oferta", () => {
+  const compra = { ...mov(31, 1, "ua", 30_000_123, "p"), valor: [30 * M, 30 * M] as [number, number] };
+  const venta = (importe: number, valor: [number, number]) =>
+    estimar([compra, { ...mov(1, 20, "ub", importe, "p", "ua"), valor }]).equipos[0];
+  const clara = venta(40_000_500, [50 * M, 52 * M]);
+  assert.deepEqual([clara.desglose.porPrecio!.ofertas, clara.desglose.porPrecio!.claras > 4.9 * M], [0, true]);
+  const oferta = venta(40 * M, [38 * M, 39 * M]);
+  assert.deepEqual([oferta.desglose.porPrecio!.claras, oferta.desglose.porPrecio!.ofertas > 4.9 * M], [0, true]);
+  // Por frecuencia ambas valdrían igual; por precio, solo la primera costó dinero.
+  assert.ok(saldoConFrecuencia(oferta, 0.5, true) - saldoConFrecuencia(clara, 0.5, true) > 4.9 * M);
+  assert.deepEqual(venta(40_000_500, [38 * M, 39 * M]).desglose.porPrecio, { claras: 0, ofertas: 0 });
+});
