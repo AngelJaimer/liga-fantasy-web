@@ -42,7 +42,20 @@ function rutas(ruta) {
     ],
     "/api/v4/user/me": { id: "u2" },
     [`${C}/teams/T2/money`]: { teamMoney: dinero, teamInvestment: 1200 },
-    [`${C}/leagues`]: [{ id: "L1", name: "Los amigos" }],
+    [`${C}/leagues`]: [{ id: "L1", name: "Los amigos" }, { id: "L2", name: "La oficina" }],
+    [`${C}/teams/T8/money`]: { teamMoney: dinero, teamInvestment: 0 },
+    [`${C}/leagues/L2/standing`]: [
+      { id: "T8", manager: "Yo", points: 7, position: 1, team: { id: "T8", manager: { id: "u2" } } },
+      { id: "T9", manager: "Carla", points: 5, position: 2, team: { id: "T9", manager: { id: "u9" } } },
+    ],
+    [`${C}/leagues/L2/activity/0`]: [evento("o", 31, 3, { user1Id: "u9", playerMasterId: 10, amount: 4_000_000 })],
+    [`${C}/league/L2/market`]: [
+      { discr: "marketPlayerLeague", salePrice: 300, expirationDate: FUTURO, playerMaster: { id: "10", marketValue: 100 } },
+    ],
+    [`${C}/leagues/L2/teams/T8`]: { players: [] },
+    [`${C}/leagues/L2/teams/T9`]: {
+      players: [{ buyoutClause: 160, buyoutClauseLockedEndTime: bloqueo, playerMaster: { id: "10", marketValue: 100 } }],
+    },
     [`${C}/leagues/L1/standing`]: [
       { id: "T1", manager: "Ana", points: 40, position: 1, team: { id: "T1", manager: { id: "u1" } } },
       { position: 2, team: { id: "T2", teamPoints: 35, manager: { id: "u2", managerName: "Beto" } } },
@@ -184,7 +197,7 @@ test("login: rechaza direcciones ajenas y acepta la buena", async () => {
 });
 
 test("elige liga, renueva el token y publica los datos", async () => {
-  assert.deepEqual((await admin("ligas")).datos, [{ id: "L1", nombre: "Los amigos" }]);
+  assert.deepEqual((await admin("ligas")).datos, [{ id: "L1", nombre: "Los amigos" }, { id: "L2", nombre: "La oficina" }]);
   assert.equal(falso.renovaciones, 1);
   assert.equal((await admin("liga", { id: "ajena" })).status, 400);
   assert.equal((await admin("liga", { id: "L1" })).status, 200);
@@ -332,6 +345,54 @@ test("avisa por Telegram antes de abrirse una cláusula rentable que se puede pa
   bloqueo = FUTURO;
   assert.equal((await admin("actualizar")).status, 200);
   assert.ok(!(await (await liga()).text()).includes(TOKEN));
+});
+
+test("sigue varias ligas sin mezclar sus datos, y avisa de las dos", async () => {
+  const leer = (ruta, clave = READ) =>
+    fetch(`${base}${ruta}`, { headers: clave ? { Authorization: `Bearer ${clave}` } : {} });
+  const antes = await (await liga()).json();
+  assert.equal((await leer("/liga?liga=L2")).status, 404);
+  assert.equal((await admin("liga", { id: "L2" })).status, 200);
+  assert.equal((await admin("liga", { id: "L2" })).status, 200); // repetirla no la duplica
+  assert.equal((await leer("/ligas", "")).status, 401);
+  assert.deepEqual(await (await leer("/ligas")).json(), [{ id: "L1", nombre: "Los amigos" }, { id: "L2", nombre: "La oficina" }]);
+
+  assert.equal((await admin("actualizar", { liga: "L2" })).status, 200);
+  const otra = await (await leer("/liga?liga=L2")).json();
+  assert.deepEqual([otra.liga, otra.miEquipo.id, otra.equipos.map((e) => e.nombre)], ["La oficina", "T8", ["Yo", "Carla"]]);
+  assert.deepEqual(await (await liga()).json(), antes); // la principal sigue igual
+  assert.equal((await (await leer("/operaciones?liga=L2")).json()).movimientos[0].a, "T9");
+  assert.ok((await (await leer("/operaciones")).json()).movimientos.length > 1);
+  assert.deepEqual((await admin("rivales", { liga: "L2" })).datos.map((x) => x.id), ["T9"]);
+  assert.equal((await admin("saldo", { liga: "L2", id: "T1", saldo: "1" })).status, 400);
+
+  // Sin clave solo se ve la principal.
+  assert.equal((await leer("/mercado?liga=L2", "")).status, 401);
+  assert.equal((await (await leer("/mercado?liga=L2")).json()).jugadores[0].precio, 300);
+  assert.equal((await (await leer("/mercado", "")).json()).jugadores[0].precio, 100);
+  assert.equal((await (await leer("/premios", "")).json()).equipos.length, 2);
+
+  // Un fallo en una liga no toca la otra, y el cron las repasa todas.
+  falso.romper = { ruta: `${C}/leagues/L1/teams/T2`, status: 500 };
+  assert.equal((await fetch(`${base}/__scheduled?cron=*+*+*+*+*`)).status, 200);
+  falso.romper = null;
+  const { ligas } = (await admin("estado")).datos;
+  assert.match(ligas[0].ultimoError, /500/);
+  assert.equal(ligas[1].ultimoError, null);
+  assert.ok(ligas[1].ultimaActualizacion > otra.actualizadoEn);
+
+  telegram.mensajes.length = 0;
+  bloqueo = new Date(Date.now() + 6 * 60_000 + 7000).toISOString();
+  for (const l of ["L1", "L2"]) assert.equal((await admin("actualizar", { liga: l })).status, 200);
+  for (let i = 0; i < 130 && telegram.mensajes.length < 2; i++) await new Promise((x) => setTimeout(x, 200));
+  assert.deepEqual(telegram.mensajes.map((m) => m.text.split("\n")[0]).sort(), ["La oficina", "Los amigos"]);
+  bloqueo = FUTURO;
+  for (const l of ["L1", "L2"]) assert.equal((await admin("actualizar", { liga: l })).status, 200);
+
+  assert.equal((await admin("liga/quitar", { id: "L1" })).status, 400); // es la principal
+  assert.equal((await admin("liga/quitar", { id: "L2" })).status, 200);
+  assert.equal((await leer("/liga?liga=L2")).status, 404);
+  assert.equal((await liga()).status, 200);
 });
 
 test("otro origen no recibe permiso CORS", async () => {

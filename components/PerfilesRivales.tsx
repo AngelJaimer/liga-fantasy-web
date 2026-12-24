@@ -116,19 +116,19 @@ function Tarjeta({ p, saldo, nombres }: { p: Perfil; saldo?: SaldoRival; nombres
 }
 
 export default function PerfilesRivales({
-  datos, clave, partidos, miEquipo, ahora,
+  datos, clave, ligaId, partidos, miEquipo, ahora,
 }: {
-  datos: DatosVivos; clave: string; partidos: Partidos | null; miEquipo: string; ahora: number;
+  datos: DatosVivos; clave: string; ligaId: string; partidos: Partidos | null; miEquipo: string; ahora: number;
 }) {
   const [cargado, setCargado] = useState<{ operaciones: Operaciones; valores: ValoresDiarios } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    Promise.all([cargarOperaciones(clave), cargarValores()]).then(
+    Promise.all([cargarOperaciones(clave, ligaId), cargarValores()]).then(
       ([operaciones, valores]) => setCargado({ operaciones, valores }),
       (e) => setError(e instanceof Error ? e.message : "Error desconocido")
     );
-  }, [clave]);
+  }, [clave, ligaId]);
 
   // Los perfiles cambian poco: se recalculan con datos nuevos, no con cada tic del reloj.
   const hora = Math.floor(ahora / 3_600_000) * 3_600_000;

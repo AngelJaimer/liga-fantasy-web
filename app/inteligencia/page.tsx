@@ -178,7 +178,7 @@ export default function InteligenciaPage() {
       ))}
 
       {pestana === "rivales" && datos && liga.clave && (
-        <PerfilesRivales datos={datos} clave={liga.clave} partidos={partidos} miEquipo={miEquipo} ahora={ahora} />
+        <PerfilesRivales datos={datos} clave={liga.clave} ligaId={liga.ligaId ?? ""} partidos={partidos} miEquipo={miEquipo} ahora={ahora} />
       )}
       {pestana === "hacer" && ideas && (
         <>

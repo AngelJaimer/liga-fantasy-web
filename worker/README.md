@@ -1,7 +1,7 @@
 # Worker de LaLiga Fantasy
 
-Guarda la sesión de LaLiga Fantasy y sirve los datos de la liga a `/liga`, `/mercado` y `/premios`. Solo
-hace lecturas. La sesión nunca sale del Worker.
+Guarda la sesión de LaLiga Fantasy y sirve los datos de tus ligas a `/ligas`, `/liga`,
+`/operaciones`, `/mercado` y `/premios`. Solo hace lecturas. La sesión nunca sale del Worker.
 
 ## Puesta en marcha
 
@@ -53,11 +53,19 @@ volver a desplegarlo (las claves y la sesión se conservan):
 npx wrangler deploy
 ```
 
+## Varias ligas
+
+En `/admin` (apartado 2) se añaden y se quitan, hasta 5. Cada una guarda sus datos aparte
+y se actualiza cada media hora. Las rutas aceptan `?liga=<id>`; sin él responden con la
+primera, que es la principal. De la principal se ven sin clave el mercado y los premios; de
+las demás, nada. Los premios son solo de la principal, porque las reglas y los pagos son
+los de ese grupo.
+
 ## Saldo de los rivales
 
 LaLiga solo enseña el saldo propio. El de los demás se estima con el tablón de la liga
 (ver `src/saldos.ts`). La primera vez se descarga todo el historial, 8 páginas por
-actualización, así que puede tardar varias. Al cambiar de liga se empieza de cero.
+actualización, así que puede tardar varias.
 
 Del pasado falta información y el rango sale ancho. Si un rival te dice su saldo, apúntalo
 en `/admin` (apartado 3): desde ese momento solo queda la duda de la recompensa diaria.

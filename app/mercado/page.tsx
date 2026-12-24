@@ -6,6 +6,8 @@ import DatoProyeccion from "@/components/DatoProyeccion";
 import HistoricoValor from "@/components/HistoricoValor";
 import { colorCambio, eur, fechaHora, pct } from "@/lib/formato";
 import { LIGA_API_URL, cargarMercado, cargarProyecciones } from "@/lib/ligaViva";
+import { useLigaElegida } from "@/lib/useLigaElegida";
+import SelectorLiga from "@/components/SelectorLiga";
 import { evaluarMercado, textoRestante, type Oferta, type Proyecciones } from "@/lib/robos";
 import type { MercadoPublico } from "@/worker/src/laliga";
 
@@ -67,6 +69,7 @@ function TarjetaOferta({ o, ahora }: { o: Oferta; ahora: number }) {
 }
 
 export default function MercadoPage() {
+  const { clave, ligaId, ligas, elegirLiga } = useLigaElegida();
   const [mercado, setMercado] = useState<MercadoPublico | null>(null);
   const [proy, setProy] = useState<Proyecciones | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -79,22 +82,29 @@ export default function MercadoPage() {
     const reloj = setInterval(() => setAhora(Date.now()), 30_000);
     // Sin proyecciones el mercado sigue siendo útil: solo faltan las estimaciones.
     cargarProyecciones().then(setProy, () => {});
-    if (!LIGA_API_URL) return () => clearInterval(reloj);
+    return () => clearInterval(reloj);
+  }, []);
+
+  useEffect(() => {
+    if (!LIGA_API_URL || ligaId === null) return;
+    // Al cambiar de liga, lo que llegue tarde de la anterior no vale.
+    let vigente = true;
     const cargar = () =>
-      cargarMercado().then(
+      cargarMercado(clave, ligaId).then(
         (m) => {
+          if (!vigente) return;
           setMercado(m);
           setError(null);
         },
-        (e) => setError(e instanceof Error ? e.message : "Error desconocido")
+        (e) => vigente && setError(e instanceof Error ? e.message : "Error desconocido")
       );
     cargar();
     const refresco = setInterval(cargar, REFRESCO_MS);
     return () => {
-      clearInterval(reloj);
+      vigente = false;
       clearInterval(refresco);
     };
-  }, []);
+  }, [clave, ligaId]);
 
   const ofertas = useMemo(
     () => (mercado ? evaluarMercado(mercado.jugadores, proy, ahora) : []),
@@ -118,6 +128,15 @@ export default function MercadoPage() {
         </p>
       </div>
 
+      <SelectorLiga
+        ligas={ligas}
+        ligaId={ligaId}
+        onElegir={(id) => {
+          setMercado(null);
+          setError(null);
+          elegirLiga(id);
+        }}
+      />
       {!LIGA_API_URL && (
         <p className="rounded-lg border border-amber-900 bg-amber-950/30 p-4 text-amber-200 text-sm">
           Falta conectar esta página con LaLiga Fantasy.

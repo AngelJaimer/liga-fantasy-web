@@ -24,11 +24,19 @@ async function leerConClave<T>(ruta: string, clave: string): Promise<T> {
   return cuerpo as T;
 }
 
-export const cargarLiga = (clave: string) => leerConClave<DatosVivos>("/liga", clave);
+export type LigaSeguida = { id: string; nombre: string };
+
+/** Ligas que sigue el Worker; la primera es la principal. */
+export const cargarLigas = (clave: string) => leerConClave<LigaSeguida[]>("/ligas", clave);
+
+/** Sin id, el Worker responde con la principal. */
+const deLiga = (ruta: string, id: string) => (id ? `${ruta}?liga=${encodeURIComponent(id)}` : ruta);
+
+export const cargarLiga = (clave: string, id: string) => leerConClave<DatosVivos>(deLiga("/liga", id), clave);
 
 /** Compras y ventas de toda la liga. Los Workers anteriores no tienen esta ruta. */
-export const cargarOperaciones = (clave: string) =>
-  leerConClave<Operaciones>("/operaciones", clave).catch((e) => {
+export const cargarOperaciones = (clave: string, id: string) =>
+  leerConClave<Operaciones>(deLiga("/operaciones", id), clave).catch((e) => {
     // Una ruta que no existe responde sin CORS, y el navegador solo dice que falló.
     throw e instanceof TypeError ? new Error("puede que falte actualizar el Worker.") : e;
   });
@@ -40,8 +48,9 @@ async function leerPublico<T>(ruta: string): Promise<T> {
   return cuerpo as T;
 }
 
-/** No necesita clave: el Worker solo publica jugador, precio y cierre. */
-export const cargarMercado = () => leerPublico<MercadoPublico>("/mercado");
+/** El de la principal no necesita clave: el Worker solo publica jugador, precio y cierre. */
+export const cargarMercado = (clave: string | null, id: string) =>
+  id && clave ? leerConClave<MercadoPublico>(deLiga("/mercado", id), clave) : leerPublico<MercadoPublico>("/mercado");
 
 export type PremiosVivos = Premios & { actualizadoEn: string };
 
