@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { PAGINA_ADMIN } from "./admin.ts";
 import { calcularPremios, type Premios } from "./premios.ts";
-import { detectarSubidas, estimarSaldos, ponerValores, type Movimiento, type Subida, type ValoresDiarios } from "./saldos.ts";
+import { detectarSubidas, estimarSaldos, ponerClausulas, ponerValores, type Movimiento, type Subida, type ValoresDiarios } from "./saldos.ts";
 import {
   ErrorLaLiga,
   RUTAS,
@@ -198,11 +198,17 @@ export class Liga extends DurableObject<Env> {
     if (this.kv.get<LigaElegida>("liga")?.id !== liga.id) return null;
     // Todo o nada: con una plantilla sin leer se conservan los datos anteriores.
     const ahora = Date.now();
+    const previos = this.kv.get<DatosLiga>("datos");
     const subidas = [
       ...(this.kv.get<Subida[]>("subidas") ?? []),
-      ...detectarSubidas(this.kv.get<DatosLiga>("datos")?.jugadores ?? [], jugadores, ahora),
+      ...detectarSubidas(previos?.jugadores ?? [], jugadores, ahora),
     ];
     const usuarios = usuariosDe(clasificacion);
+    if (previos) {
+      tablon.movimientos = ponerClausulas(
+        tablon.movimientos, previos.jugadores, Date.parse(previos.actualizadoEn), usuarios
+      );
+    }
     const datos: DatosLiga = {
       liga: liga.nombre,
       actualizadoEn: new Date().toISOString(),

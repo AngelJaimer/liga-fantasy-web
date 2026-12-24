@@ -7,6 +7,9 @@
  *  - las subidas de cláusula (cuestan la mitad de lo que suben): bajan el mínimo;
  *  - la compensación inicial por una plantilla floja: solo se descubre cuando un
  *    mánager paga una cláusula que no cabía en la estimación.
+ *  - los traspasos entre mánagers: el tablón no dice si fue la cláusula o una oferta
+ *    aceptada. Desde que se vigila la liga se sabe por la última cláusula vista; en los
+ *    anteriores, lo que pagaron de más puede ser una subida o no serlo.
  * Para que el rango no sea enorme hace falta el valor del día de cada fichaje (`valor`).
  *
  * Reglas medidas por PlatanosVerdes/laliga-fantasy (docs/clauses.md): al fichar, la
@@ -41,6 +44,8 @@ export type Movimiento = {
   importe: number;
   /** Menor y mayor valor del jugador en torno a ese día, si se conoce. */
   valor?: [number, number];
+  /** En una salida, la última cláusula vista antes: solo si ya se vigilaba la liga. */
+  clausulaVista?: number;
 };
 
 /** public/valores.json de la web: miles de euros por día desde `desde`. */
@@ -53,8 +58,8 @@ export type Desglose = {
   premios: number;
   ventas: number;
   compras: number;
-  clausulasCobradas: number;
-  clausulasPagadas: number;
+  vendidoAManagers: number;
+  compradoAManagers: number;
   /** Lo gastado en subir cláusulas: mínimo y máximo. */
   subidas: [number, number];
   /** Recompensa diaria si la cobró todos los días. */
@@ -70,7 +75,7 @@ export type Saldos = {
   /** ISO del primer movimiento del tablón. */
   desde: string | null;
   equipos: SaldoRival[];
-  /** Cláusulas pagadas, y cuántas cabían en el máximo estimado justo antes. */
+  /** Cláusulas que se sabe seguro que se pagaron, y cuántas cabían en el máximo estimado justo antes. */
   clausulas: { pagadas: number; acertadas: number };
   /** El mismo cálculo con el equipo conectado, frente a su saldo real. */
   control: { real: number; min: number; max: number; desglose: Desglose } | null;
@@ -88,8 +93,8 @@ type Cuenta = {
   premios: number;
   ventas: number;
   compras: number;
-  clausulasCobradas: number;
-  clausulasPagadas: number;
+  vendidoAManagers: number;
+  compradoAManagers: number;
 };
 
 /** Añade el valor de aquel día a los fichajes que aún no lo tienen. */
@@ -118,6 +123,22 @@ export function detectarSubidas(antes: Plantilla[], ahora: Plantilla[], en: numb
   });
 }
 
+/** Apunta en las salidas posteriores a `antes` la cláusula que tenía el jugador. */
+export function ponerClausulas(
+  movimientos: Movimiento[],
+  antes: Plantilla[],
+  leidaEn: number,
+  usuarios: Record<string, string>
+): Movimiento[] {
+  const vistas = new Map(antes.map((j) => [`${j.equipoId}/${j.id}`, j.clausula]));
+  return movimientos.map((m) => {
+    if (m.clausulaVista || m.en <= leidaEn || ![VENTA, TRASPASO].includes(m.tipo)) return m;
+    const dueno = m.tipo === VENTA ? m.usuario1 : m.usuario2;
+    const clausula = dueno ? vistas.get(`${usuarios[dueno]}/${m.jugador}`) : null;
+    return clausula ? { ...m, clausulaVista: clausula } : m;
+  });
+}
+
 export function estimarSaldos(p: {
   movimientos: Movimiento[];
   completo: boolean;
@@ -142,12 +163,12 @@ export function estimarSaldos(p: {
     Object.values(p.usuarios).map((id) => [
       id,
       { neto: 0, desde: inicio, extraMax: 0, extraMin: 0, subidasSeguras: 0, subidasPosibles: 0,
-        premios: 0, ventas: 0, compras: 0, clausulasCobradas: 0, clausulasPagadas: 0 },
+        premios: 0, ventas: 0, compras: 0, vendidoAManagers: 0, compradoAManagers: 0 },
     ])
   );
   const fichados = new Map<string, Fichado>();
   const equipoDe = (usuario: string | null) => (usuario ? (p.usuarios[usuario] ?? null) : null);
-  type Partida = "premios" | "ventas" | "compras" | "clausulasCobradas" | "clausulasPagadas";
+  type Partida = "premios" | "ventas" | "compras" | "vendidoAManagers" | "compradoAManagers";
   const sumar = (equipo: string | null, importe: number, partida: Partida) => {
     const c = equipo ? cuentas.get(equipo) : undefined;
     if (!c) return;
@@ -162,7 +183,7 @@ export function estimarSaldos(p: {
       .reduce((n, s) => n + s.coste, 0);
 
   /** Apunta lo gastado en subir la cláusula de un jugador mientras fue de `equipo`. */
-  const cerrarEtapa = (equipo: string, jugador: string, hasta: number, clausula: number | null) => {
+  const cerrarEtapa = (equipo: string, jugador: string, hasta: number, clausula: number | null, cierta = true) => {
     const c = cuentas.get(equipo);
     if (!c) return;
     const f = fichados.get(jugador);
@@ -174,7 +195,8 @@ export function estimarSaldos(p: {
     if (suyo && clausula) {
       const minima = Math.max(suyo.precio, CLAUSULA_MINIMA, suyo.valor?.[0] ?? 0);
       posible = Math.max(vista, (clausula - minima) / 2);
-      if (suyo.valor) segura = Math.max(vista, (clausula - Math.max(minima, suyo.valor[1])) / 2);
+      if (!cierta) segura = vista;
+      else if (suyo.valor) segura = Math.max(vista, (clausula - Math.max(minima, suyo.valor[1])) / 2);
       // Sin saber el valor: a LaLiga no se le compra por debajo; por cláusula sí puede pasar.
       else if (suyo.deLaLiga) segura = Math.max(vista, (clausula - minima * MARGEN_VALOR) / 2);
     }
@@ -193,34 +215,39 @@ export function estimarSaldos(p: {
       sumar(uno, m.importe, "ventas");
       sumar(dos, -m.importe, "compras");
     } else if (m.tipo === VENTA) {
-      if (uno && m.jugador) cerrarEtapa(uno, m.jugador, m.en, null);
+      if (uno && m.jugador) cerrarEtapa(uno, m.jugador, m.en, m.clausulaVista ?? null);
       sumar(uno, m.importe, "ventas");
       if (m.jugador) fichados.delete(m.jugador);
     } else if (m.tipo === COMPRA) {
       sumar(uno, -m.importe, "compras");
       if (uno && m.jugador) fichados.set(m.jugador, { equipo: uno, en: m.en, precio: m.importe, deLaLiga: true, valor: m.valor });
     } else if (m.tipo === TRASPASO) {
-      // El tablón no distingue una cláusula de un traspaso pactado. Solo puede ser
-      // cláusula si pasó el bloqueo y no se pagó menos que la cláusula inicial.
+      // Sin haber visto la cláusula, solo pudo pagarse si pasó el bloqueo y no costó
+      // menos que la inicial. Aun así pudo ser una oferta aceptada.
       const previo = m.jugador ? fichados.get(m.jugador) : undefined;
-      const esClausula =
+      const segura = m.clausulaVista !== undefined && m.importe === m.clausulaVista;
+      const pudoSer = m.clausulaVista !== undefined ? segura :
         !!previo &&
         previo.equipo === dos &&
         m.en - previo.en >= BLOQUEO_MS &&
         m.importe >= Math.max(previo.precio, CLAUSULA_MINIMA);
       const c = uno ? cuentas.get(uno) : undefined;
-      if (esClausula && c) {
+      if (pudoSer && c) {
         // Una cláusula no se puede pagar a crédito: el dinero estaba ahí.
-        const minimo = INICIAL + c.neto + c.extraMin;
-        const maximo = INICIAL + c.neto + c.extraMax + diarias(c, m.en);
-        clausulas.pagadas++;
-        if (m.importe <= maximo) clausulas.acertadas++;
+        const minimo = INICIAL + c.neto + c.extraMin - c.subidasPosibles;
+        const maximo = INICIAL + c.neto + c.extraMax + diarias(c, m.en) - c.subidasSeguras;
         c.extraMax += Math.max(0, m.importe - maximo);
-        c.extraMin += Math.max(0, m.importe - minimo);
+        if (segura) {
+          clausulas.pagadas++;
+          if (m.importe <= maximo) clausulas.acertadas++;
+          c.extraMin += Math.max(0, m.importe - minimo);
+        }
       }
-      if (dos && m.jugador) cerrarEtapa(dos, m.jugador, m.en, esClausula ? m.importe : null);
-      sumar(uno, -m.importe, "clausulasPagadas");
-      sumar(dos, m.importe, "clausulasCobradas");
+      if (dos && m.jugador) {
+        cerrarEtapa(dos, m.jugador, m.en, m.clausulaVista ?? (pudoSer ? m.importe : null), m.clausulaVista !== undefined);
+      }
+      sumar(uno, -m.importe, "compradoAManagers");
+      sumar(dos, m.importe, "vendidoAManagers");
       if (uno && m.jugador) fichados.set(m.jugador, { equipo: uno, en: m.en, precio: m.importe, deLaLiga: false, valor: m.valor });
       else if (m.jugador) fichados.delete(m.jugador);
     }
@@ -235,8 +262,8 @@ export function estimarSaldos(p: {
       premios: c.premios,
       ventas: c.ventas,
       compras: c.compras,
-      clausulasCobradas: c.clausulasCobradas,
-      clausulasPagadas: c.clausulasPagadas,
+      vendidoAManagers: c.vendidoAManagers,
+      compradoAManagers: c.compradoAManagers,
       subidas: [Math.round(c.subidasSeguras), Math.round(c.subidasPosibles)] as [number, number],
       diarias: diarias(c, p.ahora),
     },

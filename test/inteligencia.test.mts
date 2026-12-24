@@ -59,7 +59,7 @@ test("cláusulas: si a ningún rival le llega el dinero, no hace falta subirla",
   const d = datos([jugador("sube", "Y")]);
   const con = (min: number, max: number, completo = true) => ({
     ...d, equipos: [{ id: "X", nombre: "Ana", puntos: 0, posicion: 1 }],
-    saldos: { completo, movimientos: 1, desde: null, equipos: [{ equipoId: "X", min, max, desglose: { premios: 0, ventas: 0, compras: 0, clausulasCobradas: 0, clausulasPagadas: 0, subidas: [0, 0] as [number, number], diarias: 0 } }], clausulas: { pagadas: 0, acertadas: 0 }, control: null },
+    saldos: { completo, movimientos: 1, desde: null, equipos: [{ equipoId: "X", min, max, desglose: { premios: 0, ventas: 0, compras: 0, vendidoAManagers: 0, compradoAManagers: 0, subidas: [0, 0] as [number, number], diarias: 0 } }], clausulas: { pagadas: 0, acertadas: 0 }, control: null },
   });
   assert.deepEqual(ver(con(1e6, 9e6)).clausulas, []);
   assert.deepEqual(ids(ver(con(1e6, 9e6, false)).clausulas), ["sube"]); // historial a medias: no se descarta
