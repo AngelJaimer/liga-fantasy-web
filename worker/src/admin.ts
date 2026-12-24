@@ -28,6 +28,12 @@ button.sec{background:#333}a{color:#34d399}#msg{min-height:1.5rem;color:#fcd34d}
 <button id="terminar">Conectar</button></div></section>
 <section><h2>2. Elegir liga</h2><button id="ligas" class="sec">Ver mis ligas</button>
 <div id="elegir" hidden><select id="lista" aria-label="Liga"></select><button id="usar">Usar esta liga</button></div></section>
+<section><h2>3. Saldo real de un rival (opcional)</h2>
+<p>Si un rival te dice cuánto dinero tiene ahora mismo, apúntalo y a partir de hoy su saldo se seguirá casi exacto. En la app es la primera de las tres cifras de abajo, sin restar pujas. Lo verá quien tenga la clave de lectura.</p>
+<button id="rivales" class="sec">Ver rivales</button>
+<div id="apuntar" hidden><select id="rival" aria-label="Rival"></select>
+<input id="saldo" inputmode="text" autocomplete="off" placeholder="164.250.300" aria-label="Saldo en euros">
+<button id="guardar">Guardar saldo</button><button id="olvidar" class="sec">Borrar el apuntado</button></div></section>
 </div>
 <script>
 const $=id=>document.getElementById(id);let clave="";
@@ -50,6 +56,15 @@ accion("terminar",async()=>{await api("login/terminar",{direccion:$("direccion")
 accion("ligas",verLigas);
 accion("usar",async()=>{await api("liga",{id:$("lista").value});await api("actualizar");return "Listo: datos de la liga descargados."});
 accion("actualizar",async()=>{await api("actualizar");return "Datos actualizados."});
+async function verRivales(){const antes=$("rival").value;const l=await api("rivales");
+  $("rival").replaceChildren(...l.map(r=>new Option(r.nombre+(r.partida?" · "+r.partida.saldo.toLocaleString("es-ES")+" € el "+cuando(r.partida.en):""),r.id)));
+  if(antes)$("rival").value=antes;$("apuntar").hidden=false;return l.length?"Elige un rival.":"Primero actualiza los datos."}
+accion("rivales",verRivales);
+// Se actualiza antes para que las subidas de cláusula ya hechas no se cuenten después.
+accion("guardar",async()=>{if(!$("saldo").value.trim())throw new Error("Falta el saldo.");
+  await api("actualizar");await api("saldo",{id:$("rival").value,saldo:$("saldo").value});
+  $("saldo").value="";await verRivales();await api("actualizar");return "Guardado. Comprueba la cifra en la lista."});
+accion("olvidar",async()=>{await api("saldo",{id:$("rival").value,saldo:""});await verRivales();await api("actualizar");return "Borrado."});
 accion("desconectar",async()=>{if(!confirm("¿Borrar la sesión y los datos guardados?"))return;await api("desconectar");return "Desconectado."});
 </script></body></html>`;
 
