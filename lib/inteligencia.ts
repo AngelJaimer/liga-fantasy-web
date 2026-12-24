@@ -1,4 +1,5 @@
 import type { DatosLiga, JugadorLiga } from "../worker/src/laliga";
+import { quienPuedePagar } from "./pagadores.ts";
 import {
   abreEn,
   evaluarMercado,
@@ -144,6 +145,7 @@ export function analizar(
     club: j.club,
   });
   const llega = (precio: number) => disponible === null || precio <= disponible;
+  const nombreEquipo = (id: string) => datos.equipos.find((e) => e.id === id)?.nombre ?? id;
   const enMercado = new Set(datos.mercado?.map((m) => m.id));
   const mios = datos.jugadores.filter((j) => j.equipoId === miEquipo);
   const idsMios = new Set(mios.map((j) => j.id));
@@ -160,7 +162,10 @@ export function analizar(
     const abre = abreEn(j, ahora);
 
     // Si baja de valor, que un rival pague la cláusula es buena noticia.
-    if (robo && cambio !== null && cambio >= 0 && (robo.prob14 ?? 0) >= 0.5 && abre <= ahora + AVISO_CLAUSULA_MS) {
+    // Y si a nadie le llega el dinero, no hay de qué protegerse.
+    const pagadores = robo && quienPuedePagar(datos.saldos, robo.clausula);
+    const nadieLlega = pagadores && pagadores.seguro.length + pagadores.quiza.length === 0;
+    if (robo && !nadieLlega && cambio !== null && cambio >= 0 && (robo.prob14 ?? 0) >= 0.5 && abre <= ahora + AVISO_CLAUSULA_MS) {
       const objetivo = maximoEn14(j, proy!, 0.75);
       if (objetivo !== null && objetivo > robo.clausula) {
         const coste = (objetivo - robo.clausula) / 2;
@@ -170,6 +175,8 @@ export function analizar(
           motivos: [
             abre ? `Se desbloquea en ${textoRestante(abre - ahora)}` : "Ya la puede pagar cualquiera",
             `Un rival la recuperaría en 14 días con un ${porciento(robo.prob14!)} de probabilidad`,
+            ...(pagadores?.seguro.length ? [`Les llega el dinero: ${pagadores.seguro.map(nombreEquipo).join(", ")}`] : []),
+            ...(pagadores?.quiza.length ? [`Quizá les llegue: ${pagadores.quiza.map(nombreEquipo).join(", ")}`] : []),
             ...(llega(coste) ? [] : ["Ahora mismo no te llega el saldo"]),
           ],
           datos: [["Cláusula", robo.clausula], ["Valor hoy", j.valor], ["Proyección 14 d", p14]],

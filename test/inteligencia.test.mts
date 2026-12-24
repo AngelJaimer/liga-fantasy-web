@@ -37,7 +37,7 @@ const partidos: Partidos = {
   jugadores: { sube: ficha(3), sube2: ficha(3), sube3: ficha(3), caro: ficha(3), baja: ficha(5, 2), lesion: ficha(9, 9, "injured"), crack: ficha(9) },
 };
 const datos = (jugadores: JugadorLiga[], mercado: EnMercado[] | null = []): DatosLiga => ({
-  liga: "", actualizadoEn: "", semana: null, equipos: [], jugadores, mercado, miEquipo: null,
+  liga: "", actualizadoEn: "", semana: null, equipos: [], jugadores, mercado, miEquipo: null, saldos: null,
 });
 const ver = (d: DatosLiga, disponible: number | null = 50e6) => analizar(d, "Y", disponible, proy, partidos, AHORA);
 const ids = (l: { id: string }[]) => l.map((c) => c.id);
@@ -53,6 +53,18 @@ test("cláusulas: avisa de las que suben y se abren pronto, no de las que bajan 
   assert.deepEqual(ids(r.clausulas), ["caro", "sube"]);
   // Percentil 75 = 17,5 M; subir 7,5 M cuesta la mitad.
   assert.match(r.clausulas[0].accion, /17,5 M€.*3,8 M€/);
+});
+
+test("cláusulas: si a ningún rival le llega el dinero, no hace falta subirla", () => {
+  const d = datos([jugador("sube", "Y")]);
+  const con = (min: number, max: number, completo = true) => ({
+    ...d, equipos: [{ id: "X", nombre: "Ana", puntos: 0, posicion: 1 }],
+    saldos: { completo, movimientos: 1, desde: null, equipos: [{ equipoId: "X", min, max }], clausulas: { pagadas: 0, acertadas: 0 }, control: null },
+  });
+  assert.deepEqual(ver(con(1e6, 9e6)).clausulas, []);
+  assert.deepEqual(ids(ver(con(1e6, 9e6, false)).clausulas), ["sube"]); // historial a medias: no se descarta
+  assert.ok(ver(con(1e6, 11e6)).clausulas[0].motivos.includes("Quizá les llegue: Ana"));
+  assert.ok(ver(con(10e6, 11e6)).clausulas[0].motivos.includes("Les llega el dinero: Ana"));
 });
 
 test("vender: los que caen y no están ya en el mercado; sin mercado no se opina", () => {

@@ -5,6 +5,7 @@ import Campo, { CONTROL } from "@/components/Campo";
 import Dato from "@/components/Dato";
 import DatoProyeccion from "@/components/DatoProyeccion";
 import EstadoLiga from "@/components/EstadoLiga";
+import SaldosRivales from "@/components/SaldosRivales";
 import HistoricoValor from "@/components/HistoricoValor";
 import { ESTADOS, colorCambio, eur, fechaHora, pct } from "@/lib/formato";
 import { useLiga } from "@/lib/useLiga";
@@ -101,10 +102,11 @@ function TarjetaRobo({ r, dueno, ahora }: { r: Robo; dueno: string; ahora: numbe
   );
 }
 
-type Pestana = "robos" | "cuenta" | "tabla";
+type Pestana = "robos" | "cuenta" | "saldos" | "tabla";
 const PESTANAS: [Pestana, string][] = [
   ["robos", "Buscar robos"],
   ["cuenta", "Cuenta atrás"],
+  ["saldos", "Saldos"],
   ["tabla", "Clasificación"],
 ];
 
@@ -280,6 +282,8 @@ export default function LigaPage() {
               ))}
             </ul>
           )}
+
+          {pestana === "saldos" && <SaldosRivales datos={datos} miEquipo={miEquipo} />}
 
           {pestana === "tabla" && (
             <ol className="divide-y divide-neutral-800 rounded-lg border border-neutral-800">

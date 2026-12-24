@@ -1,0 +1,109 @@
+import type { DatosVivos } from "@/lib/ligaViva";
+import { eur, fechaHora } from "@/lib/formato";
+
+const millones = (n: number) => `${(n / 1e6).toLocaleString("es-ES", { maximumFractionDigits: 1 })} M€`;
+
+function Lista({ titulo, color, nombres }: { titulo: string; color: string; nombres: string[] }) {
+  if (nombres.length === 0) return null;
+  return (
+    <p className="text-sm text-neutral-300">
+      <span className={color}>{titulo}:</span> {nombres.join(", ")}
+    </p>
+  );
+}
+
+export default function SaldosRivales({ datos, miEquipo }: { datos: DatosVivos; miEquipo: string }) {
+  const { saldos } = datos;
+  if (!saldos) {
+    return (
+      <p className="text-sm text-neutral-400">
+        Todavía no hay saldos. Si acabas de publicar esta versión, falta actualizar el Worker.
+      </p>
+    );
+  }
+  if (!saldos.completo) {
+    return (
+      <p className="text-sm text-neutral-400">
+        Descargando el historial de la liga: {saldos.movimientos} movimientos hasta ahora. Los saldos
+        salen cuando esté completo; avanza un trozo cada 30 minutos.
+      </p>
+    );
+  }
+  const nombres = new Map(datos.equipos.map((e) => [e.id, e.nombre]));
+  // Si se mira la liga como otro equipo, sus cláusulas las amenazan los demás.
+  const mios = datos.jugadores
+    .filter((j) => j.equipoId === miEquipo && j.clausula)
+    .sort((a, b) => b.clausula! - a.clausula!);
+  const rivales = saldos.equipos.filter((e) => e.equipoId !== miEquipo).sort((a, b) => b.max - a.max);
+  const { control, clausulas } = saldos;
+  const dentro = control && control.real >= control.min && control.real <= control.max;
+
+  return (
+    <div className="space-y-3">
+      <p className="text-xs text-neutral-500">
+        Estimado con los movimientos de la liga{saldos.desde && ` desde el ${fechaHora(Date.parse(saldos.desde))}`}.
+        El máximo supone que cobran la recompensa todos los días; el mínimo, que nunca y que subieron
+        cláusulas todo lo que cuadra con las actuales. No incluye el dinero extra que da LaLiga al
+        empezar con una plantilla floja, ni las subidas antiguas de jugadores que ya vendieron a LaLiga.
+      </p>
+      <div className="rounded-lg border border-neutral-800 p-3 text-sm text-neutral-300 space-y-1">
+        <p className="font-medium">¿Cuánto acierta?</p>
+        {control ? (
+          <p>
+            Con tu equipo estima entre {millones(control.min)} y {millones(control.max)}. Tienes{" "}
+            {millones(control.real)}:{" "}
+            <span className={dentro ? "text-emerald-400" : "text-amber-300"}>
+              {dentro
+                ? "dentro del rango"
+                : `fuera por ${millones(control.real > control.max ? control.real - control.max : control.min - control.real)}`}
+            </span>
+            .
+          </p>
+        ) : (
+          <p>No se pudo leer tu saldo real para compararlo.</p>
+        )}
+        <p>
+          {clausulas.pagadas === 0
+            ? "Aún no hay cláusulas pagadas con las que comprobarlo."
+            : `De ${clausulas.pagadas} cláusulas pagadas, ${clausulas.acertadas} cabían en el máximo estimado.`}
+        </p>
+      </div>
+      {!miEquipo && (
+        <p className="text-sm text-amber-300">Elige tu equipo en «Buscar robos» para ver quién puede pagar tus cláusulas.</p>
+      )}
+      <ul className="space-y-3">
+        {rivales.map((r) => (
+          <li key={r.equipoId} className="rounded-lg border border-neutral-800 bg-neutral-900/40 p-4 space-y-2">
+            <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+              <span className="font-medium">{nombres.get(r.equipoId) ?? "—"}</span>
+              <span className="font-semibold tabular-nums">
+                {millones(r.min)} – {millones(r.max)}
+              </span>
+            </div>
+            {miEquipo && (
+              <>
+                <Lista
+                  titulo="Puede pagarte"
+                  color="text-red-400"
+                  nombres={mios.filter((j) => j.clausula! <= r.min).map((j) => `${j.nombre} (${millones(j.clausula!)})`)}
+                />
+                <Lista
+                  titulo="Quizá"
+                  color="text-amber-300"
+                  nombres={mios
+                    .filter((j) => j.clausula! > r.min && j.clausula! <= r.max)
+                    .map((j) => `${j.nombre} (${millones(j.clausula!)})`)}
+                />
+                {mios.length > 0 && mios.at(-1)!.clausula! > r.max && (
+                  <p className="text-sm text-neutral-500">
+                    No parece que le llegue para nadie: tu cláusula más barata es de {eur(mios.at(-1)!.clausula)}.
+                  </p>
+                )}
+              </>
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
