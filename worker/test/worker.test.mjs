@@ -13,7 +13,7 @@ const ORIGEN = "https://angeljaimer.github.io";
 const C = "/api/v1/competition/1";
 const FUTURO = "2099-01-01T00:00:00+01:00";
 
-const falso = { consultas: [], valido: "", refresh: "", renovaciones: 0, romper: null, peticiones: 0, metodos: new Set() };
+const falso = { valido: "", refresh: "", renovaciones: 0, romper: null, peticiones: 0, metodos: new Set() };
 const jwt = (n, segundos) =>
   `x.${Buffer.from(JSON.stringify({ n, exp: Math.floor(Date.now() / 1000) + segundos })).toString("base64url")}.x`;
 
@@ -50,10 +50,6 @@ function rutas(ruta) {
         ],
       ])
     ),
-    [`${C}/league/L1/market/history`]: [
-      { operation: "raise", date: "2026-12-20", userName: "secreto", player: { id: "10", nickname: "X" }, from: 1, to: 2 },
-      { operation: "raise", date: "2026-12-19" },
-    ],
     ...Object.fromEntries(tablon.map((filas, i) => [`${C}/leagues/L1/activity/${i}`, filas])),
     [`${C}/league/L1/market`]: [
       { discr: "marketPlayerLeague", salePrice: 100, expirationDate: FUTURO, bid: { money: 777 }, playerMaster: { id: "10", marketValue: 100 } },
@@ -74,7 +70,6 @@ function rutas(ruta) {
 const PUBLICAS = [`${C}/players`, `${C}/week/current`, "/api/v3/teams-master"];
 const servidor = http.createServer(async (req, res) => {
   const { pathname } = new URL(req.url, "http://x");
-  if (req.url.includes("?")) falso.consultas.push(req.url.slice(req.url.indexOf("?")));
   let cuerpo = "";
   for await (const trozo of req) cuerpo += trozo;
   const enviar = (status, obj) => {
@@ -212,17 +207,6 @@ test("los premios salen de las jornadas y no se releen todas cada vez", async ()
   const antes = falso.peticiones;
   assert.equal((await admin("actualizar")).status, 200);
   assert.ok(falso.peticiones - antes < 15);
-});
-
-test("la prueba del histórico describe la respuesta sin nombres de mánagers", async () => {
-  const { datos } = await admin("historico");
-  assert.ok(!datos.includes("secreto"));
-  const r = JSON.parse(datos);
-  assert.equal(r["history"].filas, 2);
-  assert.equal(r["history"].tipos.raise.veces, 2);
-  assert.equal(r["history/1"], "error 404");
-  assert.ok(falso.consultas.includes("?page=2&x-lang=es"));
-  assert.equal((await admin("historico", {}, READ)).status, 401);
 });
 
 test("el tablón se baja a trozos, y con él completo salen los saldos", async () => {

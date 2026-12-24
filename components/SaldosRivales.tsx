@@ -104,8 +104,8 @@ export default function SaldosRivales({ datos, miEquipo }: { datos: DatosVivos; 
         )}
         <p>
           {clausulas.pagadas === 0
-            ? "Aún no se ha visto pagar ninguna cláusula desde que se vigila la liga."
-            : `De ${clausulas.pagadas} cláusulas pagadas, ${clausulas.acertadas} cabían en el máximo estimado.`}
+            ? "Aún no hay ninguna cláusula que se sepa seguro que se pagó."
+            : `De ${clausulas.pagadas} cláusulas que se sabe que se pagaron, ${clausulas.acertadas} cabían en el máximo estimado.`}
         </p>
         {control?.desglose && <Cuentas d={control.desglose} />}
       </div>

@@ -69,6 +69,18 @@ test("con la última cláusula vista se sabe si fue cláusula u oferta, y cuánt
   assert.deepEqual(subidas(mov(33, 20, "ua", 25 * M, "p")), [5, 0]); // vendido a LaLiga
 });
 
+test("si las últimas cifras son las del fichaje, se pagó la cláusula y la subida es segura", () => {
+  const vendido = (precio: number, importe: number) => {
+    const r = estimar([mov(31, 1, "ua", precio, "p"), mov(1, 20, "ub", importe, "p", "ua")]);
+    return [...r.equipos[0].desglose.subidas, r.clausulas.pagadas];
+  };
+  const [min, max, pagadas] = vendido(12_993_631, 15_993_631);
+  assert.deepEqual([max, pagadas], [1_500_000, 1]);
+  assert.ok(min > 1_100_000); // sin el valor de aquel día queda un pequeño margen
+  assert.deepEqual(vendido(12_993_631, 16_000_000), [0, 1_503_185, 0]); // pudo ser una oferta
+  assert.deepEqual(vendido(13_000_000, 16_000_000), [0, 1_500_000, 0]); // cifras redondas: no se sabe
+});
+
 test("un traspaso antes de 14 días o por debajo de la cláusula no es una cláusula", () => {
   const r = estimar([mov(31, 1, "ub", 30 * M, "p"), mov(1, 5, "ua", 40 * M, "p", "ub"), mov(1, 30, "ub", 20 * M, "p", "ua")]);
   assert.deepEqual(r.clausulas, { pagadas: 0, acertadas: 0 });
