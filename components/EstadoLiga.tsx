@@ -1,8 +1,10 @@
 "use client";
 
+import Link from "next/link";
 import { useState, type FormEvent } from "react";
 import Campo, { CONTROL } from "@/components/Campo";
 import { Aviso, BOTON, Cargando } from "@/components/Ui";
+import { esPersonal } from "@/lib/cuenta";
 import { LIGA_API_URL } from "@/lib/ligaViva";
 import { useLiga } from "@/lib/LigaProvider";
 
@@ -44,6 +46,12 @@ export default function EstadoLiga() {
   return (
     <>
       {error && <Aviso tono="error">No se pudieron leer los datos: {error}</Aviso>}
+      {!datos && error && esPersonal(clave) && (
+        <p className="text-sm">
+          <Link href="/cuenta" className="underline underline-offset-4">Revisa tu cuenta</Link>: puede que falte
+          conectar LaLiga o elegir una liga.
+        </p>
+      )}
       {datos && ahora - Date.parse(datos.actualizadoEn) > DATOS_VIEJOS_MS && (
         <Aviso>Estos datos llevan más de 2 horas sin actualizarse.{datos.aviso && ` ${datos.aviso}`}</Aviso>
       )}

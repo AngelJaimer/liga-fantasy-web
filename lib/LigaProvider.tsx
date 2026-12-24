@@ -10,9 +10,9 @@ import {
   type DatosVivos,
   type LigaSeguida,
 } from "./ligaViva";
+import { CLAVE_GUARDADA, esPersonal } from "./cuenta";
 import type { Proyecciones } from "./robos";
 
-const CLAVE_LECTURA = "liga-fantasy-clave-lectura";
 const ELEGIDA = "liga-fantasy-liga";
 const REFRESCO_MS = 5 * 60_000;
 
@@ -28,6 +28,12 @@ type Valor = {
   error: string | null;
   ahora: number;
   guardarClave: (c: string) => void;
+  /** Quita la clave de este navegador. */
+  salir: () => void;
+  /** Vuelve a leer las ligas y los datos, tras cambiar algo en la cuenta. */
+  recargar: () => void;
+  /** Los premios en euros son de un solo grupo; null, aún sin saber. */
+  conPremios: boolean | null;
 };
 
 const Contexto = createContext<Valor | null>(null);
@@ -42,10 +48,12 @@ export function LigaProvider({ children }: { children: ReactNode }) {
   const [sinProyecciones, setSinProyecciones] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [ahora, setAhora] = useState(0);
+  const [vuelta, setVuelta] = useState(0);
+  const [ligasLeidas, setLigasLeidas] = useState(false);
 
   useEffect(() => {
     // localStorage no existe durante el build estático: se lee ya montado.
-    const guardada = localStorage.getItem(CLAVE_LECTURA);
+    const guardada = localStorage.getItem(CLAVE_GUARDADA);
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setClave(guardada);
     // Las demás ligas necesitan la clave: sin ella solo se ve la principal.
@@ -63,11 +71,21 @@ export function LigaProvider({ children }: { children: ReactNode }) {
     setLigaId(id);
   }, []);
 
-  const guardarClave = useCallback((c: string) => {
-    localStorage.setItem(CLAVE_LECTURA, c);
+  // Con otra clave cambian las ligas: no puede quedar nada de la anterior.
+  const cambiarClave = useCallback((c: string | null) => {
+    if (c) localStorage.setItem(CLAVE_GUARDADA, c);
+    else localStorage.removeItem(CLAVE_GUARDADA);
+    localStorage.removeItem(ELEGIDA);
     setError(null);
+    setDatos(null);
+    setLigas([]);
+    setLigasLeidas(false);
+    setLigaId("");
     setClave(c);
   }, []);
+  const guardarClave = useCallback((c: string) => cambiarClave(c), [cambiarClave]);
+  const salir = useCallback(() => cambiarClave(null), [cambiarClave]);
+  const recargar = useCallback(() => setVuelta((n) => n + 1), []);
 
   useEffect(() => {
     if (!clave || !LIGA_API_URL) return;
@@ -76,6 +94,7 @@ export function LigaProvider({ children }: { children: ReactNode }) {
       (l) => {
         if (!vigente) return;
         setLigas(l);
+        setLigasLeidas(true);
         // Si se dejó de seguir la elegida, se vuelve a la principal.
         const guardada = localStorage.getItem(ELEGIDA);
         if (guardada && !l.slice(1).some((x) => x.id === guardada)) elegirLiga("");
@@ -86,7 +105,7 @@ export function LigaProvider({ children }: { children: ReactNode }) {
     return () => {
       vigente = false;
     };
-  }, [clave, elegirLiga]);
+  }, [clave, elegirLiga, vuelta]);
 
   useEffect(() => {
     if (!clave || ligaId === null || !LIGA_API_URL) return;
@@ -100,13 +119,7 @@ export function LigaProvider({ children }: { children: ReactNode }) {
         setError(null);
       } catch (e) {
         if (!vigente) return;
-        if (e instanceof ClaveIncorrecta) {
-          localStorage.removeItem(CLAVE_LECTURA);
-          setClave(null);
-          setDatos(null);
-          setLigas([]);
-          setLigaId("");
-        }
+        if (e instanceof ClaveIncorrecta) cambiarClave(null);
         setError(e instanceof Error ? e.message : "Error desconocido");
       }
     };
@@ -116,11 +129,14 @@ export function LigaProvider({ children }: { children: ReactNode }) {
       vigente = false;
       clearInterval(id);
     };
-  }, [clave, ligaId]);
+  }, [clave, ligaId, vuelta, cambiarClave]);
+
+  const elegida = ligas.find((l, i) => (ligaId ? l.id === ligaId : i === 0));
+  const conPremios = !esPersonal(clave) ? ligaId === "" : ligasLeidas ? (elegida?.premios ?? false) : null;
 
   const valor = useMemo(
-    () => ({ clave, ligaId, ligas, elegirLiga, datos, proy, sinProyecciones, error, ahora, guardarClave }),
-    [clave, ligaId, ligas, elegirLiga, datos, proy, sinProyecciones, error, ahora, guardarClave]
+    () => ({ clave, ligaId, ligas, elegirLiga, datos, proy, sinProyecciones, error, ahora, guardarClave, salir, recargar, conPremios }),
+    [clave, ligaId, ligas, elegirLiga, datos, proy, sinProyecciones, error, ahora, guardarClave, salir, recargar, conPremios]
   );
   return <Contexto.Provider value={valor}>{children}</Contexto.Provider>;
 }

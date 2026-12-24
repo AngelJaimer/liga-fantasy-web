@@ -94,3 +94,26 @@ npm test
 ```
 
 Arranca el Worker en local contra una LaLiga falsa. No toca la cuenta real.
+
+## Amigos (beta)
+
+Cada amigo conecta su propia cuenta de LaLiga y tiene su propio Durable Object
+(`amigo:<id>`), separado del principal. Las invitaciones y las claves están en otro
+(`Registro`), que solo guarda resúmenes SHA-256.
+
+1. En `/admin`, sección 5, crea una invitación. El enlace vale una vez y caduca en 14 días.
+2. El amigo la abre en Chrome de ordenador, acepta y su navegador recibe una clave personal
+   que quien invita no ve.
+3. En la página **Cuenta** de la web conecta LaLiga, elige hasta 2 ligas y, si quiere,
+   activa los avisos. Usan el bot de Telegram de la cuenta principal.
+
+Como mucho 10 personas, contando invitaciones pendientes. En `/admin` solo se ve si cada
+cuenta funciona, pero quien administra el Worker podría técnicamente acceder a lo guardado:
+la web se lo dice antes de aceptar. Quitar a alguien, o que borre su cuenta, elimina todo lo suyo.
+
+La carpeta `extension/` recoge la dirección `authredirect://` del final del login y vuelve a
+la página Cuenta. Tras cambiarla hay que rehacer el zip que descarga la web:
+
+```bash
+rm -f public/extension-liga-fantasy.zip && zip -qrX public/extension-liga-fantasy.zip extension
+```

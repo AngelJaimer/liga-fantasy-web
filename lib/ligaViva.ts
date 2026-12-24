@@ -24,7 +24,12 @@ async function leerConClave<T>(ruta: string, clave: string): Promise<T> {
   return cuerpo as T;
 }
 
-export type LigaSeguida = { id: string; nombre: string };
+export type LigaSeguida = {
+  id: string;
+  nombre: string;
+  /** Si es la del grupo con premios en euros. Los Workers anteriores no lo dicen. */
+  premios?: boolean;
+};
 
 /** Ligas que sigue el Worker; la primera es la principal. */
 export const cargarLigas = (clave: string) => leerConClave<LigaSeguida[]>("/ligas", clave);
@@ -48,9 +53,9 @@ async function leerPublico<T>(ruta: string): Promise<T> {
   return cuerpo as T;
 }
 
-/** El de la principal no necesita clave: el Worker solo publica jugador, precio y cierre. */
+/** Sin clave se ve el de la principal: el Worker solo publica jugador, precio y cierre. */
 export const cargarMercado = (clave: string | null, id: string) =>
-  id && clave ? leerConClave<MercadoPublico>(deLiga("/mercado", id), clave) : leerPublico<MercadoPublico>("/mercado");
+  clave ? leerConClave<MercadoPublico>(deLiga("/mercado", id), clave) : leerPublico<MercadoPublico>("/mercado");
 
 export type PremiosVivos = Premios & { actualizadoEn: string };
 

@@ -44,6 +44,12 @@ button.sec{background:#333}a{color:#34d399}#msg{min-height:1.5rem;color:#fcd34d}
 <li>Abre tu bot nuevo y pulsa <b>Iniciar</b>.</li>
 <li>Pega aquí el token: <input id="token" type="password" autocomplete="off" aria-label="Token de Telegram"></li></ol>
 <button id="avisos">Activar avisos</button><button id="sinavisos" class="sec">Quitar avisos</button></section>
+<section><h2>5. Amigos (beta)</h2>
+<p>Cada amigo conecta su propia cuenta de LaLiga y solo ve sus ligas. El enlace vale una vez y caduca en 14 días. Tus avisos de Telegram tienen que estar activados para que ellos puedan usar tu bot.</p>
+<ul id="amigos"></ul>
+<input id="nombre" autocomplete="off" maxlength="40" placeholder="Nombre" aria-label="Nombre del amigo">
+<button id="invitar">Crear invitación</button>
+<div id="invitacion" hidden><p>Mándale este enlace solo a esa persona. No se volverá a enseñar.</p><textarea id="enlace" rows="3" readonly aria-label="Enlace de invitación"></textarea><button id="copiar" class="sec">Copiar enlace</button></div></section>
 </div>
 <script>
 let seguidas=[];const $=id=>document.getElementById(id);let clave="";
@@ -66,12 +72,18 @@ async function pintar(){const e=await api("estado");$("estado").textContent=
       b.onclick=async()=>{if(!confirm("¿Dejar de seguir "+l.nombre+" y borrar sus datos guardados?"))return;b.disabled=true;
         try{await api("liga/quitar",{id:l.id});decir("Liga quitada.")}catch(e){decir(e.message)}pintar().catch(()=>{})};li.append(b)}
     return li}))}
+async function pintarAmigos(){const l=await api("amigos");
+  $("amigos").replaceChildren(...l.map(a=>{const li=document.createElement("li");
+    li.append(a.nombre+" · "+(!a.aceptada?"invitación sin usar":a.conectado?"conectado, datos: "+cuando(a.ultimaActualizacion):"sin conectar a LaLiga")+" ");
+    const b=document.createElement("button");b.className="sec";b.textContent="Quitar";
+    b.onclick=async()=>{if(!confirm("¿Quitar a "+a.nombre+" y borrar todo lo guardado de su cuenta?"))return;b.disabled=true;
+      try{await api("amigos/quitar",{id:a.id});decir("Quitado.")}catch(e){decir(e.message)}pintarAmigos().catch(()=>{})};li.append(b);return li}))}
 async function actualizarTodas(){const fallos=[];for(const l of seguidas){try{await api("actualizar",{liga:l.id})}catch(e){fallos.push(l.nombre+": "+e.message)}}
   if(!seguidas.length)throw new Error("Falta elegir una liga.");if(fallos.length)throw new Error(fallos.join(" · "))}
 const accion=(id,fn)=>$(id).addEventListener("click",async()=>{$(id).disabled=true;decir("Un momento…");
   try{decir(await fn()||"")}catch(e){decir(e.message)}finally{$(id).disabled=false;pintar().catch(()=>{})}});
 $("f").addEventListener("submit",async ev=>{ev.preventDefault();clave=$("clave").value;
-  try{await pintar();$("entrar").hidden=true;$("panel").hidden=false;decir("")}catch(e){decir(e.message)}});
+  try{await pintar();$("entrar").hidden=true;$("panel").hidden=false;decir("");pintarAmigos().catch(e=>decir(e.message))}catch(e){decir(e.message)}});
 accion("iniciar",async()=>{$("url").value=(await api("login/iniciar")).url;$("pasos").hidden=false});
 async function verLigas(){const l=(await api("ligas")).filter(x=>!seguidas.some(s=>s.id===x.id));$("lista").replaceChildren(...l.map(x=>new Option(x.nombre,x.id)));$("elegir").hidden=!l.length;return l.length?"Elige la liga.":seguidas.length?"Ya sigues todas tus ligas.":"Esta cuenta no tiene ligas."}
 accion("terminar",async()=>{await api("login/terminar",{direccion:$("direccion").value});$("direccion").value="";$("pasos").hidden=true;return verLigas()});
@@ -91,6 +103,9 @@ accion("olvidar",async()=>{const liga=$("ligarival").value;await api("saldo",{li
 accion("avisos",async()=>{if(!$("token").value.trim())throw new Error("Falta el token.");
   const a=await api("avisos",{token:$("token").value});$("token").value="";return "Avisos activados para "+a.nombre+". Mira Telegram: tiene que haberte llegado un mensaje."});
 accion("sinavisos",async()=>{await api("avisos",{token:""});return "Avisos quitados."});
+accion("invitar",async()=>{const nombre=$("nombre").value.trim();if(!nombre)throw new Error("Falta el nombre.");
+  $("enlace").value=(await api("amigos/invitar",{nombre})).url;$("nombre").value="";$("invitacion").hidden=false;await pintarAmigos();return "Invitación creada para "+nombre+"."});
+accion("copiar",async()=>{await navigator.clipboard.writeText($("enlace").value);return "Enlace copiado."});
 accion("desconectar",async()=>{if(!confirm("¿Borrar la sesión y los datos guardados?"))return;await api("desconectar");return "Desconectado."});
 </script></body></html>`;
 

@@ -1,6 +1,8 @@
 "use client";
 
+import { usePathname } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
+import { CLAVE_GUARDADA, esPersonal } from "@/lib/cuenta";
 import { CONTROL } from "@/components/Campo";
 import { BOTON } from "@/components/Ui";
 
@@ -26,15 +28,17 @@ export default function PasswordGate({ children }: { children: React.ReactNode }
   const [comprobando, setComprobando] = useState(true);
   const [valor, setValor] = useState("");
   const [error, setError] = useState(false);
+  const ruta = usePathname();
 
   useEffect(() => {
     // sessionStorage no existe durante el build estático (Node, sin
     // window) — hay que leerlo tras el montaje en el cliente para no
     // desincronizar el HTML exportado del primer render en el navegador.
+    // Quien tiene cuenta propia no necesita la contraseña del grupo.
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    setDesbloqueado(sessionStorage.getItem(STORAGE_KEY) === "1");
+    setDesbloqueado(sessionStorage.getItem(STORAGE_KEY) === "1" || esPersonal(localStorage.getItem(CLAVE_GUARDADA)));
     setComprobando(false);
-  }, []);
+  }, [ruta]);
 
   const onSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -50,7 +54,8 @@ export default function PasswordGate({ children }: { children: React.ReactNode }
 
   if (comprobando) return null;
 
-  if (!desbloqueado) {
+  // A la página de cuenta se llega con una invitación, sin contraseña.
+  if (!desbloqueado && ruta !== "/cuenta") {
     return (
       <div className="flex-1 flex items-center justify-center px-4">
         <form

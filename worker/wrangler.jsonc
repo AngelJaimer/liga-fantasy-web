@@ -6,9 +6,17 @@
   // Refresca los datos de la liga cada 30 minutos.
   "triggers": { "crons": ["*/30 * * * *"] },
   "durable_objects": {
-    "bindings": [{ "name": "LIGA", "class_name": "Liga" }]
+    "bindings": [
+      // Un objeto por cuenta de LaLiga: «principal» y uno por cada amigo.
+      { "name": "LIGA", "class_name": "Liga" },
+      // Invitaciones y claves de los amigos.
+      { "name": "REGISTRO", "class_name": "Registro" }
+    ]
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Liga"] }],
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["Liga"] },
+    { "tag": "v2", "new_sqlite_classes": ["Registro"] }
+  ],
   "vars": {
     // Únicos orígenes que pueden leer /liga desde un navegador.
     "ORIGENES": "https://angeljaimer.github.io,http://localhost:3000",
