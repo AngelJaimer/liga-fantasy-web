@@ -68,7 +68,8 @@ LaLiga solo enseña el saldo propio. El de los demás se estima con el tablón d
 actualización, así que puede tardar varias.
 
 Del pasado falta información y el rango sale ancho. Si un rival te dice su saldo, apúntalo
-en `/admin` (apartado 3): desde ese momento solo queda la duda de la recompensa diaria.
+en `/admin` (apartado 3): desde ese momento solo queda la duda de la recompensa diaria,
+que en una liga premium llega a 400.000 € al día (dos anuncios de 200.000 €).
 Con el equipo propio se hace solo, y sirve para comprobar que el seguimiento acierta.
 
 ## Avisos de robos

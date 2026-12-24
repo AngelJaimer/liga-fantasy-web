@@ -3,7 +3,7 @@
  *
  * La API solo enseña el saldo propio, pero el tablón publica casi todo el dinero
  * que se mueve. Lo que no publica obliga a dar un rango:
- *  - la recompensa diaria (100.000 € al día, si se cobra): sube el máximo;
+ *  - la recompensa diaria (hasta 400.000 € al día en una liga premium, si se cobra): sube el máximo;
  *  - las subidas de cláusula (cuestan la mitad de lo que suben): bajan el mínimo;
  *  - la compensación inicial por una plantilla floja: solo se descubre cuando un
  *    mánager paga una cláusula que no cabía en la estimación.
@@ -22,22 +22,25 @@
  */
 
 const INICIAL = 100_000_000;
-const DIARIA = 100_000;
 const CLAUSULA_MINIMA = 1_000_000;
 const DIA_MS = 86_400_000;
 /** Las cláusulas se cierran este tiempo antes de cada jornada. */
 const CIERRE_MS = DIA_MS;
 const BLOQUEO_MS = 14 * DIA_MS;
+const BLINDAJE_MS = DIA_MS;
 /** Entre pujar y fichar cambia el valor: hasta aquí no se da por segura una subida. */
 const MARGEN_VALOR = 1.05;
 
 const TRASPASO = 1;
 const CESION = 2;
+const BLINDAJE = 4;
 const ALTA = 9;
 const COMPRA = 31;
 const VENTA = 33;
 const PUNTOS = 6;
 const SIN_PUNTUAR_POR_DEUDA = 8;
+/** Se activa una función premium, o la liga entera pasa a serlo. */
+const PASO_A_PREMIUM = [13, 14, 15, 16, 17, 18, 19];
 /** Once ideal (12 y 20) y ajustes: siempre ingresos de user1. */
 const OTROS_INGRESOS = [12, 20, 21, 22, 23, 24];
 
@@ -54,12 +57,32 @@ export type Movimiento = {
   valor?: [number, number];
   /** Mayor valor en torno al día en que se le acabó el bloqueo tras este fichaje. */
   valorLibre?: number;
+  /** Menor valor en los días en que se pudo hacer la oferta: caducan a los 3 días. */
+  valorOferta?: number;
   /** En una salida, la última cláusula vista antes: solo si ya se vigilaba la liga. */
   clausulaVista?: number;
 };
 
 /** public/valores.json de la web: miles de euros por día desde `desde`. */
 export type ValoresDiarios = { desde: string; valores: Record<string, (number | null)[]> };
+
+/** Lo que da LaLiga por ver un anuncio, desde un momento. No sale en el tablón. */
+export type Recompensa = { en: number; veces: number; normal: number; premium: number };
+
+/**
+ * El 24 de agosto de 2026 se cobraba una vez al día; en diciembre, dos. No se sabe
+ * cuándo cambió: para el máximo se supone que enseguida.
+ */
+export const RECOMPENSAS: Recompensa[] = [
+  { en: 0, veces: 1, normal: 100_000, premium: 200_000 },
+  { en: Date.parse("2026-08-25T00:00:00Z"), veces: 2, normal: 100_000, premium: 200_000 },
+];
+
+/** Desde cuándo es premium la liga: por el tablón o, si nació así, desde siempre. null si no lo es. */
+export function premiumDesde(movimientos: Movimiento[], loEsAhora: boolean): number | null {
+  const cambios = movimientos.filter((m) => PASO_A_PREMIUM.includes(m.tipo)).map((m) => m.en);
+  return cambios.length ? Math.min(...cambios) : loEsAhora ? 0 : null;
+}
 
 /** Compras y ventas de toda la liga, por equipo: null es LaLiga. */
 export type Operaciones = {
@@ -96,7 +119,7 @@ export type Desglose = {
   compradoAManagers: number;
   /** Lo gastado en subir cláusulas: mínimo y máximo. */
   subidas: [number, number];
-  /** Recompensa diaria si la cobró todos los días. */
+  /** Recompensa diaria si la cobró todas las veces posibles. */
   diarias: number;
   /** De las subidas dudosas: las que por el precio fueron cláusula y las que parecen ofertas. */
   porPrecio?: { claras: number; ofertas: number };
@@ -146,7 +169,18 @@ export type Saldos = {
   /** Tipos de movimiento con dinero que no se saben contar. */
   sinContar?: number[];
   /** El rango propio sin usar el saldo real: dice lo que vale el método con los rivales. */
-  sinPartida?: { min: number; max: number; porHabitos?: number | null; porPrecio?: number | null } | null;
+  sinPartida?: {
+    min: number;
+    max: number;
+    porHabitos?: number | null;
+    porPrecio?: number | null;
+    /** Parte de las recompensas con la que cuadra cada modelo; de menos de 0 o más de 1, no cuadra. */
+    cobro?: { habitos: number; precio: number } | null;
+  } | null;
+  /** Parte de las recompensas que se ha visto cobrar al equipo propio, siguiendo su saldo. */
+  cobroVisto?: number | null;
+  /** Desde cuándo es premium la liga (0, siempre); null si no lo es. */
+  premium?: number | null;
   /** Dónde cae el saldo real propio, sin partida: 0 es el máximo y 1 el suelo. */
   tendencia?: number | null;
 };
@@ -201,23 +235,43 @@ export const diaDe = (v: ValoresDiarios, en: number) =>
 /** Con pocos jugadores a la vista, pesa más la media de la liga: como si hubiera estos de más. */
 const PESO_LIGA = 4;
 
-/** Saldo si esa parte de las ventas dudosas fueron subidas, con la mitad de las diarias. */
+/** Saldo si esa parte de las ventas dudosas fueron subidas y se cobró esa parte de las recompensas. */
 export const saldoConFrecuencia = (
   e: { min: number; max: number; sinTope?: number; desglose: Pick<Desglose, "subidas" | "diarias" | "porPrecio"> },
   frecuencia: number,
   /** Decidir por el precio las ventas que lo permiten, y solo el resto por frecuencia. */
-  conPrecio = false
+  conPrecio = false,
+  cobro = 0.5
 ) => {
   const [seguras, posibles] = e.desglose.subidas;
   const { claras, ofertas } = (conPrecio && e.desglose.porPrecio) || { claras: 0, ofertas: 0 };
   const subidas = claras + frecuencia * Math.max(0, posibles - seguras - claras - ofertas);
-  return Math.round(Math.max(e.min, Math.min(e.max, (e.sinTope ?? e.max) - e.desglose.diarias / 2 - subidas)));
+  return Math.round(Math.max(e.min, Math.min(e.max, (e.sinTope ?? e.max) - e.desglose.diarias * (1 - cobro) - subidas)));
 };
+
+/**
+ * Qué parte de las recompensas tendría que haber cobrado el equipo propio para que el
+ * modelo dé su saldo real. Fuera de 0 a 1 es imposible: el modelo no cuadra.
+ */
+export function cobroNecesario(
+  e: { real: number; max: number; sinTope?: number; desglose: Pick<Desglose, "subidas" | "diarias" | "porPrecio"> },
+  frecuencia: number,
+  conPrecio = false
+): number {
+  const sinCobrar = saldoConFrecuencia({ ...e, min: -Infinity, max: Infinity, sinTope: e.sinTope ?? e.max }, frecuencia, conPrecio, 0);
+  return (e.real - sinCobrar) / Math.max(1, e.desglose.diarias);
+}
+
+/** Parte de las recompensas que se supone cobrada: la vista en el equipo propio o la que hace cuadrar el modelo. */
+export function cobroSupuesto(s: Pick<Saldos, "cobroVisto" | "sinPartida"> | null | undefined, conPrecio = false): number | null {
+  const necesario = s?.sinPartida?.cobro?.[conPrecio ? "precio" : "habitos"];
+  return s?.cobroVisto ?? (necesario == null ? null : Math.min(1, Math.max(0, necesario)));
+}
 
 /** Añade el valor de aquel día a los fichajes que aún no lo tienen. */
 export function ponerValores(movimientos: Movimiento[], v: ValoresDiarios): Movimiento[] {
   return movimientos.map((m) => {
-    if ((m.valor && m.valorLibre) || !m.jugador || ![COMPRA, TRASPASO].includes(m.tipo)) return m;
+    if ((m.valor && m.valorLibre && (m.valorOferta || m.tipo !== TRASPASO)) || !m.jugador || ![COMPRA, TRASPASO].includes(m.tipo)) return m;
     const n = diaDe(v, m.en);
     const serie = v.valores[m.jugador];
     if (!serie) return m;
@@ -228,6 +282,9 @@ export function ponerValores(movimientos: Movimiento[], v: ValoresDiarios): Movi
     return {
       ...m,
       ...(!m.valor && serie[n] && { valor: [Math.min(...valores), Math.max(...valores)] as [number, number] }),
+      ...(m.tipo === TRASPASO && serie[n] && {
+        valorOferta: Math.min(...[-4, -3, -2, -1, 0, 1].flatMap((i) => (serie[n + i] ? [serie[n + i]! * 1000] : []))),
+      }),
       ...(serie[libre] && { valorLibre: Math.max(...cerca(libre)) }),
     };
   });
@@ -251,6 +308,12 @@ function pareceOferta(precio: number, importe: number): boolean {
 /** Nadie acepta una oferta por menos de lo que vale el jugador: LaLiga da casi eso. */
 function pagadoPorDebajo(m: Movimiento): boolean {
   return !!m.valor && m.importe < m.valor[0] * 0.97;
+}
+
+/** LaLiga no deja ofrecer menos del valor: si se pagó menos, fue la cláusula. */
+function imposibleComoOferta(m: Movimiento): boolean {
+  // El margen es por el redondeo de los valores guardados.
+  return !!m.valorOferta && m.importe < m.valorOferta - 1000;
 }
 
 type Plantilla = { id: string; equipoId: string; clausula: number | null };
@@ -291,6 +354,9 @@ export function estimarSaldos(p: {
   /** Saldos reales conocidos, por equipo. */
   partidas?: Record<string, Partida>;
   jornadas?: Jornada[];
+  recompensas?: Recompensa[];
+  /** Si LaLiga dice que la liga es premium. */
+  esPremium?: boolean;
   ahora: number;
 }): Saldos {
   const movs = [...p.movimientos].sort((a, b) => a.en - b.en);
@@ -320,16 +386,24 @@ export function estimarSaldos(p: {
       pendientes.delete(id);
     }
   };
+  const premium = premiumDesde(movs, p.esPremium ?? false);
+  const recompensas = p.recompensas ?? RECOMPENSAS;
+  /** Lo más que se pudo cobrar viendo anuncios entre dos momentos, los dos días incluidos. */
+  const cobrable = (desde: number, hasta: number) => {
+    let total = 0;
+    for (let en = desde; en <= hasta; en += DIA_MS) {
+      const r = recompensas.findLast((x) => x.en <= en) ?? recompensas[0];
+      total += r.veces * (premium !== null && en >= premium ? r.premium : r.normal);
+    }
+    return total;
+  };
   const minimoDe = (c: Cuenta) => c.inicial + c.neto + c.extraMin - c.subidasPosibles;
   const sueloDe = (c: Cuenta) => c.inicial + c.neto + c.extraSuelo - c.subidasProbables;
   const sinTopeDe = (c: Cuenta, en: number) =>
     c.inicial + c.neto + c.extraMax + diarias(c, en) - c.subidasSeguras;
   /** Si entonces estaba en negativo, hoy tiene como mucho lo que ha ganado después. */
   const maximoDe = (c: Cuenta, en: number) =>
-    Math.min(
-      sinTopeDe(c, en),
-      ...c.topes.map((t) => c.neto - t.neto + t.extra - t.subidas + (Math.floor((en - t.en) / DIA_MS) + 1) * DIARIA)
-    );
+    Math.min(sinTopeDe(c, en), ...c.topes.map((t) => c.neto - t.neto + t.extra - t.subidas + cobrable(t.en, en)));
   const subirMaximo = (c: Cuenta, falta: number) => {
     if (falta <= 0) return;
     c.extraMax += falta;
@@ -372,6 +446,8 @@ export function estimarSaldos(p: {
   };
   const clausulasCerradas = (en: number) => jornadas.some((j) => en >= j.inicio - CIERRE_MS && en < j.inicio);
   const fichados = new Map<string, Fichado>();
+  /** Último blindaje de cada jugador: en esas 24 horas solo caben ofertas. */
+  const blindados = new Map<string, number>();
   const equipoDe = (usuario: string | null) => (usuario ? (p.usuarios[usuario] ?? null) : null);
   type Concepto = "premios" | "otrosPremios" | "ventas" | "compras" | "vendidoAManagers" | "compradoAManagers";
   const sumar = (equipo: string | null, importe: number, concepto: Concepto) => {
@@ -380,8 +456,7 @@ export function estimarSaldos(p: {
     c.neto += importe;
     c[concepto] += Math.abs(importe);
   };
-  const diarias = (c: Cuenta, hasta: number) =>
-    Math.max(0, Math.floor((hasta - c.desde) / DIA_MS) + 1) * DIARIA;
+  const diarias = (c: Cuenta, hasta: number) => cobrable(c.desde, hasta);
   const vistas = (equipo: string, jugador: string, desde: number, hasta: number) =>
     p.subidas
       .filter((s) => s.equipoId === equipo && s.jugadorId === jugador && s.en >= desde && s.en <= hasta)
@@ -425,6 +500,8 @@ export function estimarSaldos(p: {
     else if (m.tipo === ALTA) {
       const c = uno ? cuentas.get(uno) : undefined;
       if (c) c.desde = m.en;
+    } else if (m.tipo === BLINDAJE) {
+      if (m.jugador) blindados.set(m.jugador, m.en);
     } else if (m.tipo === CESION) {
       sumar(uno, m.importe, "ventas");
       sumar(dos, -m.importe, "compras");
@@ -445,8 +522,9 @@ export function estimarSaldos(p: {
         previo.equipo === dos &&
         m.en - previo.en >= BLOQUEO_MS &&
         !clausulasCerradas(m.en) &&
+        !(m.en - (blindados.get(m.jugador!) ?? -Infinity) < BLINDAJE_MS) &&
         m.importe >= Math.max(previo.precio, CLAUSULA_MINIMA);
-      const segura = pudoSer && (vista || repiteCifras(previo!.precio, m.importe));
+      const segura = pudoSer && (vista || repiteCifras(previo!.precio, m.importe) || imposibleComoOferta(m));
       const c = uno ? cuentas.get(uno) : undefined;
       if (pudoSer && c) {
         // Una cláusula no se puede pagar a crédito: el dinero estaba ahí.
@@ -534,6 +612,7 @@ export function estimarSaldos(p: {
     sinContar: [...new Set(movs.filter((m) => m.importe && !contados.includes(m.tipo)).map((m) => m.tipo))],
     equipos: equipos.filter((e) => e !== mio),
     clausulas,
+    premium,
     control: mio && p.propio ? { real: p.propio.saldo, min: mio.min, max: mio.max, suelo: mio.suelo, sinTope: mio.sinTope, negativas: mio.negativas, desglose: mio.desglose, partida: mio.partida, habitos: mio.habitos } : null,
   };
 }
