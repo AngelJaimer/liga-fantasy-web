@@ -63,7 +63,6 @@ export default function SaldosRivales({ datos, miEquipo }: { datos: DatosVivos; 
     );
   }
   const nombres = new Map(datos.equipos.map((e) => [e.id, e.nombre]));
-  // Si se mira la liga como otro equipo, sus cláusulas las amenazan los demás.
   const mios = datos.jugadores
     .filter((j) => j.equipoId === miEquipo && j.clausula)
     .sort((a, b) => b.clausula! - a.clausula!);
