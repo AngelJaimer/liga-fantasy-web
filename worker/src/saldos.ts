@@ -112,6 +112,16 @@ export function ponerValores(movimientos: Movimiento[], v: ValoresDiarios): Movi
   });
 }
 
+/**
+ * ¿Se vendió por la cláusula? Las subidas suelen ser de importes redondos, así que la
+ * cláusula conserva las últimas cifras de la inicial: 13.993.631 → 15.993.631. Una
+ * oferta que las repita es casi imposible (1 entre 1.000), salvo que el precio ya
+ * fuera redondo: entonces no demuestra nada.
+ */
+function repiteCifras(precio: number, importe: number): boolean {
+  return precio % 1000 !== 0 && importe >= precio && (importe - precio) % 1000 === 0;
+}
+
 type Plantilla = { id: string; equipoId: string; clausula: number | null };
 
 export function detectarSubidas(antes: Plantilla[], ahora: Plantilla[], en: number): Subida[] {
@@ -225,12 +235,13 @@ export function estimarSaldos(p: {
       // Sin haber visto la cláusula, solo pudo pagarse si pasó el bloqueo y no costó
       // menos que la inicial. Aun así pudo ser una oferta aceptada.
       const previo = m.jugador ? fichados.get(m.jugador) : undefined;
-      const segura = m.clausulaVista !== undefined && m.importe === m.clausulaVista;
-      const pudoSer = m.clausulaVista !== undefined ? segura :
+      const vista = m.clausulaVista !== undefined;
+      const pudoSer = vista ? m.importe === m.clausulaVista :
         !!previo &&
         previo.equipo === dos &&
         m.en - previo.en >= BLOQUEO_MS &&
         m.importe >= Math.max(previo.precio, CLAUSULA_MINIMA);
+      const segura = pudoSer && (vista || repiteCifras(previo!.precio, m.importe));
       const c = uno ? cuentas.get(uno) : undefined;
       if (pudoSer && c) {
         // Una cláusula no se puede pagar a crédito: el dinero estaba ahí.
@@ -244,7 +255,7 @@ export function estimarSaldos(p: {
         }
       }
       if (dos && m.jugador) {
-        cerrarEtapa(dos, m.jugador, m.en, m.clausulaVista ?? (pudoSer ? m.importe : null), m.clausulaVista !== undefined);
+        cerrarEtapa(dos, m.jugador, m.en, m.clausulaVista ?? (pudoSer ? m.importe : null), vista || segura);
       }
       sumar(uno, -m.importe, "compradoAManagers");
       sumar(dos, m.importe, "vendidoAManagers");
