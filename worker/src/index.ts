@@ -3,7 +3,7 @@ import type { Proyecciones } from "../../lib/robos.ts";
 import { PAGINA_ADMIN } from "./admin.ts";
 import { ANTELACION, aperturas, buscarChat, enviar, mensajeRobos, robosListos, type Telegram } from "./alertas.ts";
 import { calcularPremios, type Premios } from "./premios.ts";
-import { detectarSubidas, estimarSaldos, medirTendencia, ponerClausulas, ponerValores, saldoConFrecuencia, type Jornada, type Movimiento, type Partida, type Saldos, type Subida, type ValoresDiarios } from "./saldos.ts";
+import { detectarSubidas, estimarSaldos, medirTendencia, operacionesDe, ponerClausulas, ponerValores, saldoConFrecuencia, type Jornada, type Movimiento, type Operaciones, type Partida, type Saldos, type Subida, type ValoresDiarios } from "./saldos.ts";
 import {
   ErrorLaLiga,
   RUTAS,
@@ -127,6 +127,20 @@ export class Liga extends DurableObject<Env> {
     return { datos: this.kv.get<DatosLiga>("datos") ?? null, estado: this.estado() };
   }
 
+  operaciones(): Operaciones | null {
+    const tablon = this.kv.get<Tablon>("tablon");
+    const usuarios = this.kv.get<Record<string, string>>("usuarios");
+    if (!tablon || !usuarios) return null;
+    const jornadas = Object.entries(this.kv.get<JornadasGuardadas>("jornadas") ?? {}).map(
+      ([n, { filas }]) => [n, Object.fromEntries(filas.map((f) => [f.equipoId, f.puntos]))]
+    );
+    return {
+      completo: tablon.completo,
+      movimientos: operacionesDe(tablon.movimientos, usuarios),
+      jornadas: Object.fromEntries(jornadas),
+    };
+  }
+
   async iniciarLogin(): Promise<Resultado<{ url: string }>> {
     const { url, pendiente } = await crearLogin(this.bases, Date.now());
     this.kv.put("pendiente", pendiente);
@@ -163,6 +177,7 @@ export class Liga extends DurableObject<Env> {
       this.kv.delete("datos");
       this.kv.delete("jornadas");
       this.kv.delete("tablon");
+      this.kv.delete("usuarios");
       this.kv.delete("subidas");
       this.kv.delete("partidas");
       this.kv.delete("valoresLibreEn");
@@ -249,6 +264,7 @@ export class Liga extends DurableObject<Env> {
     };
     this.kv.put("datos", datos);
     this.kv.put("tablon", tablon);
+    this.kv.put("usuarios", usuarios);
     this.kv.put("subidas", subidas);
     this.kv.put("partidas", partidas);
     if (jornadas) this.kv.put("jornadas", jornadas);
@@ -636,12 +652,17 @@ export default {
     const { pathname } = new URL(request.url);
     const liga = env.LIGA.getByName("principal");
 
-    if (pathname === "/liga") {
+    if (pathname === "/liga" || pathname === "/operaciones") {
       const cabeceras = cors(request, env);
       if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cabeceras });
       if (request.method !== "GET") return json({ error: "Método no permitido" }, 405, cabeceras);
       if (!(await claveCorrecta(request, env.READ_KEY))) {
         return json({ error: "Clave incorrecta" }, 401, cabeceras);
+      }
+      if (pathname === "/operaciones") {
+        const operaciones = await liga.operaciones();
+        if (!operaciones) return json({ error: "Falta actualizar los datos de la liga." }, 503, cabeceras);
+        return json(operaciones, 200, cabeceras);
       }
       const { datos, estado } = await liga.datos();
       if (!datos) return json({ error: "Todavía no hay datos de la liga." }, 503, cabeceras);

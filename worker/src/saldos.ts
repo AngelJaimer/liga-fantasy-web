@@ -60,6 +60,24 @@ export type Movimiento = {
 /** public/valores.json de la web: miles de euros por día desde `desde`. */
 export type ValoresDiarios = { desde: string; valores: Record<string, (number | null)[]> };
 
+/** Compras y ventas de toda la liga, por equipo: null es LaLiga. */
+export type Operaciones = {
+  completo: boolean;
+  movimientos: { en: number; jugador: string; de: string | null; a: string | null; importe: number }[];
+  /** Puntos de cada equipo en cada jornada cerrada. */
+  jornadas: Record<number, Record<string, number>>;
+};
+
+export function operacionesDe(movimientos: Movimiento[], usuarios: Record<string, string>): Operaciones["movimientos"] {
+  return movimientos.flatMap((m) => {
+    if (!m.jugador || ![COMPRA, VENTA, TRASPASO].includes(m.tipo)) return [];
+    const uno = (m.usuario1 && usuarios[m.usuario1]) || null;
+    const dos = (m.usuario2 && usuarios[m.usuario2]) || null;
+    const [de, a] = m.tipo === COMPRA ? [null, uno] : m.tipo === VENTA ? [uno, null] : [dos, uno];
+    return [{ en: m.en, jugador: m.jugador, de, a, importe: m.importe }];
+  });
+}
+
 /** Subida de cláusula vista al comparar dos lecturas de la misma plantilla. */
 export type Subida = { equipoId: string; jugadorId: string; en: number; coste: number };
 
@@ -163,7 +181,7 @@ export const saldoProbable = (e: { min: number; max: number; suelo: number }, te
 
 const enMadrid = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Madrid" });
 /** Posición de ese día en las series de `v`. */
-const diaDe = (v: ValoresDiarios, en: number) =>
+export const diaDe = (v: ValoresDiarios, en: number) =>
   Math.round((Date.parse(enMadrid.format(en)) - Date.parse(v.desde)) / DIA_MS);
 
 /** Con pocos jugadores a la vista, pesa más la media de la liga: como si hubiera estos de más. */

@@ -91,9 +91,14 @@ for (const n of new Set(partidos.map((p) => p.jornada))) {
 const ultimas = [...new Set(jugados.map((p) => p.jornada))].sort((a, b) => b - a).slice(0, 5);
 const jugadores = {};
 const todos = [];
+// Nombre y puntos en cada jornada, entrenadores incluidos: para los perfiles de rivales.
+const historial = {};
 for (const j of await leer(`${CMP}/players?x-lang=es`)) {
-  if (String(j.positionId) === "5") continue;
   const semanas = j.weekPoints ?? [];
+  const porJornada = Array(Math.max(0, ...semanas.map((w) => w.weekNumber))).fill(null);
+  for (const w of semanas) porJornada[w.weekNumber - 1] = w.points;
+  historial[j.id] = { nombre: j.nickname ?? j.name ?? String(j.id), puntos: porJornada };
+  if (String(j.positionId) === "5") continue;
   const puntos = semanas.map((w) => w.points);
   todos.push(...puntos);
   const recientes = semanas.filter((w) => ultimas.includes(w.weekNumber)).map((w) => w.points);
@@ -109,6 +114,6 @@ if (todos.length < 1000 && semana.weekNumber > 5) throw new Error("Muy pocos dat
 
 writeFileSync(
   SALIDA,
-  JSON.stringify({ actualizadoEn: new Date().toISOString(), mediaLiga: redondear(media(todos)), inicios, clubes, jugadores })
+  JSON.stringify({ actualizadoEn: new Date().toISOString(), mediaLiga: redondear(media(todos)), inicios, clubes, jugadores, historial })
 );
 console.log(`Guardado: ${Object.keys(jugadores).length} jugadores, ${futuros.length} partidos por jugar`);

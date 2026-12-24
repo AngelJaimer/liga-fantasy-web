@@ -249,6 +249,16 @@ test("el tablón se baja a trozos, y con él completo salen los saldos", async (
   assert.deepEqual([t.completo, t.movimientos, t.equipos[0].min], [true, 12, 117e6]);
 });
 
+test("las compras y ventas de la liga se leen con clave y por equipo", async () => {
+  assert.equal((await fetch(`${base}/operaciones`)).status, 401);
+  const res = await fetch(`${base}/operaciones`, { headers: { Authorization: `Bearer ${READ}`, Origin: ORIGEN } });
+  assert.equal(res.headers.get("access-control-allow-origin"), ORIGEN);
+  const o = await res.json();
+  assert.equal(o.completo, true);
+  assert.ok(o.movimientos.some((m) => m.jugador === "50" && m.de === null && m.a === "T1" && m.importe === 3e6));
+  assert.deepEqual(Object.keys(o.jornadas[1]).sort(), ["T1", "T2"]);
+});
+
 test("un saldo real apuntado sustituye a la estimación, y el propio se apunta solo", async () => {
   const saldos = async () => (await (await liga()).json()).saldos;
   const { control } = await saldos();

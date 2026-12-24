@@ -1,5 +1,6 @@
 import type { DatosLiga, MercadoPublico } from "../worker/src/laliga";
 import type { Premios } from "../worker/src/premios";
+import type { Operaciones, ValoresDiarios } from "../worker/src/saldos";
 import type { Partidos } from "./inteligencia";
 import type { Proyecciones } from "./robos";
 
@@ -12,16 +13,25 @@ export class ClaveIncorrecta extends Error {}
 
 export type DatosVivos = DatosLiga & { aviso: string | null };
 
-export async function cargarLiga(clave: string): Promise<DatosVivos> {
-  const res = await fetch(`${LIGA_API_URL}/liga`, {
+async function leerConClave<T>(ruta: string, clave: string): Promise<T> {
+  const res = await fetch(`${LIGA_API_URL}${ruta}`, {
     headers: { Authorization: `Bearer ${clave}` },
     cache: "no-store",
   });
   if (res.status === 401) throw new ClaveIncorrecta("Clave incorrecta");
   const cuerpo = await res.json().catch(() => null);
   if (!res.ok || !cuerpo) throw new Error(cuerpo?.error ?? `HTTP ${res.status}`);
-  return cuerpo as DatosVivos;
+  return cuerpo as T;
 }
+
+export const cargarLiga = (clave: string) => leerConClave<DatosVivos>("/liga", clave);
+
+/** Compras y ventas de toda la liga. Los Workers anteriores no tienen esta ruta. */
+export const cargarOperaciones = (clave: string) =>
+  leerConClave<Operaciones>("/operaciones", clave).catch((e) => {
+    // Una ruta que no existe responde sin CORS, y el navegador solo dice que falló.
+    throw e instanceof TypeError ? new Error("puede que falte actualizar el Worker.") : e;
+  });
 
 async function leerPublico<T>(ruta: string): Promise<T> {
   const res = await fetch(`${LIGA_API_URL}${ruta}`);
@@ -45,4 +55,5 @@ async function leerEstatico<T>(fichero: string): Promise<T> {
 }
 
 export const cargarProyecciones = () => leerEstatico<Proyecciones>("proyecciones.json");
+export const cargarValores = () => leerEstatico<ValoresDiarios>("valores.json");
 export const cargarPartidos = () => leerEstatico<Partidos>("partidos.json");
