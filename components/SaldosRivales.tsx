@@ -1,6 +1,6 @@
 import type { DatosVivos } from "@/lib/ligaViva";
 import { eur, fechaHora } from "@/lib/formato";
-import type { Desglose, Partida } from "@/worker/src/saldos";
+import { saldoProbable, type Desglose, type Partida } from "@/worker/src/saldos";
 
 // El `|| 0` evita el «-0 M€».
 const millones = (n: number) =>
@@ -12,7 +12,8 @@ const RANGO_FIABLE = 30e6;
 function Cuentas({ d, partida }: { d: Desglose; partida?: Partida | null }) {
   const filas: [string, string][] = [
     partida ? [`Saldo real el ${fechaHora(partida.en)}`, millones(partida.saldo)] : ["Saldo inicial", "+100 M€"],
-    ["Premios de jornada", `+${millones(d.premios)}`],
+    ["Premios por puntos", `+${millones(d.premios)}`],
+    ["Once ideal y ajustes", `+${millones(d.otrosPremios ?? 0)}`],
     ["Ventas a LaLiga", `+${millones(d.ventas)}`],
     ["Vendido a otros mánagers", `+${millones(d.vendidoAManagers)}`],
     ["Compras a LaLiga", `−${millones(d.compras)}`],
@@ -78,7 +79,7 @@ export default function SaldosRivales({ datos, miEquipo }: { datos: DatosVivos; 
         El máximo supone que cobran la recompensa todos los días; el mínimo, que nunca y que subieron
         cláusulas todo lo posible: en las ventas antiguas a otros mánagers
         no se sabe si pagaron la cláusula o fue una oferta aceptada. No incluye el dinero extra que da LaLiga al
-        empezar con una plantilla floja, ni las subidas antiguas de jugadores que ya vendieron a LaLiga.
+        empezar con una plantilla floja, ni algunas subidas antiguas de jugadores que ya vendieron.
       </p>
       <div className="rounded-lg border border-neutral-800 p-3 text-sm text-neutral-300 space-y-1">
         <p className="font-medium">¿Cuánto acierta?</p>
@@ -109,6 +110,17 @@ export default function SaldosRivales({ datos, miEquipo }: { datos: DatosVivos; 
             ? "Aún no hay ninguna cláusula que se sepa seguro que se pagó."
             : `De ${clausulas.pagadas} cláusulas que se sabe que se pagaron, ${clausulas.acertadas} cabían en el máximo estimado.`}
         </p>
+        {control?.partida && saldos.sinPartida && (
+          <p>
+            Sin usar tu saldo real, como con los rivales, saldrías entre {millones(saldos.sinPartida.min)} y{" "}
+            {millones(saldos.sinPartida.max)}.
+          </p>
+        )}
+        {!!saldos.sinContar?.length && (
+          <p className="text-amber-300">
+            Hay movimientos de dinero que no se están contando (tipos {saldos.sinContar.join(", ")}).
+          </p>
+        )}
         {control?.desglose && <Cuentas d={control.desglose} partida={control.partida} />}
       </div>
       {!miEquipo && (
@@ -128,8 +140,8 @@ export default function SaldosRivales({ datos, miEquipo }: { datos: DatosVivos; 
             ) : (
               r.max - r.min > RANGO_FIABLE && (
                 <p className="text-xs text-amber-300">
-                  {saldos.tendencia != null &&
-                    `Lo más probable, unos ${millones(r.max - saldos.tendencia * (r.max - r.min))}, si sube cláusulas como tú. `}
+                  {saldos.tendencia != null && r.suelo !== undefined &&
+                    `Lo más probable, unos ${millones(saldoProbable(r, saldos.tendencia))}, si sube cláusulas como tú. `}
                   Muy aproximado: falta un saldo real de partida.
                 </p>
               )

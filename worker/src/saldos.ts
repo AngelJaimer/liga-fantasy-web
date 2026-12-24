@@ -13,6 +13,9 @@
  * Con un saldo real conocido (`partidas`) se cuenta desde él y casi no hay rango.
  * Para que el rango no sea enorme hace falta el valor del día de cada fichaje (`valor`).
  *
+ * Otras dos reglas estrechan el rango: quien puntuó en una jornada no estaba en negativo
+ * al empezarla, y en las 24 horas anteriores no se pueden pagar cláusulas.
+ *
  * Reglas medidas por PlatanosVerdes/laliga-fantasy (docs/clauses.md): al fichar, la
  * cláusula es el mayor de precio y valor, con un mínimo de 1 M; después solo cambia
  * si el dueño paga.
@@ -22,6 +25,8 @@ const INICIAL = 100_000_000;
 const DIARIA = 100_000;
 const CLAUSULA_MINIMA = 1_000_000;
 const DIA_MS = 86_400_000;
+/** Las cláusulas se cierran este tiempo antes de cada jornada. */
+const CIERRE_MS = DIA_MS;
 const BLOQUEO_MS = 14 * DIA_MS;
 /** Entre pujar y fichar cambia el valor: hasta aquí no se da por segura una subida. */
 const MARGEN_VALOR = 1.05;
@@ -31,8 +36,9 @@ const CESION = 2;
 const ALTA = 9;
 const COMPRA = 31;
 const VENTA = 33;
-/** Jornada, once ideal y ajustes: siempre ingresos de user1. */
-const INGRESOS = [6, 12, 20, 21, 22, 23, 24];
+const PUNTOS = 6;
+/** Once ideal (12 y 20) y ajustes: siempre ingresos de user1. */
+const OTROS_INGRESOS = [12, 20, 21, 22, 23, 24];
 
 export type Movimiento = {
   id: string;
@@ -59,7 +65,10 @@ export type Subida = { equipoId: string; jugadorId: string; en: number; coste: n
 export type Partida = { saldo: number; en: number };
 
 export type Desglose = {
+  /** Por los puntos de cada jornada. */
   premios: number;
+  /** Once ideal y ajustes. */
+  otrosPremios: number;
   ventas: number;
   compras: number;
   vendidoAManagers: number;
@@ -70,7 +79,18 @@ export type Desglose = {
   diarias: number;
 };
 
-export type SaldoRival = { equipoId: string; min: number; max: number; desglose: Desglose; partida: Partida | null };
+export type SaldoRival = {
+  equipoId: string;
+  min: number;
+  max: number;
+  /** Como `min`, sin contar como subida lo que parece una oferta. */
+  suelo: number;
+  desglose: Desglose;
+  partida: Partida | null;
+};
+
+/** Una jornada ya empezada y los equipos que puntuaron en ella. */
+export type Jornada = { inicio: number; puntuaron: string[] };
 
 export type Saldos = {
   /** false mientras se descarga el historial: sin él no se estima nada. */
@@ -82,8 +102,12 @@ export type Saldos = {
   /** Cláusulas que se sabe seguro que se pagaron, y cuántas cabían en el máximo estimado justo antes. */
   clausulas: { pagadas: number; acertadas: number };
   /** El mismo cálculo con el equipo conectado, frente a su saldo real. */
-  control: { real: number; min: number; max: number; desglose: Desglose; partida: Partida | null } | null;
-  /** Dónde cae el saldo real propio en el rango sin partida: 0 es el máximo y 1 el mínimo. */
+  control: (Omit<SaldoRival, "equipoId"> & { real: number }) | null;
+  /** Tipos de movimiento con dinero que no se saben contar. */
+  sinContar?: number[];
+  /** El rango propio sin usar el saldo real: dice lo que vale el método con los rivales. */
+  sinPartida?: { min: number; max: number } | null;
+  /** Dónde cae el saldo real propio, sin partida: 0 es el máximo y 1 el suelo. */
   tendencia?: number | null;
 };
 
@@ -97,7 +121,11 @@ type Cuenta = {
   extraMin: number;
   subidasSeguras: number;
   subidasPosibles: number;
+  /** Las posibles menos las que parecen ofertas, con su propia corrección inicial. */
+  subidasProbables: number;
+  extraSuelo: number;
   premios: number;
+  otrosPremios: number;
   ventas: number;
   compras: number;
   vendidoAManagers: number;
@@ -111,9 +139,12 @@ type Cuenta = {
  */
 export function medirTendencia({ control }: Saldos): number | null {
   if (!control || control.max <= control.min) return null;
-  const t = (control.max - control.real) / (control.max - control.min);
-  return t >= 0 && t <= 1 ? t : null;
+  if (control.real < control.min || control.real > control.max || control.max <= control.suelo) return null;
+  return (control.max - control.real) / (control.max - control.suelo);
 }
+
+export const saldoProbable = (e: { min: number; max: number; suelo: number }, tendencia: number) =>
+  Math.max(e.min, e.max - tendencia * (e.max - e.suelo));
 
 /** Añade el valor de aquel día a los fichajes que aún no lo tienen. */
 export function ponerValores(movimientos: Movimiento[], v: ValoresDiarios): Movimiento[] {
@@ -138,6 +169,11 @@ export function ponerValores(movimientos: Movimiento[], v: ValoresDiarios): Movi
  */
 function repiteCifras(precio: number, importe: number): boolean {
   return precio % 1000 !== 0 && importe >= precio && (importe - precio) % 1000 === 0;
+}
+
+/** Quien teclea una oferta suele poner una cifra redonda; una cláusula subida no la da. */
+function pareceOferta(precio: number, importe: number): boolean {
+  return importe % 100_000 === 0 && precio % 100_000 !== 0;
 }
 
 type Plantilla = { id: string; equipoId: string; clausula: number | null };
@@ -177,6 +213,7 @@ export function estimarSaldos(p: {
   propio: { equipoId: string; saldo: number } | null;
   /** Saldos reales conocidos, por equipo. */
   partidas?: Record<string, Partida>;
+  jornadas?: Jornada[];
   ahora: number;
 }): Saldos {
   const movs = [...p.movimientos].sort((a, b) => a.en - b.en);
@@ -191,7 +228,8 @@ export function estimarSaldos(p: {
 
   const cuentaNueva = (inicial: number, desde: number): Cuenta => ({
     inicial, neto: 0, desde, extraMax: 0, extraMin: 0, subidasSeguras: 0, subidasPosibles: 0,
-    premios: 0, ventas: 0, compras: 0, vendidoAManagers: 0, compradoAManagers: 0,
+    subidasProbables: 0, extraSuelo: 0,
+    premios: 0, otrosPremios: 0, ventas: 0, compras: 0, vendidoAManagers: 0, compradoAManagers: 0,
   });
   const cuentas = new Map(Object.values(p.usuarios).map((id) => [id, cuentaNueva(INICIAL, inicio)]));
   // Al llegar a un saldo conocido, la cuenta empieza de nuevo desde él.
@@ -205,9 +243,33 @@ export function estimarSaldos(p: {
       pendientes.delete(id);
     }
   };
+  const minimoDe = (c: Cuenta) => c.inicial + c.neto + c.extraMin - c.subidasPosibles;
+  const sueloDe = (c: Cuenta) => c.inicial + c.neto + c.extraSuelo - c.subidasProbables;
+  const maximoDe = (c: Cuenta, en: number) =>
+    c.inicial + c.neto + c.extraMax + diarias(c, en) - c.subidasSeguras;
+  /** En ese momento había al menos `importe`: si la estimación no llega, se corrige. */
+  const alMenos = (c: Cuenta, importe: number, en: number) => {
+    c.extraMin += Math.max(0, importe - minimoDe(c));
+    c.extraSuelo += Math.max(0, importe - sueloDe(c));
+    c.extraMax += Math.max(0, importe - maximoDe(c, en));
+  };
+  const jornadas = [...(p.jornadas ?? [])].sort((a, b) => a.inicio - b.inicio);
+  let vistasJornadas = 0;
+  const aplicarJornadas = (hasta: number) => {
+    for (; vistasJornadas < jornadas.length && jornadas[vistasJornadas].inicio < hasta; vistasJornadas++) {
+      const { inicio: en, puntuaron } = jornadas[vistasJornadas];
+      aplicarPartidas(en);
+      for (const id of puntuaron) {
+        const c = cuentas.get(id);
+        // Sin haber entrado aún en la liga, o con saldo conocido, no hay nada que corregir.
+        if (c && !aplicadas.has(id) && en > c.desde) alMenos(c, 0, en);
+      }
+    }
+  };
+  const clausulasCerradas = (en: number) => jornadas.some((j) => en >= j.inicio - CIERRE_MS && en < j.inicio);
   const fichados = new Map<string, Fichado>();
   const equipoDe = (usuario: string | null) => (usuario ? (p.usuarios[usuario] ?? null) : null);
-  type Concepto = "premios" | "ventas" | "compras" | "vendidoAManagers" | "compradoAManagers";
+  type Concepto = "premios" | "otrosPremios" | "ventas" | "compras" | "vendidoAManagers" | "compradoAManagers";
   const sumar = (equipo: string | null, importe: number, concepto: Concepto) => {
     const c = equipo ? cuentas.get(equipo) : undefined;
     if (!c) return;
@@ -222,7 +284,7 @@ export function estimarSaldos(p: {
       .reduce((n, s) => n + s.coste, 0);
 
   /** Apunta lo gastado en subir la cláusula de un jugador mientras fue de `equipo`. */
-  const cerrarEtapa = (equipo: string, jugador: string, hasta: number, clausula: number | null, cierta = true) => {
+  const cerrarEtapa = (equipo: string, jugador: string, hasta: number, clausula: number | null, cierta = true, probable = true) => {
     const c = cuentas.get(equipo);
     if (!c) return;
     const f = fichados.get(jugador);
@@ -243,13 +305,16 @@ export function estimarSaldos(p: {
     }
     c.subidasSeguras += segura;
     c.subidasPosibles += posible;
+    c.subidasProbables += probable ? posible : segura;
   };
 
   for (const m of movs) {
+    aplicarJornadas(m.en);
     aplicarPartidas(m.en);
     const uno = equipoDe(m.usuario1);
     const dos = equipoDe(m.usuario2);
-    if (INGRESOS.includes(m.tipo)) sumar(uno, m.importe, "premios");
+    if (m.tipo === PUNTOS) sumar(uno, m.importe, "premios");
+    else if (OTROS_INGRESOS.includes(m.tipo)) sumar(uno, m.importe, "otrosPremios");
     else if (m.tipo === ALTA) {
       const c = uno ? cuentas.get(uno) : undefined;
       if (c) c.desde = m.en;
@@ -272,24 +337,25 @@ export function estimarSaldos(p: {
         !!previo &&
         previo.equipo === dos &&
         m.en - previo.en >= BLOQUEO_MS &&
+        !clausulasCerradas(m.en) &&
         m.importe >= Math.max(previo.precio, CLAUSULA_MINIMA);
       const segura = pudoSer && (vista || repiteCifras(previo!.precio, m.importe));
       const c = uno ? cuentas.get(uno) : undefined;
       if (pudoSer && c) {
         // Una cláusula no se puede pagar a crédito: el dinero estaba ahí.
-        const minimo = c.inicial + c.neto + c.extraMin - c.subidasPosibles;
-        const maximo = c.inicial + c.neto + c.extraMax + diarias(c, m.en) - c.subidasSeguras;
+        const maximo = maximoDe(c, m.en);
         // Con un saldo conocido no hay dinero inicial que descubrir: si no cabe, es un fallo.
         const corregir = !aplicadas.has(uno!);
-        if (corregir) c.extraMax += Math.max(0, m.importe - maximo);
+        if (corregir && segura) alMenos(c, m.importe, m.en);
+        else if (corregir) c.extraMax += Math.max(0, m.importe - maximo);
         if (segura) {
           clausulas.pagadas++;
           if (m.importe <= maximo) clausulas.acertadas++;
-          if (corregir) c.extraMin += Math.max(0, m.importe - minimo);
         }
       }
       if (dos && m.jugador) {
-        cerrarEtapa(dos, m.jugador, m.en, m.clausulaVista ?? (pudoSer ? m.importe : null), vista || segura);
+        cerrarEtapa(dos, m.jugador, m.en, m.clausulaVista ?? (pudoSer ? m.importe : null), vista || segura,
+          !previo || !pareceOferta(previo.precio, m.importe));
       }
       sumar(uno, -m.importe, "compradoAManagers");
       sumar(dos, m.importe, "vendidoAManagers");
@@ -297,16 +363,19 @@ export function estimarSaldos(p: {
       else if (m.jugador) fichados.delete(m.jugador);
     }
   }
+  aplicarJornadas(p.ahora);
   aplicarPartidas(Infinity);
   for (const j of p.jugadores) cerrarEtapa(j.equipoId, j.id, p.ahora, j.clausula);
 
   const equipos = [...cuentas].map(([equipoId, c]) => ({
     equipoId,
-    min: Math.round(c.inicial + c.neto + c.extraMin - c.subidasPosibles),
-    max: Math.round(c.inicial + c.neto + c.extraMax + diarias(c, p.ahora) - c.subidasSeguras),
+    min: Math.round(minimoDe(c)),
+    suelo: Math.round(sueloDe(c)),
+    max: Math.round(maximoDe(c, p.ahora)),
     partida: aplicadas.get(equipoId) ?? null,
     desglose: {
       premios: c.premios,
+      otrosPremios: c.otrosPremios,
       ventas: c.ventas,
       compras: c.compras,
       vendidoAManagers: c.vendidoAManagers,
@@ -316,10 +385,12 @@ export function estimarSaldos(p: {
     },
   }));
   const mio = equipos.find((e) => e.equipoId === p.propio?.equipoId);
+  const contados = [PUNTOS, ...OTROS_INGRESOS, TRASPASO, CESION, COMPRA, VENTA];
   return {
     ...base,
+    sinContar: [...new Set(movs.filter((m) => m.importe && !contados.includes(m.tipo)).map((m) => m.tipo))],
     equipos: equipos.filter((e) => e !== mio),
     clausulas,
-    control: mio && p.propio ? { real: p.propio.saldo, min: mio.min, max: mio.max, desglose: mio.desglose, partida: mio.partida } : null,
+    control: mio && p.propio ? { real: p.propio.saldo, min: mio.min, max: mio.max, suelo: mio.suelo, desglose: mio.desglose, partida: mio.partida } : null,
   };
 }
