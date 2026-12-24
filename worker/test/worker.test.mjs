@@ -13,6 +13,12 @@ const ORIGEN = "https://angeljaimer.github.io";
 const C = "/api/v1/competition/1";
 const FUTURO = "2099-01-01T00:00:00+01:00";
 
+const TOKEN = `123456:${"a".repeat(35)}`;
+const telegram = { updates: [], mensajes: [] };
+/** Se cambia para que una cláusula esté a punto de abrirse. */
+let bloqueo = FUTURO;
+let dinero = 5000;
+
 const falso = { valido: "", refresh: "", renovaciones: 0, romper: null, peticiones: 0, metodos: new Set() };
 const jwt = (n, segundos) =>
   `x.${Buffer.from(JSON.stringify({ n, exp: Math.floor(Date.now() / 1000) + segundos })).toString("base64url")}.x`;
@@ -29,13 +35,13 @@ let tablon = [
 
 function rutas(ruta) {
   return {
-    [`${C}/week/current`]: { weekNumber: 18, isLive: false, openingWeekDate: "2027-01-02T14:00:00+01:00" },
+    [`${C}/week/current`]: { weekNumber: 18, isLive: false, openingWeekDate: hace(-5) },
     "/api/v3/teams-master": [{ id: "4", name: "FC Barcelona" }],
     [`${C}/players`]: [
       { id: "10", nickname: "Lamine", positionId: "4", teamId: "4", points: 90, averagePoints: 7.5, playerStatus: "ok" },
     ],
     "/api/v4/user/me": { id: "u2" },
-    [`${C}/teams/T2/money`]: { teamMoney: 5000, teamInvestment: 1200 },
+    [`${C}/teams/T2/money`]: { teamMoney: dinero, teamInvestment: 1200 },
     [`${C}/leagues`]: [{ id: "L1", name: "Los amigos" }],
     [`${C}/leagues/L1/standing`]: [
       { id: "T1", manager: "Ana", points: 40, position: 1, team: { id: "T1", manager: { id: "u1" } } },
@@ -57,7 +63,7 @@ function rutas(ruta) {
     ],
     [`${C}/leagues/L1/teams/T1`]: {
       players: [
-        { buyoutClause: 150, buyoutClauseLockedEndTime: FUTURO, playerMaster: { id: "10", marketValue: 100 } },
+        { buyoutClause: 150, buyoutClauseLockedEndTime: bloqueo, playerMaster: { id: "10", marketValue: 100 } },
         { buyoutClause: 1, playerMaster: { id: "99", positionId: 5, marketValue: 1 } },
       ],
     },
@@ -94,6 +100,17 @@ const servidor = http.createServer(async (req, res) => {
     // El jugador 50 valía 4 M al ficharlo por 3: empezó con 4 M de cláusula.
     return enviar(200, { desde: hace(20).slice(0, 10), valores: { 50: Array(21).fill(4000), 10: Array(21).fill(1) } });
   }
+  if (pathname === "/proyecciones.json") {
+    // Todo se duplica en 7 días: 100 → 200, por encima de la cláusula de 150.
+    const modelo = { bordes: [], grupos: [{ casos: 9, mediana: 2, maximos: [2] }] };
+    return enviar(200, { valorMinimo: 1, modelos: { 7: modelo, 14: modelo, 30: modelo }, jugadores: { 10: { valores: [99, 100] } } });
+  }
+  if (pathname.startsWith("/bot")) {
+    if (!pathname.startsWith(`/bot${TOKEN}/`)) return enviar(401, {});
+    if (pathname.endsWith("/getUpdates")) return enviar(200, { ok: true, result: telegram.updates });
+    telegram.mensajes.push(JSON.parse(cuerpo));
+    return enviar(200, { ok: true, result: {} });
+  }
   if (pathname === "/partidos.json") return enviar(200, { inicios: { 1: hace(9), 2: hace(2) } });
   falso.peticiones++;
   falso.metodos.add(req.method);
@@ -119,7 +136,7 @@ before(async () => {
   await new Promise((r) => servidor.listen(0, "127.0.0.1", r));
   const arriba = `http://127.0.0.1:${servidor.address().port}`;
   dir = mkdtempSync(path.join(tmpdir(), "liga-"));
-  const vars = { API_BASE: arriba, LOGIN_BASE: arriba, ADMIN_KEY: ADMIN, READ_KEY: READ, VALORES_URL: `${arriba}/valores.json` };
+  const vars = { API_BASE: arriba, LOGIN_BASE: arriba, TELEGRAM_BASE: arriba, ADMIN_KEY: ADMIN, READ_KEY: READ, VALORES_URL: `${arriba}/valores.json` };
   proceso = spawn(
     process.execPath,
     ["node_modules/wrangler/bin/wrangler.js", "dev", "--port", "0", "--ip", "127.0.0.1", "--persist-to", dir,
@@ -268,6 +285,43 @@ test("si solo falla el mercado, lo demás se actualiza igual", async () => {
   assert.equal((await (await liga()).json()).jugadores.length, 2);
   falso.romper = null;
   assert.equal((await admin("actualizar")).status, 200);
+});
+
+test("avisa por Telegram antes de abrirse una cláusula rentable que se puede pagar", async () => {
+  const espera = (ms) => new Promise((r) => setTimeout(r, ms));
+  const mensajes = async (n) => {
+    for (let i = 0; i < 60 && telegram.mensajes.length < n; i++) await espera(200);
+    return telegram.mensajes;
+  };
+  assert.equal((await admin("avisos", { token: "malo" })).status, 400);
+  assert.equal((await admin("avisos", { token: TOKEN.replace("1", "9") })).status, 400);
+  assert.match((await admin("avisos", { token: TOKEN })).error, /pulsa Iniciar/);
+  telegram.updates = [{ message: { chat: { id: 7, type: "private", first_name: "Angel" } } }];
+  assert.equal((await admin("avisos", { token: TOKEN })).datos.nombre, "Angel");
+  assert.equal((await admin("estado")).datos.avisos, "Angel");
+  assert.equal((await mensajes(1)).length, 1); // el de prueba
+
+  const seis = 6 * 60_000;
+  dinero = 1300; // 100 disponibles: no llega para 150
+  bloqueo = new Date(Date.now() + seis + 1500).toISOString();
+  assert.equal((await admin("actualizar")).status, 200);
+  await espera(5000);
+  assert.equal(telegram.mensajes.length, 1);
+
+  // El saldo se relee al avisar: aquí ya llega, aunque al programarlo no llegaba.
+  bloqueo = new Date(Date.now() + seis + 2500).toISOString();
+  assert.equal((await admin("actualizar")).status, 200);
+  dinero = 5000;
+  const [, aviso] = await mensajes(2);
+  assert.equal(aviso.chat_id, 7);
+  assert.match(aviso.text, /Lamine \(Ana\), en 6 min/);
+  assert.equal((await admin("actualizar")).status, 200);
+  await espera(1500);
+  assert.equal(telegram.mensajes.length, 2); // no se repite
+
+  bloqueo = FUTURO;
+  assert.equal((await admin("actualizar")).status, 200);
+  assert.ok(!(await (await liga()).text()).includes(TOKEN));
 });
 
 test("otro origen no recibe permiso CORS", async () => {

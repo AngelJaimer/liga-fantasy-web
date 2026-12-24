@@ -1,5 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
+import type { Proyecciones } from "../../lib/robos.ts";
 import { PAGINA_ADMIN } from "./admin.ts";
+import { ANTELACION, aperturas, buscarChat, enviar, mensajeRobos, robosListos, type Telegram } from "./alertas.ts";
 import { calcularPremios, type Premios } from "./premios.ts";
 import { detectarSubidas, estimarSaldos, medirTendencia, ponerClausulas, ponerValores, type Jornada, type Movimiento, type Partida, type Saldos, type Subida, type ValoresDiarios } from "./saldos.ts";
 import {
@@ -44,6 +46,7 @@ export interface Env {
   /** Solo para las pruebas: apuntan a un servidor falso. */
   API_BASE?: string;
   LOGIN_BASE?: string;
+  TELEGRAM_BASE?: string;
 }
 
 const MINUTO = 60_000;
@@ -82,6 +85,9 @@ export type Estado = {
   ultimaActualizacion: string | null;
   ultimoError: string | null;
   enPausaHasta: string | null;
+  /** Nombre del chat de Telegram que recibe los avisos. */
+  avisos: string | null;
+  ultimoFalloAviso: string | null;
 };
 
 /**
@@ -112,6 +118,8 @@ export class Liga extends DurableObject<Env> {
       ultimaActualizacion: this.kv.get<DatosLiga>("datos")?.actualizadoEn ?? null,
       ultimoError: this.kv.get<string>("ultimoError") ?? null,
       enPausaHasta: pausa > Date.now() ? new Date(pausa).toISOString() : null,
+      avisos: this.kv.get<Telegram>("telegram")?.nombre ?? null,
+      ultimoFalloAviso: this.kv.get<string>("falloAviso") ?? null,
     };
   }
 
@@ -158,6 +166,7 @@ export class Liga extends DurableObject<Env> {
       this.kv.delete("subidas");
       this.kv.delete("partidas");
       this.kv.delete("valoresEn");
+      this.kv.delete("revisadoHasta");
     }
     this.kv.put("liga", liga);
     return { ok: true, datos: null };
@@ -165,6 +174,7 @@ export class Liga extends DurableObject<Env> {
 
   /** Borra la sesión y los datos guardados. */
   async desconectar(): Promise<void> {
+    await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.deleteAll();
   }
 
@@ -243,7 +253,89 @@ export class Liga extends DurableObject<Env> {
     this.kv.put("partidas", partidas);
     if (jornadas) this.kv.put("jornadas", jornadas);
     this.kv.delete("ultimoError");
+    this.kv.delete("avisadoCaducado");
+    await this.programarAviso();
     return null;
+  }
+
+  private get telegramBase() {
+    return this.env.TELEGRAM_BASE ?? "https://api.telegram.org";
+  }
+
+  /** Conecta el bot y manda un mensaje de prueba; sin token, quita los avisos. */
+  async activarAvisos(token: string): Promise<Resultado<{ nombre: string } | null>> {
+    if (!token) {
+      this.kv.delete("telegram");
+      this.kv.delete("falloAviso");
+      await this.ctx.storage.deleteAlarm();
+      return { ok: true, datos: null };
+    }
+    try {
+      const t = await buscarChat(this.telegramBase, token);
+      await enviar(this.telegramBase, t, "✅ Avisos activados. Te escribiré unos 5 minutos antes de que se abra la cláusula de un jugador rentable que puedas pagar.");
+      this.kv.put("telegram", t);
+      this.kv.delete("falloAviso");
+      await this.programarAviso();
+      return { ok: true, datos: { nombre: t.nombre } };
+    } catch (e) {
+      return { ok: false, status: 400, error: e instanceof Error ? e.message : "No se pudo activar." };
+    }
+  }
+
+  /** Despierta justo antes de la próxima cláusula rival que se abre, sin repetir las ya miradas. */
+  private async programarAviso(): Promise<void> {
+    const datos = this.kv.get<DatosLiga>("datos");
+    const [proxima] = datos && this.kv.get("telegram")
+      ? aperturas(datos, this.kv.get<number>("revisadoHasta") ?? 0, Date.now())
+      : [];
+    if (proxima) await this.ctx.storage.setAlarm(Math.max(Date.now(), proxima.abre - ANTELACION));
+    else await this.ctx.storage.deleteAlarm();
+  }
+
+  async alarm(): Promise<void> {
+    const desde = this.kv.get<number>("revisadoHasta") ?? 0;
+    const hasta = Date.now() + ANTELACION;
+    // Se marca antes de releer, porque al acabar de releer se programa el siguiente.
+    this.kv.put("revisadoHasta", hasta);
+    // Si falla, valen los datos del último repaso, de hace media hora como mucho.
+    await this.actualizar();
+    await this.programarAviso();
+    const datos = this.kv.get<DatosLiga>("datos");
+    if (!datos) return;
+    const ahora = Date.now();
+    const lista = aperturas(datos, desde, ahora).filter((a) => a.abre <= hasta);
+    if (lista.length === 0) return;
+    await this.avisar(async () => {
+      const res = await fetch(new URL("proyecciones.json", this.env.VALORES_URL), { signal: AbortSignal.timeout(15_000) });
+      if (!res.ok) throw new Error(`No se pudieron leer las proyecciones: HTTP ${res.status}.`);
+      const robos = robosListos(lista, datos, (await res.json()) as Proyecciones);
+      return robos.length ? mensajeRobos(robos, datos, Date.now()) : null;
+    });
+  }
+
+  /** Manda el mensaje con algún reintento: si falla, queda apuntado para /admin. */
+  private async avisar(texto: () => Promise<string | null>): Promise<boolean> {
+    const t = this.kv.get<Telegram>("telegram");
+    if (!t) return false;
+    for (let i = 1; i <= 3; i++) {
+      try {
+        const mensaje = await texto();
+        if (mensaje) await enviar(this.telegramBase, t, mensaje);
+        this.kv.delete("falloAviso");
+        return true;
+      } catch (e) {
+        this.kv.put("falloAviso", e instanceof Error ? e.message : "Fallo desconocido");
+        if (i < 3) await scheduler.wait(i * 5_000);
+      }
+    }
+    return false;
+  }
+
+  /** Sin sesión no habría avisos, y nadie se enteraría. */
+  async avisarSiCaduco(): Promise<void> {
+    if (!this.kv.get("loginCaducado") || this.kv.get("avisadoCaducado")) return;
+    const texto = "⚠️ La sesión de LaLiga ha caducado: no habrá más avisos hasta que vuelvas a entrar en la página /admin.";
+    if (await this.avisar(async () => texto)) this.kv.put("avisadoCaducado", true);
   }
 
   /** Rivales, con el saldo real que se haya apuntado de cada uno. */
@@ -588,6 +680,8 @@ export default {
           const cuerpo = (await request.json().catch(() => null)) as Record<string, unknown> | null;
           return respuesta(await liga.apuntarSaldo(String(cuerpo?.id ?? ""), String(cuerpo?.saldo ?? "")));
         }
+        case "/admin/avisos":
+          return respuesta(await liga.activarAvisos((await campo(request, "token")).trim()));
         case "/admin/desconectar":
           await liga.desconectar();
           return json({ datos: null });
@@ -599,8 +693,12 @@ export default {
   async scheduled(_evento, env): Promise<void> {
     const liga = env.LIGA.getByName("principal");
     const estado = await liga.estado();
+    if (estado.loginCaducado) await liga.avisarSiCaduco();
     if (!estado.conectado || !estado.liga) return;
     const r = await liga.actualizar();
-    if (!r.ok) console.warn("Actualización fallida:", r.error);
+    if (!r.ok) {
+      console.warn("Actualización fallida:", r.error);
+      await liga.avisarSiCaduco();
+    }
   },
 } satisfies ExportedHandler<Env>;

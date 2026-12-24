@@ -39,6 +39,7 @@ export type Robo = {
 };
 
 const DIA_MS = 86_400_000;
+export const NO_JUEGA = ["injured", "suspended", "out_of_league"];
 
 /** Momento (ms) desde el que se puede pagar la cláusula; 0 si ya se puede. */
 export function abreEn(j: JugadorLiga, ahora: number): number {
