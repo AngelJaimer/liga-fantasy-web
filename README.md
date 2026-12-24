@@ -77,17 +77,32 @@ problema. Como el sitio es estático (sin servidor propio de por medio), la
 midió: 12 en paralelo provocaba HTTP 429 en el 95% de los casos) — va
 secuencial con pausa entre peticiones y reintentos con espera creciente.
 
-## Por qué esta fuente y no la API oficial de LaLiga Fantasy
+## Conexión con la API de LaLiga Fantasy (`/liga`)
 
-La API oficial (`api-fantasy.llt-services.com`) existe y funciona, pero el
-login de esta cuenta es solo por Google/app — sacar un token requiere
-interceptar el tráfico del móvil (ver `../fantasy-scout/scout.py`, un
-experimento anterior) y ese token expira, así que no es viable para una web
-que se quede funcionando sola. FútbolFantasy.com expone los mismos valores
-de mercado en una página pública sin login; `robots.txt` no la bloquea. Es
-scraping de un tercero sin API documentada — puede romperse si cambian el
-HTML — pero para un proyecto pequeño entre amigos, con una consulta diaria,
-es lo más razonable.
+`/liga` muestra la liga real: qué jugadores de los rivales compensa robar, la
+cuenta atrás de las cláusulas bloqueadas y la clasificación. Tiene dos piezas:
+
+- **Un Worker de Cloudflare** (`worker/`, con su propio
+  [README](worker/README.md)) que guarda la sesión de LaLiga, la renueva solo y
+  descarga las plantillas cada 30 minutos. Es de solo lectura: no puede pujar ni
+  pagar cláusulas. Los datos se piden con una clave de lectura que se comprueba
+  en el servidor, no con la contraseña de la web.
+- **`scripts/calcular-proyecciones.mjs`**, que corre en el workflow diario, baja
+  de la API pública (sin login) el histórico de valor de cada jugador y genera
+  `public/proyecciones.json`.
+
+**Cómo se calcula la probabilidad de recuperar una cláusula:** se agrupan todos
+los casos de la temporada por el último cambio diario de valor y se mira en qué
+fracción el valor alcanzó el precio de la cláusula en los 14 o 30 días
+siguientes. Es una estimación propia: no sabe de lesiones, partidos ni
+traspasos. Cada ejecución la valida entrenando con lo antiguo y midiendo el
+error en los 15 días más recientes (`validacion` en el JSON). El 24/12/2026 el
+error (Brier) a 30 días fue 0,13 frente a 0,20 sin modelo, algo optimista en las
+probabilidades bajas.
+
+La API no está documentada y puede cambiar sin aviso. El host
+`api-fantasy.llt-services.com` es el de la temporada pasada; el de la 26/27 es
+`fantasy-api.llt-services.com`.
 
 ## Desarrollo local
 
@@ -111,8 +126,9 @@ npm run build   # genera out/
 | Variable                      | Qué es                                                                    |
 | ------------------------------ | -------------------------------------------------------------------------- |
 | `NEXT_PUBLIC_GOOGLE_SHEET_ID` | ID del Google Sheet de la liga (la parte de la URL entre `/d/` y `/edit`). Es pública a propósito: el sitio es estático y la lee desde el navegador, y el Sheet ya es visible por enlace de todas formas. |
+| `NEXT_PUBLIC_LIGA_API_URL`    | URL del Worker, sin barra final. En CI viene de la variable de repo `LIGA_API_URL`. Sin ella, `/liga` avisa de que falta la conexión. |
 
-En CI (GitHub Actions) esto viene de la variable de repo `GOOGLE_SHEET_ID`
+En CI (GitHub Actions) el ID del Sheet viene de la variable de repo `GOOGLE_SHEET_ID`
 (`gh variable set GOOGLE_SHEET_ID --body "..."`), no de un secret — mismo
 motivo, no es un dato sensible.
 
@@ -132,5 +148,6 @@ y pega el resultado en `PASSWORD_HASH_SHA256`.
 - Persistir las capturas subidas y su resultado (hoy todo vive solo en la
   sesión del navegador).
 - Guardar histórico propio de "mi mercado" por jornada.
-- Si algún día compensa, migrar el índice de mercado a la API oficial de
-  LaLiga Fantasy usando un token renovado periódicamente.
+- Avisos antes de que se abra una cláusula.
+- Migrar `/mercado` y `/robar` a la API oficial y dejar de scrapear
+  FútbolFantasy.com (se perdería su "puja máxima rentable").

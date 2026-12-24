@@ -39,11 +39,17 @@ jobs:
       - name: Scrapear mercado (jugadores + puja máxima rentable)
         run: node scripts/scrape-mercado.mjs
 
-      - name: Comitear mercado.json si cambió
+      # Histórico oficial de LaLiga Fantasy para /liga. Si falla, se publica
+      # con las últimas proyecciones comiteadas en vez de parar todo el sitio.
+      - name: Calcular proyecciones de valor
+        continue-on-error: true
+        run: node scripts/calcular-proyecciones.mjs
+
+      - name: Comitear los datos si cambiaron
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add public/mercado.json
+          git add public/mercado.json public/proyecciones.json
           git diff --cached --quiet && echo "Sin cambios en el mercado" || git commit -m "chore: actualizar mercado $(date -u +%F)"
           git push
 
@@ -51,6 +57,7 @@ jobs:
         run: npm run build
         env:
           NEXT_PUBLIC_GOOGLE_SHEET_ID: ${{ vars.GOOGLE_SHEET_ID }}
+          NEXT_PUBLIC_LIGA_API_URL: ${{ vars.LIGA_API_URL }}
 
       - uses: actions/configure-pages@v5
 

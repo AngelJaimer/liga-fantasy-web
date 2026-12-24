@@ -1,0 +1,193 @@
+// Prueba el Worker de verdad (workerd, vía `wrangler dev`) contra una LaLiga falsa.
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import http from "node:http";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { after, before, test } from "node:test";
+
+const ADMIN = "admin-de-prueba-1234";
+const READ = "lectura-de-prueba-1234";
+const ORIGEN = "https://angeljaimer.github.io";
+const C = "/api/v1/competition/1";
+const FUTURO = "2099-01-01T00:00:00+01:00";
+
+const falso = { valido: "", refresh: "", renovaciones: 0, romper: null, peticiones: 0, metodos: new Set() };
+const jwt = (n, segundos) =>
+  `x.${Buffer.from(JSON.stringify({ n, exp: Math.floor(Date.now() / 1000) + segundos })).toString("base64url")}.x`;
+
+function rutas(ruta) {
+  return {
+    [`${C}/week/current`]: { weekNumber: 18, isLive: false, openingWeekDate: "2027-01-02T14:00:00+01:00" },
+    "/api/v3/teams-master": [{ id: "4", name: "FC Barcelona" }],
+    [`${C}/players`]: [
+      { id: "10", nickname: "Lamine", positionId: "4", teamId: "4", points: 90, averagePoints: 7.5, playerStatus: "ok" },
+    ],
+    [`${C}/leagues`]: [{ id: "L1", name: "Los amigos" }],
+    [`${C}/leagues/L1/standing`]: [
+      { id: "T1", manager: "Ana", points: 40, position: 1 },
+      { position: 2, team: { id: "T2", teamPoints: 35, manager: { id: "u2", managerName: "Beto" } } },
+    ],
+    [`${C}/leagues/L1/teams/T1`]: {
+      players: [
+        { buyoutClause: 150, buyoutClauseLockedEndTime: FUTURO, playerMaster: { id: "10", marketValue: 100 } },
+        { buyoutClause: 1, playerMaster: { id: "99", positionId: 5, marketValue: 1 } },
+      ],
+    },
+    [`${C}/leagues/L1/teams/T2`]: {
+      players: [{ buyoutClause: 90, shieldedEndDate: "2099-02-01T00:00:00", playerMaster: { id: "11", nickname: "Otro", positionId: 2, marketValue: 80 } }],
+    },
+  }[ruta];
+}
+
+const PUBLICAS = [`${C}/players`, `${C}/week/current`, "/api/v3/teams-master"];
+const servidor = http.createServer(async (req, res) => {
+  const { pathname } = new URL(req.url, "http://x");
+  let cuerpo = "";
+  for await (const trozo of req) cuerpo += trozo;
+  const enviar = (status, obj) => {
+    res.writeHead(status, { "content-type": "application/json" });
+    res.end(JSON.stringify(obj));
+  };
+  if (pathname.endsWith("/token")) {
+    const p = new URLSearchParams(cuerpo);
+    if (p.get("grant_type") === "refresh_token") {
+      if (p.get("refresh_token") !== falso.refresh) return enviar(400, { error: "invalid_grant" });
+      falso.renovaciones++;
+    } else if (p.get("code") !== "bueno" || !p.get("code_verifier")) {
+      return enviar(400, { error: "invalid_grant" });
+    }
+    // El primer token nace casi caducado, para obligar a renovar.
+    const n = falso.renovaciones;
+    falso.valido = jwt(n, n === 0 ? 60 : 86400);
+    falso.refresh = `r${n}`;
+    return enviar(200, { id_token: falso.valido, refresh_token: falso.refresh });
+  }
+  falso.peticiones++;
+  falso.metodos.add(req.method);
+  if (falso.romper?.ruta === pathname) return enviar(falso.romper.status, {});
+  if (!PUBLICAS.includes(pathname) && req.headers.authorization !== `Bearer ${falso.valido}`) return enviar(401, {});
+  const r = rutas(pathname);
+  return r ? enviar(200, r) : enviar(404, {});
+});
+
+let proceso, base, dir;
+const admin = async (ruta, cuerpo = {}, clave = ADMIN) => {
+  const res = await fetch(`${base}/admin/${ruta}`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${clave}` },
+    body: JSON.stringify(cuerpo),
+  });
+  return { status: res.status, ...(await res.json()) };
+};
+const liga = (clave = READ, origen = ORIGEN) =>
+  fetch(`${base}/liga`, { headers: { Authorization: `Bearer ${clave}`, Origin: origen } });
+
+before(async () => {
+  await new Promise((r) => servidor.listen(0, "127.0.0.1", r));
+  const arriba = `http://127.0.0.1:${servidor.address().port}`;
+  dir = mkdtempSync(path.join(tmpdir(), "liga-"));
+  const vars = { API_BASE: arriba, LOGIN_BASE: arriba, ADMIN_KEY: ADMIN, READ_KEY: READ };
+  proceso = spawn(
+    process.execPath,
+    ["node_modules/wrangler/bin/wrangler.js", "dev", "--port", "0", "--ip", "127.0.0.1", "--persist-to", dir,
+      "--test-scheduled", "--show-interactive-dev-session=false",
+      ...Object.entries(vars).flatMap(([k, v]) => ["--var", `${k}:${v}`])],
+    { env: { ...process.env, CI: "1", WRANGLER_SEND_METRICS: "false" } }
+  );
+  let log = "";
+  base = await new Promise((ok, mal) => {
+    const leer = (d) => {
+      log += d;
+      const m = log.match(/Ready on (http:\/\/[\d.:]+)/);
+      if (m) ok(m[1]);
+    };
+    proceso.stdout.on("data", leer);
+    proceso.stderr.on("data", leer);
+    proceso.on("exit", () => mal(new Error(log)));
+    setTimeout(() => mal(new Error(`wrangler no arrancó:\n${log}`)), 40_000).unref();
+  });
+});
+after(() => {
+  proceso?.kill();
+  servidor.closeAllConnections();
+  servidor.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+test("sin la clave correcta no se entra, y las claves no son intercambiables", async () => {
+  assert.equal((await liga("mala")).status, 401);
+  assert.equal((await liga("")).status, 401);
+  assert.equal((await liga(ADMIN)).status, 401);
+  assert.equal((await admin("estado", {}, READ)).status, 401);
+  assert.equal((await liga()).status, 503); // clave buena, aún sin datos
+});
+
+test("login: rechaza direcciones ajenas y acepta la buena", async () => {
+  const { datos } = await admin("login/iniciar");
+  const url = new URL(datos.url);
+  assert.equal(url.searchParams.get("code_challenge_method"), "S256");
+  const vuelta = (state) => `authredirect://com.lfp.laligafantasy/?state=${state}&code=bueno`;
+  assert.equal((await admin("login/terminar", { direccion: vuelta("otro") })).status, 400);
+  assert.equal((await admin("login/terminar", { direccion: "https://login.laliga.es/?code=bueno" })).status, 400);
+  assert.equal((await admin("login/terminar", { direccion: vuelta(url.searchParams.get("state")) })).status, 200);
+  assert.equal((await admin("estado")).datos.conectado, true);
+});
+
+test("elige liga, renueva el token y publica los datos", async () => {
+  assert.deepEqual((await admin("ligas")).datos, [{ id: "L1", nombre: "Los amigos" }]);
+  assert.equal(falso.renovaciones, 1);
+  assert.equal((await admin("liga", { id: "ajena" })).status, 400);
+  assert.equal((await admin("liga", { id: "L1" })).status, 200);
+  assert.equal((await admin("actualizar")).status, 200);
+
+  const res = await liga();
+  assert.equal(res.headers.get("access-control-allow-origin"), ORIGEN);
+  const texto = await res.text();
+  assert.ok(!texto.includes(falso.valido) && !texto.includes("refresh"));
+  const d = JSON.parse(texto);
+  assert.deepEqual(d.equipos.map((e) => [e.id, e.nombre, e.puntos]), [["T1", "Ana", 40], ["T2", "Beto", 35]]);
+  assert.deepEqual(d.jugadores.map((j) => j.id), ["10", "11"]); // sin el entrenador
+  assert.equal(d.jugadores[0].club, "FC Barcelona");
+  assert.equal(d.jugadores[0].bloqueadaHasta, "2098-12-31T23:00:00.000Z");
+  assert.equal(d.jugadores[1].blindadoHasta, "2099-02-01T00:00:00.000Z");
+});
+
+test("otro origen no recibe permiso CORS", async () => {
+  assert.equal((await liga(READ, "https://otro.example")).headers.get("access-control-allow-origin"), null);
+});
+
+test("un 401 inesperado renueva una vez y sigue, también desde el cron", async () => {
+  falso.valido = "revocado";
+  const antes = falso.renovaciones;
+  assert.equal((await fetch(`${base}/__scheduled?cron=*+*+*+*+*`)).status, 200);
+  assert.equal(falso.renovaciones, antes + 1);
+  assert.equal((await admin("estado")).datos.ultimoError, null);
+});
+
+test("si falla una plantilla se conservan los datos anteriores, con aviso", async () => {
+  const antes = await (await liga()).json();
+  falso.romper = { ruta: `${C}/leagues/L1/teams/T2`, status: 500 };
+  assert.equal((await admin("actualizar")).status, 500);
+  const luego = await (await liga()).json();
+  assert.equal(luego.actualizadoEn, antes.actualizadoEn);
+  assert.equal(luego.jugadores.length, 2);
+  assert.match(luego.aviso, /500/);
+});
+
+test("tras un 403 deja de llamar a LaLiga", async () => {
+  falso.romper = { ruta: `${C}/leagues/L1/standing`, status: 403 };
+  assert.equal((await admin("actualizar")).status, 502);
+  const n = falso.peticiones;
+  assert.equal((await admin("actualizar")).status, 503);
+  assert.equal(falso.peticiones, n);
+  falso.romper = null;
+});
+
+test("solo hace lecturas, y desconectar borra todo", async () => {
+  assert.deepEqual([...falso.metodos], ["GET"]);
+  assert.equal((await admin("desconectar")).status, 200);
+  assert.equal((await admin("estado")).datos.conectado, false);
+  assert.equal((await liga()).status, 503);
+});

@@ -27,6 +27,7 @@ export const viewport: Viewport = {
 
 const LINKS = [
   { href: "/", label: "Premios" },
+  { href: "/liga", label: "Mi liga" },
   { href: "/mercado", label: "Mercado" },
   { href: "/robar", label: "Robar" },
 ];

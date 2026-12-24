@@ -1,0 +1,323 @@
+import { DurableObject } from "cloudflare:workers";
+import { PAGINA_ADMIN } from "./admin.ts";
+import {
+  ErrorLaLiga,
+  RUTAS,
+  canjearCodigo,
+  crearLogin,
+  extraerCodigo,
+  leer,
+  normalizarClasificacion,
+  normalizarLigas,
+  normalizarMaestro,
+  normalizarPlantilla,
+  normalizarSemana,
+  renovar,
+  type Bases,
+  type DatosLiga,
+  type FichaMaestra,
+  type JugadorLiga,
+  type LoginPendiente,
+  type Sesion,
+} from "./laliga.ts";
+
+export interface Env {
+  LIGA: DurableObjectNamespace<Liga>;
+  ADMIN_KEY?: string;
+  READ_KEY?: string;
+  ORIGENES: string;
+  /** Solo para las pruebas: apuntan a un servidor falso. */
+  API_BASE?: string;
+  LOGIN_BASE?: string;
+}
+
+const MINUTO = 60_000;
+const HORA = 60 * MINUTO;
+const LOGIN_TTL = 15 * MINUTO;
+const MAESTRO_TTL = 6 * HORA;
+const PAUSA_BLOQUEO = 6 * HORA;
+const PAUSA_ENTRE_PLANTILLAS = 300;
+const LARGO_MINIMO_CLAVE = 16;
+
+type LigaElegida = { id: string; nombre: string };
+type Resultado<T> = { ok: true; datos: T } | { ok: false; status: number; error: string };
+
+export type Estado = {
+  conectado: boolean;
+  loginCaducado: boolean;
+  liga: LigaElegida | null;
+  ultimaActualizacion: string | null;
+  ultimoError: string | null;
+  enPausaHasta: string | null;
+};
+
+/**
+ * Único dueño de la sesión y de los datos. Al ser un solo objeto, dos
+ * renovaciones no pueden pisarse y gastar dos veces el mismo refresh token.
+ */
+export class Liga extends DurableObject<Env> {
+  private renovando: Promise<Sesion> | null = null;
+  private actualizando: Promise<Resultado<null>> | null = null;
+
+  private get bases(): Bases {
+    return {
+      api: this.env.API_BASE ?? "https://fantasy-api.llt-services.com",
+      login: this.env.LOGIN_BASE ?? "https://login.laliga.es",
+    };
+  }
+
+  private get kv() {
+    return this.ctx.storage.kv;
+  }
+
+  estado(): Estado {
+    const pausa = this.kv.get<number>("pausaHasta") ?? 0;
+    return {
+      conectado: this.kv.get("sesion") !== undefined,
+      loginCaducado: this.kv.get<boolean>("loginCaducado") ?? false,
+      liga: this.kv.get<LigaElegida>("liga") ?? null,
+      ultimaActualizacion: this.kv.get<DatosLiga>("datos")?.actualizadoEn ?? null,
+      ultimoError: this.kv.get<string>("ultimoError") ?? null,
+      enPausaHasta: pausa > Date.now() ? new Date(pausa).toISOString() : null,
+    };
+  }
+
+  datos(): { datos: DatosLiga | null; estado: Estado } {
+    return { datos: this.kv.get<DatosLiga>("datos") ?? null, estado: this.estado() };
+  }
+
+  async iniciarLogin(): Promise<Resultado<{ url: string }>> {
+    const { url, pendiente } = await crearLogin(this.bases, Date.now());
+    this.kv.put("pendiente", pendiente);
+    return { ok: true, datos: { url } };
+  }
+
+  async terminarLogin(pegado: string): Promise<Resultado<null>> {
+    return this.intentar(async () => {
+      const pendiente = this.kv.get<LoginPendiente>("pendiente");
+      if (!pendiente || Date.now() - pendiente.creadoEn > LOGIN_TTL) {
+        throw new ErrorLaLiga(400, "El login ha caducado: empieza de nuevo.");
+      }
+      const code = extraerCodigo(pegado, pendiente.state);
+      this.kv.delete("pendiente"); // el código solo sirve una vez
+      const sesion = await canjearCodigo(this.bases, code, pendiente.verifier, Date.now());
+      this.kv.put("sesion", sesion);
+      this.kv.delete("loginCaducado");
+      this.kv.delete("ultimoError");
+      this.kv.delete("pausaHasta");
+      return null;
+    });
+  }
+
+  async ligas(): Promise<Resultado<LigaElegida[]>> {
+    return this.intentar(async () => normalizarLigas(await this.leerConSesion(RUTAS.ligas)));
+  }
+
+  async elegirLiga(id: string): Promise<Resultado<null>> {
+    const ligas = await this.ligas();
+    if (!ligas.ok) return ligas;
+    const liga = ligas.datos.find((l) => l.id === id);
+    if (!liga) return { ok: false, status: 400, error: "Esa liga no es de esta cuenta." };
+    if (this.kv.get<LigaElegida>("liga")?.id !== id) this.kv.delete("datos");
+    this.kv.put("liga", liga);
+    return { ok: true, datos: null };
+  }
+
+  /** Borra la sesión y los datos guardados. */
+  async desconectar(): Promise<void> {
+    await this.ctx.storage.deleteAll();
+  }
+
+  actualizar(): Promise<Resultado<null>> {
+    this.actualizando ??= this.intentar(() => this.descargar()).finally(() => {
+      this.actualizando = null;
+    });
+    return this.actualizando;
+  }
+
+  private async descargar(): Promise<null> {
+    const liga = this.kv.get<LigaElegida>("liga");
+    if (!liga) throw new ErrorLaLiga(409, "Falta conectar la cuenta y elegir la liga.");
+
+    const maestro = await this.maestro();
+    const semana = normalizarSemana(await leer(this.bases, RUTAS.semana, null));
+    const equipos = normalizarClasificacion(await this.leerConSesion(RUTAS.clasificacion(liga.id)));
+    const jugadores: JugadorLiga[] = [];
+    for (const equipo of equipos) {
+      await scheduler.wait(PAUSA_ENTRE_PLANTILLAS);
+      const plantilla = await this.leerConSesion(RUTAS.plantilla(liga.id, equipo.id));
+      jugadores.push(...normalizarPlantilla(plantilla, equipo.id, maestro));
+    }
+    // Si han elegido otra liga (o desconectado) mientras tanto, esto ya no vale.
+    if (this.kv.get<LigaElegida>("liga")?.id !== liga.id) return null;
+    // Todo o nada: con una plantilla sin leer se conservan los datos anteriores.
+    const datos: DatosLiga = {
+      liga: liga.nombre,
+      actualizadoEn: new Date().toISOString(),
+      semana,
+      equipos,
+      jugadores,
+    };
+    this.kv.put("datos", datos);
+    this.kv.delete("ultimoError");
+    return null;
+  }
+
+  private async maestro(): Promise<Record<string, FichaMaestra>> {
+    const guardado = this.kv.get<{ en: number; fichas: Record<string, FichaMaestra> }>("maestro");
+    if (guardado && Date.now() - guardado.en < MAESTRO_TTL) return guardado.fichas;
+    const fichas = normalizarMaestro(
+      await leer(this.bases, RUTAS.jugadores, null),
+      await leer(this.bases, RUTAS.clubes, null)
+    );
+    this.kv.put("maestro", { en: Date.now(), fichas });
+    return fichas;
+  }
+
+  private async leerConSesion(ruta: string): Promise<unknown> {
+    const sesion = await this.sesionViva(false);
+    try {
+      return await leer(this.bases, ruta, sesion.bearer);
+    } catch (e) {
+      if (!(e instanceof ErrorLaLiga) || e.status !== 401) throw e;
+      return leer(this.bases, ruta, (await this.sesionViva(true)).bearer);
+    }
+  }
+
+  private async sesionViva(forzar: boolean): Promise<Sesion> {
+    const sesion = this.kv.get<Sesion>("sesion");
+    if (!sesion) throw new ErrorLaLiga(409, "Falta conectar la cuenta de LaLiga Fantasy.");
+    if (!forzar && sesion.caducaEn - Date.now() > 5 * MINUTO) return sesion;
+    this.renovando ??= this.renovarSesion(sesion).finally(() => {
+      this.renovando = null;
+    });
+    return this.renovando;
+  }
+
+  private async renovarSesion(sesion: Sesion): Promise<Sesion> {
+    try {
+      const nueva = await renovar(this.bases, sesion, Date.now());
+      // Si se ha desconectado a mitad, no hay que resucitar la sesión.
+      if (this.kv.get("sesion") !== undefined) this.kv.put("sesion", nueva);
+      return nueva;
+    } catch (e) {
+      if (e instanceof ErrorLaLiga && (e.status === 400 || e.status === 401)) {
+        this.kv.delete("sesion");
+        this.kv.put("loginCaducado", true);
+        throw new ErrorLaLiga(409, "La sesión de LaLiga ha caducado: hay que volver a entrar.");
+      }
+      throw e;
+    }
+  }
+
+  private async intentar<T>(tarea: () => Promise<T>): Promise<Resultado<T>> {
+    const pausa = this.kv.get<number>("pausaHasta") ?? 0;
+    if (pausa > Date.now()) {
+      return { ok: false, status: 503, error: "En pausa: LaLiga rechazó las peticiones hace poco." };
+    }
+    try {
+      return { ok: true, datos: await tarea() };
+    } catch (e) {
+      const status = e instanceof ErrorLaLiga ? e.status : 502;
+      const error = e instanceof ErrorLaLiga ? e.message : "No se pudo hablar con LaLiga Fantasy.";
+      if (!(e instanceof ErrorLaLiga)) console.error("Fallo inesperado", e);
+      // Insistir tras un 403/429 es lo que convierte un bloqueo corto en largo.
+      if (status === 403 || status === 429) this.kv.put("pausaHasta", Date.now() + PAUSA_BLOQUEO);
+      this.kv.put("ultimoError", error);
+      return { ok: false, status, error };
+    }
+  }
+}
+
+// ---------- HTTP ----------
+
+async function claveCorrecta(request: Request, clave: string | undefined): Promise<boolean> {
+  // Sin clave configurada, o demasiado corta para aguantar pruebas, no entra nadie.
+  if (!clave || clave.length < LARGO_MINIMO_CLAVE) return false;
+  const recibida = request.headers.get("Authorization")?.replace(/^Bearer /, "") ?? "";
+  const enc = new TextEncoder();
+  const [a, b] = await Promise.all([
+    crypto.subtle.digest("SHA-256", enc.encode(recibida)),
+    crypto.subtle.digest("SHA-256", enc.encode(clave)),
+  ]);
+  return crypto.subtle.timingSafeEqual(a, b);
+}
+
+function json(cuerpo: unknown, status = 200, extra: Record<string, string> = {}): Response {
+  return Response.json(cuerpo, { status, headers: { "Cache-Control": "no-store", ...extra } });
+}
+
+function respuesta<T>(r: Resultado<T>): Response {
+  if (r.ok) return json({ datos: r.datos });
+  // Un 401/403 de LaLiga no significa que falle la clave de esta web.
+  return json({ error: r.error }, r.status === 401 || r.status === 403 ? 502 : r.status);
+}
+
+function cors(request: Request, env: Env): Record<string, string> {
+  const origen = request.headers.get("Origin");
+  const base = { Vary: "Origin" };
+  if (!origen || !env.ORIGENES.split(",").includes(origen)) return base;
+  return {
+    ...base,
+    "Access-Control-Allow-Origin": origen,
+    "Access-Control-Allow-Headers": "Authorization",
+    "Access-Control-Max-Age": "86400",
+  };
+}
+
+async function campo(request: Request, nombre: string): Promise<string> {
+  const cuerpo = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+  const v = cuerpo?.[nombre];
+  return typeof v === "string" ? v : "";
+}
+
+export default {
+  async fetch(request, env): Promise<Response> {
+    const { pathname } = new URL(request.url);
+    const liga = env.LIGA.getByName("principal");
+
+    if (pathname === "/liga") {
+      const cabeceras = cors(request, env);
+      if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cabeceras });
+      if (request.method !== "GET") return json({ error: "Método no permitido" }, 405, cabeceras);
+      if (!(await claveCorrecta(request, env.READ_KEY))) {
+        return json({ error: "Clave incorrecta" }, 401, cabeceras);
+      }
+      const { datos, estado } = await liga.datos();
+      if (!datos) return json({ error: "Todavía no hay datos de la liga." }, 503, cabeceras);
+      return json({ ...datos, aviso: estado.ultimoError }, 200, cabeceras);
+    }
+
+    if (pathname === "/admin" && request.method === "GET") return PAGINA_ADMIN();
+
+    if (pathname.startsWith("/admin/") && request.method === "POST") {
+      if (!(await claveCorrecta(request, env.ADMIN_KEY))) return json({ error: "Clave incorrecta" }, 401);
+      switch (pathname) {
+        case "/admin/estado":
+          return json({ datos: await liga.estado() });
+        case "/admin/login/iniciar":
+          return respuesta(await liga.iniciarLogin());
+        case "/admin/login/terminar":
+          return respuesta(await liga.terminarLogin(await campo(request, "direccion")));
+        case "/admin/ligas":
+          return respuesta(await liga.ligas());
+        case "/admin/liga":
+          return respuesta(await liga.elegirLiga(await campo(request, "id")));
+        case "/admin/actualizar":
+          return respuesta(await liga.actualizar());
+        case "/admin/desconectar":
+          await liga.desconectar();
+          return json({ datos: null });
+      }
+    }
+    return json({ error: "No existe" }, 404);
+  },
+
+  async scheduled(_evento, env): Promise<void> {
+    const liga = env.LIGA.getByName("principal");
+    const estado = await liga.estado();
+    if (!estado.conectado || !estado.liga) return;
+    const r = await liga.actualizar();
+    if (!r.ok) console.warn("Actualización fallida:", r.error);
+  },
+} satisfies ExportedHandler<Env>;
