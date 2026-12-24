@@ -80,6 +80,26 @@ test("pujar: solo lo que sube, cabe en el saldo, no es mío y puede jugar", () =
   assert.deepEqual(ids(ver(d, null).pujar), ["caro", "sube2"]);
 });
 
+test("lo que vende un mánager no se puja: se roba si está abierto y gana en 7 días", () => {
+  const suyo = (id: string, x: Partial<JugadorLiga> = {}) => jugador(id, "X", x);
+  const d = datos(
+    [
+      jugador("caro", "Y"), suyo("sube"), suyo("baja"),
+      suyo("sube2", { bloqueadaHasta: enDias(2) }), // bloqueada
+      suyo("sube3", { clausula: 13e6 }), // proyección a 7 días: 12 M
+    ],
+    ["sube", "baja", "sube2", "sube3"].map((i) => venta(i, { deManager: true }))
+  );
+  const r = ver(d);
+  assert.deepEqual(r.pujar, []);
+  assert.deepEqual(ids(r.robar), ["sube"]);
+  assert.ok(!ids(r.fichar).includes("sube"));
+  assert.ok(r.fichar.every((c) => !c.accion.startsWith("Puja")));
+  assert.deepEqual(ver(d, 5e6).robar, []);
+  // Rentable, pero no está en venta.
+  assert.deepEqual(ver(datos([suyo("sube")])).robar, []);
+});
+
 test("fichar: mejora a los míos y la cláusula se puede pagar pronto", () => {
   const mio = jugador("sube", "Y");
   assert.deepEqual(ids(ver(datos([mio, jugador("crack", "X")])).fichar), ["crack"]);
