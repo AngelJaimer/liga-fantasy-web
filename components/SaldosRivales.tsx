@@ -1,7 +1,39 @@
 import type { DatosVivos } from "@/lib/ligaViva";
 import { eur, fechaHora } from "@/lib/formato";
+import type { Desglose } from "@/worker/src/saldos";
 
-const millones = (n: number) => `${(n / 1e6).toLocaleString("es-ES", { maximumFractionDigits: 1 })} M€`;
+// El `|| 0` evita el «-0 M€».
+const millones = (n: number) =>
+  `${(Math.round(n / 1e5) / 10 || 0).toLocaleString("es-ES", { maximumFractionDigits: 1 })} M€`;
+
+/** Con un rango más ancho, que el saldo real caiga dentro no demuestra nada. */
+const RANGO_FIABLE = 30e6;
+
+function Cuentas({ d }: { d: Desglose }) {
+  const filas: [string, string][] = [
+    ["Saldo inicial", "+100 M€"],
+    ["Premios de jornada", `+${millones(d.premios)}`],
+    ["Ventas a LaLiga", `+${millones(d.ventas)}`],
+    ["Cláusulas cobradas", `+${millones(d.clausulasCobradas)}`],
+    ["Compras a LaLiga", `−${millones(d.compras)}`],
+    ["Cláusulas pagadas", `−${millones(d.clausulasPagadas)}`],
+    ["Subidas de cláusula", `−${millones(d.subidas[0])} a −${millones(d.subidas[1])}`],
+    ["Recompensa diaria", `0 a +${millones(d.diarias)}`],
+  ];
+  return (
+    <details className="text-sm text-neutral-400">
+      <summary className="cursor-pointer py-1">Ver cuentas</summary>
+      <dl className="grid grid-cols-[1fr_auto] gap-x-3 gap-y-0.5 tabular-nums">
+        {filas.map(([titulo, importe]) => (
+          <div key={titulo} className="contents">
+            <dt>{titulo}</dt>
+            <dd className="text-right">{importe}</dd>
+          </div>
+        ))}
+      </dl>
+    </details>
+  );
+}
 
 function Lista({ titulo, color, nombres }: { titulo: string; color: string; nombres: string[] }) {
   if (nombres.length === 0) return null;
@@ -36,6 +68,7 @@ export default function SaldosRivales({ datos, miEquipo }: { datos: DatosVivos; 
     .sort((a, b) => b.clausula! - a.clausula!);
   const rivales = saldos.equipos.filter((e) => e.equipoId !== miEquipo).sort((a, b) => b.max - a.max);
   const { control, clausulas } = saldos;
+  const ancho = control ? control.max - control.min : 0;
   const dentro = control && control.real >= control.min && control.real <= control.max;
 
   return (
@@ -58,6 +91,12 @@ export default function SaldosRivales({ datos, miEquipo }: { datos: DatosVivos; 
                 : `fuera por ${millones(control.real > control.max ? control.real - control.max : control.min - control.real)}`}
             </span>
             .
+            {dentro && ancho > RANGO_FIABLE && (
+              <span className="text-amber-300">
+                {" "}
+                Pero el rango es de {millones(ancho)}: demasiado ancho para fiarse de los saldos.
+              </span>
+            )}
           </p>
         ) : (
           <p>No se pudo leer tu saldo real para compararlo.</p>
@@ -67,6 +106,7 @@ export default function SaldosRivales({ datos, miEquipo }: { datos: DatosVivos; 
             ? "Aún no hay cláusulas pagadas con las que comprobarlo."
             : `De ${clausulas.pagadas} cláusulas pagadas, ${clausulas.acertadas} cabían en el máximo estimado.`}
         </p>
+        {control?.desglose && <Cuentas d={control.desglose} />}
       </div>
       {!miEquipo && (
         <p className="text-sm text-amber-300">Elige tu equipo en «Buscar robos» para ver quién puede pagar tus cláusulas.</p>
@@ -101,6 +141,7 @@ export default function SaldosRivales({ datos, miEquipo }: { datos: DatosVivos; 
                 )}
               </>
             )}
+            {r.desglose && <Cuentas d={r.desglose} />}
           </li>
         ))}
       </ul>

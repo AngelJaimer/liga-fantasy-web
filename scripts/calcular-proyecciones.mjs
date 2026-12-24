@@ -12,6 +12,7 @@ import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { descargarHistoricos } from "./historico-laliga.mjs";
+import { valoresDiarios } from "./valores-diarios.mjs";
 
 const SALIDA = path.join(path.dirname(fileURLToPath(import.meta.url)), "../public/proyecciones.json");
 const HORIZONTES = [7, 14, 30];
@@ -133,4 +134,6 @@ writeFileSync(
   SALIDA,
   JSON.stringify({ actualizadoEn: new Date().toISOString(), valorMinimo: VALOR_MINIMO, modelos, jugadores })
 );
+// No se comitea (pesa cerca de 1 MB y cambia entero cada día): solo se publica con la web.
+writeFileSync(new URL("../public/valores.json", import.meta.url), JSON.stringify(valoresDiarios(historicos)));
 console.log(`Guardado: ${historicos.length} jugadores`);

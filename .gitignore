@@ -44,3 +44,6 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# Generado en cada publicación (scripts/calcular-proyecciones.mjs)
+/public/valores.json

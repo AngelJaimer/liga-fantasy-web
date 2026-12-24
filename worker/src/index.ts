@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { PAGINA_ADMIN } from "./admin.ts";
 import { calcularPremios, type Premios } from "./premios.ts";
-import { detectarSubidas, estimarSaldos, type Movimiento, type Subida } from "./saldos.ts";
+import { detectarSubidas, estimarSaldos, ponerValores, type Movimiento, type Subida, type ValoresDiarios } from "./saldos.ts";
 import {
   ErrorLaLiga,
   RUTAS,
@@ -39,6 +39,8 @@ export interface Env {
   ADMIN_KEY?: string;
   READ_KEY?: string;
   ORIGENES: string;
+  /** valores.json publicado con la web. */
+  VALORES_URL: string;
   /** Solo para las pruebas: apuntan a un servidor falso. */
   API_BASE?: string;
   LOGIN_BASE?: string;
@@ -56,6 +58,8 @@ const LARGO_MINIMO_CLAVE = 16;
  * peticiones de cada ejecución. Una liga grande tarda varias actualizaciones.
  */
 const PAGINAS_POR_VEZ = 8;
+/** El fichero se publica una vez al día: no hace falta pedirlo más a menudo. */
+const RELEER_VALORES = 3 * HORA;
 
 /** Una jornada cerrada aún puede cambiar (partidos aplazados, correcciones). */
 const RELEER_JORNADA = 24 * HORA;
@@ -152,6 +156,7 @@ export class Liga extends DurableObject<Env> {
       this.kv.delete("jornadas");
       this.kv.delete("tablon");
       this.kv.delete("subidas");
+      this.kv.delete("valoresEn");
     }
     this.kv.put("liga", liga);
     return { ok: true, datos: null };
@@ -188,7 +193,7 @@ export class Liga extends DurableObject<Env> {
     );
     const miEquipo = await this.leerMiEquipo(clasificacion);
     const jornadas = semana ? await this.leerJornadas(liga.id, semana) : null;
-    const tablon = await this.leerTablon(liga.id);
+    const tablon = await this.conValores(await this.leerTablon(liga.id));
     // Si han elegido otra liga (o desconectado) mientras tanto, esto ya no vale.
     if (this.kv.get<LigaElegida>("liga")?.id !== liga.id) return null;
     // Todo o nada: con una plantilla sin leer se conservan los datos anteriores.
@@ -272,7 +277,7 @@ export class Liga extends DurableObject<Env> {
       }
       if (filas.length === 0) return hasta(porId.size > 0, pagina);
       const conocida = filas.some((m) => porId.has(m.id));
-      for (const m of filas) porId.set(m.id, m);
+      for (const m of filas) if (!porId.has(m.id)) porId.set(m.id, m);
       pagina++;
       if (conocida && !enlazado) {
         if (previo.completo) return hasta(true, pagina);
@@ -283,6 +288,22 @@ export class Liga extends DurableObject<Env> {
     }
     // Se quedó a medias: la próxima vez sigue desde aquí, sin dejar huecos.
     return hasta(false, pagina);
+  }
+
+  /** Es un extra: sin los valores se estima igual, con un rango más ancho. */
+  private async conValores(tablon: Tablon): Promise<Tablon> {
+    // Con el historial a medias se espera, para no bajar el fichero varias veces.
+    if (!tablon.completo || Date.now() - (this.kv.get<number>("valoresEn") ?? 0) < RELEER_VALORES) return tablon;
+    try {
+      const res = await fetch(this.env.VALORES_URL, { signal: AbortSignal.timeout(15_000) });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const movimientos = ponerValores(tablon.movimientos, (await res.json()) as ValoresDiarios);
+      this.kv.put("valoresEn", Date.now());
+      return { ...tablon, movimientos };
+    } catch (e) {
+      console.warn("No se pudieron leer los valores diarios:", e instanceof Error ? e.message : e);
+      return tablon;
+    }
   }
 
   private async leerPaginaTablon(ligaId: string, pagina: number): Promise<Movimiento[]> {

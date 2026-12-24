@@ -11,7 +11,9 @@
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Liga"] }],
   "vars": {
     // Únicos orígenes que pueden leer /liga desde un navegador.
-    "ORIGENES": "https://angeljaimer.github.io,http://localhost:3000"
+    "ORIGENES": "https://angeljaimer.github.io,http://localhost:3000",
+    // Valor diario de cada jugador, que publica la web en cada despliegue.
+    "VALORES_URL": "https://angeljaimer.github.io/liga-fantasy-web/valores.json"
   }
   // Secretos (nunca en este fichero): ADMIN_KEY y READ_KEY.
 }
