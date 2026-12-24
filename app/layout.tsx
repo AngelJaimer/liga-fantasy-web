@@ -29,7 +29,6 @@ const LINKS = [
   { href: "/", label: "Premios" },
   { href: "/liga", label: "Mi liga" },
   { href: "/mercado", label: "Mercado" },
-  { href: "/robar", label: "Robar" },
 ];
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
@@ -65,8 +64,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
             {children}
           </main>
           <footer className="border-t border-neutral-800 py-4 text-center text-[11px] text-neutral-500 px-3">
-            Datos de mercado agregados desde FútbolFantasy.com · Premios
-            desde el Google Sheet de la liga
+            Datos desde LaLiga Fantasy · Pagos desde el Google Sheet de la liga
           </footer>
         </PasswordGate>
       </body>

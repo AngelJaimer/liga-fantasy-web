@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { abreEn, buscarRobos, cuentaAtras, evaluarRobo, textoRestante, ventanaCerradaHasta } from "../lib/robos.ts";
+import { abreEn, buscarRobos, cuentaAtras, evaluarMercado, evaluarRobo, textoRestante, ventanaCerradaHasta } from "../lib/robos.ts";
 import type { Filtros, Proyecciones } from "../lib/robos.ts";
-import type { DatosLiga, JugadorLiga } from "../worker/src/laliga.ts";
+import type { DatosLiga, EnMercado, JugadorLiga } from "../worker/src/laliga.ts";
 
 const AHORA = Date.parse("2026-12-24T12:00:00Z");
 const enHoras = (h: number) => new Date(AHORA + h * 3_600_000).toISOString();
@@ -18,30 +18,32 @@ const modelo = {
     { casos: 60, mediana: 1.3, maximos: Array.from({ length: 101 }, (_, i) => 1 + i / 100) },
   ],
 };
+const modelo7 = { ...modelo, grupos: modelo.grupos.map((g) => ({ ...g, mediana: 1.1, maximos: Array(101).fill(1) })) };
 const tendencia = (valores: number[]) => ({
   hasta: "2026-12-24", valores, max: [1, ""] as [number, string], min: [1, ""] as [number, string],
 });
 const p: Proyecciones = {
-  actualizadoEn: "", valorMinimo: 1e6, modelos: { "14": modelo, "30": modelo },
+  actualizadoEn: "", valorMinimo: 1e6, modelos: { "7": modelo7, "14": modelo, "30": modelo },
   jugadores: { sube: tendencia([9e6, 10e6]), baja: tendencia([11e6, 10e6]) },
 };
 const filtros: Filtros = { miEquipo: "T1", posicion: "", clausulaMax: null, probMin: 0, abreEnDias: null, orden: "prob" };
-const datos = (jugadores: JugadorLiga[]): DatosLiga => ({ liga: "", actualizadoEn: "", semana: null, equipos: [], jugadores });
+const datos = (jugadores: JugadorLiga[]): DatosLiga => ({ liga: "", actualizadoEn: "", semana: null, equipos: [], jugadores, mercado: null });
 
 test("la probabilidad sale de los casos parecidos", () => {
   const sube = evaluarRobo(jugador("sube", { clausula: 15e6 }), p)!;
-  assert.ok(Math.abs(sube.prob30! - 0.5) < 0.02);
-  assert.equal(sube.proyeccion30, 13e6);
-  assert.equal(evaluarRobo(jugador("baja"), p)!.prob30, 0);
+  assert.ok(Math.abs(sube.prob14! - 0.5) < 0.02);
+  assert.equal(sube.prob7, 0);
+  assert.deepEqual(sube.proyeccion, { 7: 11e6, 14: 13e6, 30: 13e6 });
+  assert.equal(evaluarRobo(jugador("baja"), p)!.prob14, 0);
 });
 
 test("cláusula por debajo del valor: ya está recuperada, aunque no haya tendencia", () => {
-  assert.equal(evaluarRobo(jugador("nuevo", { clausula: 9e6 }), null)!.prob30, 1);
+  assert.equal(evaluarRobo(jugador("nuevo", { clausula: 9e6 }), null)!.prob14, 1);
 });
 
 test("sin tendencia o por debajo del mínimo no se inventa una probabilidad", () => {
-  assert.equal(evaluarRobo(jugador("nuevo"), p)!.prob30, null);
-  assert.equal(evaluarRobo(jugador("sube", { valor: 5e5, clausula: 1e6 }), p)!.prob30, null);
+  assert.equal(evaluarRobo(jugador("nuevo"), p)!.prob14, null);
+  assert.equal(evaluarRobo(jugador("sube", { valor: 5e5, clausula: 1e6 }), p)!.prob14, null);
   assert.equal(evaluarRobo(jugador("sube", { clausula: null }), p), null);
 });
 
@@ -71,10 +73,22 @@ test("el blindaje retrasa la apertura y la cuenta atrás va por orden", () => {
 });
 
 test("ventana cerrada solo en las 24 h previas a la jornada", () => {
-  const semana = (h: number) => ({ numero: 1, enJuego: false, empieza: enHoras(h) });
+  const semana = (h: number) => ({ numero: 1, enJuego: false, empieza: enHoras(h), cierra: null });
   assert.equal(ventanaCerradaHasta(semana(23), AHORA), AHORA + 23 * 3_600_000);
   assert.equal(ventanaCerradaHasta(semana(25), AHORA), null);
   assert.equal(ventanaCerradaHasta(semana(-1), AHORA), null);
+});
+
+test("mercado: estima la puja, quita lo cerrado y pone delante lo que más margen deja", () => {
+  const oferta = (id: string, x: Partial<EnMercado> = {}): EnMercado => ({
+    id, nombre: id, posicion: null, club: null, valor: 10e6, precio: 10e6, cierra: enHoras(5), deManager: false, ...x,
+  });
+  const r = evaluarMercado(
+    [oferta("nuevo"), oferta("baja", { precio: 10.5e6 }), oferta("sube"), oferta("viejo", { cierra: enHoras(-1) })],
+    p,
+    AHORA
+  );
+  assert.deepEqual(r.map((o) => [o.jugador.id, o.puja]), [["sube", 15e6], ["baja", 0], ["nuevo", null]]);
 });
 
 test("texto de la cuenta atrás", () => {

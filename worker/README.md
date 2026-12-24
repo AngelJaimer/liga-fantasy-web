@@ -1,6 +1,6 @@
 # Worker de LaLiga Fantasy
 
-Guarda la sesión de LaLiga Fantasy y sirve los datos de la liga a `/liga`. Solo
+Guarda la sesión de LaLiga Fantasy y sirve los datos de la liga a `/liga`, `/mercado` y `/premios`. Solo
 hace lecturas. La sesión nunca sale del Worker.
 
 ## Puesta en marcha
@@ -43,6 +43,15 @@ Después:
 2. En GitHub, crea la variable de repositorio `LIGA_API_URL` con la URL del Worker
    (Settings → Secrets and variables → Actions → Variables) y vuelve a lanzar el
    workflow de publicación.
+
+## Actualizar el Worker
+
+Publicar la web no actualiza el Worker. Tras cambiar algo en esta carpeta hay que
+volver a desplegarlo (las claves y la sesión se conservan):
+
+```bash
+npx wrangler deploy
+```
 
 ## Qué pasa cuando algo falla
 

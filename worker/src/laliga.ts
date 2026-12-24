@@ -171,7 +171,12 @@ export async function leer(bases: Bases, ruta: string, bearer: string | null): P
 
 export const RUTAS = {
   ligas: `${COMPETICION}/leagues`,
+  // En singular: el mercado cuelga de /league/, no de /leagues/.
+  mercado: (liga: string) => `${COMPETICION}/league/${encodeURIComponent(liga)}/market`,
   clasificacion: (liga: string) => `${COMPETICION}/leagues/${encodeURIComponent(liga)}/standing`,
+  /** Sin la palabra «week»: con ella responde 404. */
+  jornada: (liga: string, n: number) =>
+    `${COMPETICION}/leagues/${encodeURIComponent(liga)}/standing/${n}`,
   plantilla: (liga: string, equipo: string) =>
     `${COMPETICION}/leagues/${encodeURIComponent(liga)}/teams/${encodeURIComponent(equipo)}`,
   jugadores: `${COMPETICION}/players`,
@@ -199,7 +204,28 @@ export type JugadorLiga = {
   media: number | null;
 };
 
-export type Semana = { numero: number; enJuego: boolean; empieza: string | null };
+export type Semana = {
+  numero: number;
+  enJuego: boolean;
+  empieza: string | null;
+  cierra: string | null;
+};
+
+export type PuntosJornada = { equipoId: string; puntos: number };
+
+export type EnMercado = {
+  id: string;
+  nombre: string;
+  posicion: string | null;
+  club: string | null;
+  valor: number;
+  precio: number | null;
+  cierra: string | null;
+  /** true si lo vende otro mánager; false si es un agente libre. */
+  deManager: boolean;
+};
+
+export type MercadoPublico = { actualizadoEn: string; jugadores: EnMercado[] };
 
 export type DatosLiga = {
   liga: string;
@@ -207,6 +233,8 @@ export type DatosLiga = {
   semana: Semana | null;
   equipos: Equipo[];
   jugadores: JugadorLiga[];
+  /** null si no se pudo leer. */
+  mercado: EnMercado[] | null;
 };
 
 export type FichaMaestra = {
@@ -334,9 +362,58 @@ export function normalizarPlantilla(
   });
 }
 
+/**
+ * Solo pasa lo que cualquiera de la liga ve en la app: la respuesta trae también
+ * las pujas propias y el nombre del vendedor, y esto se publica sin clave.
+ */
+export function normalizarMercado(
+  crudo: unknown,
+  maestro: Record<string, FichaMaestra>
+): EnMercado[] {
+  return lista(crudo, "mercado").flatMap((fila) => {
+    const pm = objeto(fila.playerMaster);
+    const id = texto(pm.id);
+    if (!id || texto(pm.positionId) === "5") return [];
+    const ficha = maestro[id];
+    return [
+      {
+        id,
+        nombre: ficha?.nombre ?? texto(pm.nickname) ?? texto(pm.name) ?? id,
+        posicion: ficha?.posicion ?? POSICIONES[texto(pm.positionId) ?? ""] ?? null,
+        club: ficha?.club ?? null,
+        valor: numero(pm.marketValue) ?? 0,
+        precio: numero(fila.salePrice),
+        cierra: fechaIso(fila.expirationDate),
+        deManager: texto(fila.discr) !== "marketPlayerLeague",
+      },
+    ];
+  });
+}
+
 export function normalizarSemana(crudo: unknown): Semana | null {
   const s = objeto(crudo);
   const n = numero(s.weekNumber);
   if (n === null) return null;
-  return { numero: n, enJuego: s.isLive === true, empieza: fechaIso(s.openingWeekDate) };
+  return {
+    numero: n,
+    enJuego: s.isLive === true,
+    empieza: fechaIso(s.openingWeekDate),
+    cierra: fechaIso(s.closingWeekDate),
+  };
+}
+
+/** `weekNumber` pasa a la siguiente jornada al cerrar la anterior, salvo tras la última. */
+export function jornadasCerradas(s: Semana, ahora: number): number {
+  const actualCerrada = !s.enJuego && s.cierra !== null && Date.parse(s.cierra) < ahora;
+  return actualCerrada ? s.numero : s.numero - 1;
+}
+
+/** null si nadie ha puntuado: la jornada aún no tiene resultados. */
+export function normalizarJornada(crudo: unknown): PuntosJornada[] | null {
+  const filas = lista(crudo, "jornada").flatMap((fila) => {
+    const equipo = objeto(fila.team);
+    const equipoId = texto(equipo.id) ?? texto(fila.teamId) ?? texto(fila.id);
+    return equipoId ? [{ equipoId, puntos: numero(fila.points) ?? 0 }] : [];
+  });
+  return filas.some((f) => f.puntos > 0) ? filas : null;
 }

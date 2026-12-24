@@ -1,7 +1,7 @@
 import Papa from "papaparse";
 
 /**
- * Lee la pestaña "Liga" del Google Sheet de la liga fantasy de los amigos.
+ * Lee quién ha pagado en la pestaña "Liga" del Google Sheet de los amigos.
  *
  * El Sheet debe estar compartido como "Cualquiera con el enlace: lector"
  * (ya lo está — se comprobó al montar esto). Usamos el endpoint público de
@@ -23,31 +23,6 @@ const GVIZ_BASE = () => {
   return `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq`;
 };
 
-export type JugadorPremios = {
-  jugador: string;
-  eurJornadas: number;
-  retoSieteSieteJornada: string | null;
-  eurRetoSieteSiete: number;
-  mejorPuntuacionJornada: string | null;
-  eurMejorPuntuacion: number;
-  puestoFinal: string | null;
-  eurPuestoFinal: number;
-  pagado: boolean;
-  totalGanado: number;
-  neto: number;
-};
-
-function euros(v: string | undefined): number {
-  if (!v) return 0;
-  const n = Number(v.replace(/[^\d,.-]/g, "").replace(",", "."));
-  return Number.isNaN(n) ? 0 : n;
-}
-
-function text(v: string | undefined): string | null {
-  const t = (v ?? "").trim();
-  return t === "" ? null : t;
-}
-
 // Comparación robusta a variantes de normalización Unicode de la tilde
 // (Google a veces sirve "í" precompuesta, a veces "i" + acento combinante).
 function esSi(v: string | undefined): boolean {
@@ -62,8 +37,7 @@ async function fetchCsv(range: string, headers: 1 | 3): Promise<string> {
     headers: String(headers),
   });
   const res = await fetch(`${GVIZ_BASE()}?${params.toString()}`, {
-    // El Sheet se edita a mano en directo durante la temporada — cada visita
-    // a la portada debe reflejar el estado actual, así que sin caché.
+    // Se edita a mano: cada visita debe reflejar el estado actual.
     cache: "no-store",
   });
   if (!res.ok) {
@@ -95,41 +69,23 @@ async function detectarUltimaFilaJugador(): Promise<number> {
   return ultimaFilaJugador;
 }
 
-export async function fetchLigaPremios(): Promise<{
-  jugadores: JugadorPremios[];
-  actualizadoEn: string;
-}> {
+/** El mismo mánager puede estar escrito con otras mayúsculas, tildes o signos. */
+export function claveNombre(nombre: string): string {
+  return nombre
+    .normalize("NFD")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]/gu, "");
+}
+
+/** Quién ha pagado la entrada: lo único de los premios que LaLiga no sabe. */
+export async function leerPagos(): Promise<Map<string, boolean>> {
   const ultimaFila = await detectarUltimaFilaJugador();
   const csv = await fetchCsv(`A3:AW${ultimaFila}`, 1);
-
-  const parsed = Papa.parse<Record<string, string>>(csv, {
-    header: true,
-    skipEmptyLines: true,
-  });
-
-  const jugadores: JugadorPremios[] = [];
-  for (const row of parsed.data) {
-    const jugador = text(row["Jugador"]);
-    if (!jugador) continue;
-
-    jugadores.push({
-      jugador,
-      eurJornadas: euros(row["€ jornadas"]),
-      retoSieteSieteJornada: text(row["Reto 77 (jornada)"]),
-      eurRetoSieteSiete: euros(row["€ reto 77"]),
-      mejorPuntuacionJornada: text(row["Mejor punt. (jornada)"]),
-      eurMejorPuntuacion: euros(row["€ mejor punt."]),
-      puestoFinal: text(row["Puesto final"]),
-      eurPuestoFinal: euros(row["€ puesto final"]),
-      pagado: esSi(row["Pagado"]),
-      totalGanado: euros(row["TOTAL GANADO"]),
-      neto: euros(
-        row["Neto (total − 20 €)"] ?? row["Neto (total - 20 €)"]
-      ),
-    });
-  }
-
-  jugadores.sort((a, b) => b.totalGanado - a.totalGanado);
-
-  return { jugadores, actualizadoEn: new Date().toISOString() };
+  const { data } = Papa.parse<Record<string, string>>(csv, { header: true, skipEmptyLines: true });
+  return new Map(
+    data.flatMap((fila) => {
+      const nombre = (fila["Jugador"] ?? "").trim();
+      return nombre ? [[claveNombre(nombre), esSi(fila["Pagado"])] as const] : [];
+    })
+  );
 }

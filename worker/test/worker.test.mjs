@@ -29,6 +29,19 @@ function rutas(ruta) {
       { id: "T1", manager: "Ana", points: 40, position: 1 },
       { position: 2, team: { id: "T2", teamPoints: 35, manager: { id: "u2", managerName: "Beto" } } },
     ],
+    ...Object.fromEntries(
+      Array.from({ length: 17 }, (_, i) => [
+        `${C}/leagues/L1/standing/${i + 1}`,
+        [
+          { points: i === 0 ? 24 : 1, position: 1, team: { id: "T1" } },
+          { points: i === 1 ? 19 : 1, position: 2, team: { id: "T2" } },
+        ],
+      ])
+    ),
+    [`${C}/league/L1/market`]: [
+      { discr: "marketPlayerLeague", salePrice: 100, expirationDate: FUTURO, bid: { money: 777 }, playerMaster: { id: "10", marketValue: 100 } },
+      { discr: "marketPlayerTeam", salePrice: 95, sellerTeam: { manager: { managerName: "Beto" } }, playerMaster: { id: "11", nickname: "Otro", positionId: 2, marketValue: 80 } },
+    ],
     [`${C}/leagues/L1/teams/T1`]: {
       players: [
         { buyoutClause: 150, buyoutClauseLockedEndTime: FUTURO, playerMaster: { id: "10", marketValue: 100 } },
@@ -152,6 +165,39 @@ test("elige liga, renueva el token y publica los datos", async () => {
   assert.equal(d.jugadores[0].club, "FC Barcelona");
   assert.equal(d.jugadores[0].bloqueadaHasta, "2098-12-31T23:00:00.000Z");
   assert.equal(d.jugadores[1].blindadoHasta, "2099-02-01T00:00:00.000Z");
+});
+
+test("el mercado se ve sin clave, pero sin vendedores ni pujas propias", async () => {
+  const res = await fetch(`${base}/mercado`, { headers: { Origin: ORIGEN } });
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get("access-control-allow-origin"), ORIGEN);
+  const texto = await res.text();
+  assert.ok(!texto.includes("Beto") && !texto.includes("777") && !texto.includes("Los amigos"));
+  const { jugadores } = JSON.parse(texto);
+  assert.deepEqual(jugadores.map((j) => [j.nombre, j.precio, j.deManager]), [["Lamine", 100, false], ["Otro", 95, true]]);
+});
+
+test("los premios salen de las jornadas y no se releen todas cada vez", async () => {
+  const res = await fetch(`${base}/premios`, { headers: { Origin: ORIGEN } });
+  assert.equal(res.headers.get("access-control-allow-origin"), ORIGEN);
+  const p = await res.json();
+  assert.deepEqual(p.faltan, []);
+  assert.equal(p.cuadra, true);
+  assert.deepEqual(p.ganadores[0], { jornada: 1, puntos: 24, nombres: ["Ana"] });
+  assert.deepEqual(p.ganadores[1].nombres, ["Beto"]);
+  assert.deepEqual(p.equipos.map((e) => [e.nombre, e.total]), [["Ana", 42], ["Beto", 32]]);
+  const antes = falso.peticiones;
+  assert.equal((await admin("actualizar")).status, 200);
+  assert.ok(falso.peticiones - antes < 10);
+});
+
+test("si solo falla el mercado, lo demás se actualiza igual", async () => {
+  falso.romper = { ruta: `${C}/league/L1/market`, status: 500 };
+  assert.equal((await admin("actualizar")).status, 200);
+  assert.equal((await fetch(`${base}/mercado`)).status, 503);
+  assert.equal((await (await liga()).json()).jugadores.length, 2);
+  falso.romper = null;
+  assert.equal((await admin("actualizar")).status, 200);
 });
 
 test("otro origen no recibe permiso CORS", async () => {

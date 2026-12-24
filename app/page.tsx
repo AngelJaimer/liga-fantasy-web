@@ -1,66 +1,65 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { fetchLigaPremios, type JugadorPremios } from "@/lib/sheet";
+import Dato from "@/components/Dato";
+import { eur, fechaHora } from "@/lib/formato";
+import { LIGA_API_URL, cargarPremios, type PremiosVivos } from "@/lib/ligaViva";
+import { claveNombre, leerPagos } from "@/lib/sheet";
+import { REGLAS, type PremiosEquipo } from "@/worker/src/premios";
 
-function eur(n: number) {
-  return n.toLocaleString("es-ES", {
-    style: "currency",
-    currency: "EUR",
-    maximumFractionDigits: 0,
-  });
-}
+const js = (ns: number[]) => ns.map((n) => `J${n}`).join(", ");
 
-function DetalleJugador({ j }: { j: JugadorPremios }) {
+function TarjetaPremios({
+  e,
+  puesto,
+  pagado,
+  terminada,
+}: {
+  e: PremiosEquipo;
+  puesto: number;
+  /** undefined si no se sabe: el Sheet no carga o no tiene ese nombre. */
+  pagado: boolean | undefined;
+  terminada: boolean;
+}) {
   const items = [
-    j.eurJornadas > 0 && `${eur(j.eurJornadas)} en jornadas ganadas`,
-    j.retoSieteSieteJornada &&
-      `Reto 77 puntos en ${j.retoSieteSieteJornada} (${eur(j.eurRetoSieteSiete)})`,
-    j.mejorPuntuacionJornada &&
-      `Mejor puntuación de la liga en ${j.mejorPuntuacionJornada} (${eur(j.eurMejorPuntuacion)})`,
-    j.puestoFinal &&
-      `Puesto ${j.puestoFinal} final (${eur(j.eurPuestoFinal)})`,
-  ].filter(Boolean) as string[];
+    e.eurJornadas > 0 && `${eur(e.eurJornadas)} en jornadas ganadas (${js(e.jornadas)})`,
+    e.reto77 !== null && `Reto 77 puntos en J${e.reto77} (${eur(e.eurReto77)})`,
+    e.eurMejorPuntuacion > 0 &&
+      `Mejor puntuación de la liga en ${js(e.mejorPuntuacion)} (${eur(e.eurMejorPuntuacion)}${terminada ? "" : ", provisional"})`,
+    e.eurPuestoFinal > 0 && `Puesto ${e.puestoFinal} final (${eur(e.eurPuestoFinal)})`,
+  ].filter((t): t is string => !!t);
+  const neto = pagado === undefined ? null : e.total - (pagado ? REGLAS.entrada : 0);
 
-  if (items.length === 0) {
-    return <span className="text-neutral-500">Sin premios todavía</span>;
-  }
-  return (
-    <ul className="list-disc list-inside space-y-0.5 text-neutral-300">
-      {items.map((t) => (
-        <li key={t}>{t}</li>
-      ))}
-    </ul>
-  );
-}
-
-function TarjetaPremios({ j, puesto }: { j: JugadorPremios; puesto: number }) {
   return (
     <div className="rounded-lg border border-neutral-800 bg-neutral-900/40 p-4 space-y-2">
       <div className="flex items-start justify-between gap-2">
         <div className="flex items-baseline gap-2 min-w-0">
           <span className="text-neutral-600 text-sm shrink-0">{puesto}</span>
-          <span className="font-medium truncate">{j.jugador}</span>
+          <span className="font-medium truncate">{e.nombre}</span>
         </div>
-        <span
-          className={`text-xs shrink-0 ${j.pagado ? "text-emerald-400" : "text-neutral-500"}`}
-        >
-          {j.pagado ? "Pagado" : "Sin pagar"}
+        <span className={`text-xs shrink-0 ${pagado ? "text-emerald-400" : "text-neutral-500"}`}>
+          {pagado === undefined ? "Pago sin dato" : pagado ? "Pagado" : "Sin pagar"}
         </span>
       </div>
       <div className="text-sm">
-        <DetalleJugador j={j} />
+        {items.length === 0 ? (
+          <span className="text-neutral-500">Sin premios todavía</span>
+        ) : (
+          <ul className="list-disc list-inside space-y-0.5 text-neutral-300">
+            {items.map((t) => (
+              <li key={t}>{t}</li>
+            ))}
+          </ul>
+        )}
       </div>
-      <div className="flex items-center justify-between pt-1 border-t border-neutral-800/80">
-        <div>
-          <div className="text-[10px] uppercase text-neutral-500">Total ganado</div>
-          <div className="font-semibold">{eur(j.totalGanado)}</div>
-        </div>
+      <div className="flex items-center justify-between pt-1 border-t border-neutral-800/80 font-semibold">
+        <Dato titulo="Total ganado">{eur(e.total)}</Dato>
         <div className="text-right">
-          <div className="text-[10px] uppercase text-neutral-500">Neto</div>
-          <div className={`font-semibold ${j.neto < 0 ? "text-red-400" : "text-emerald-400"}`}>
-            {eur(j.neto)}
-          </div>
+          <Dato titulo="Neto">
+            <span className={neto === null ? "" : neto < 0 ? "text-red-400" : "text-emerald-400"}>
+              {eur(neto)}
+            </span>
+          </Dato>
         </div>
       </div>
     </div>
@@ -68,47 +67,84 @@ function TarjetaPremios({ j, puesto }: { j: JugadorPremios; puesto: number }) {
 }
 
 export default function PremiosPage() {
-  const [jugadores, setJugadores] = useState<JugadorPremios[] | null>(null);
+  const [premios, setPremios] = useState<PremiosVivos | null>(null);
+  const [pagos, setPagos] = useState<Map<string, boolean> | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [errorPagos, setErrorPagos] = useState(false);
 
   useEffect(() => {
-    fetchLigaPremios()
-      .then((data) => setJugadores(data.jugadores))
-      .catch((e) =>
-        setError(e instanceof Error ? e.message : "Error desconocido leyendo el Sheet")
-      );
+    leerPagos().then(setPagos, () => setErrorPagos(true));
+    if (!LIGA_API_URL) return;
+    cargarPremios().then(setPremios, (e) =>
+      setError(e instanceof Error ? e.message : "Error desconocido")
+    );
   }, []);
+
+  const avisos = [
+    premios && premios.faltan.length > 0 && `Falta el resultado de ${js(premios.faltan)}: los premios pueden cambiar.`,
+    premios && premios.faltan.length === 0 && !premios.cuadra &&
+      "Las jornadas no suman lo mismo que la clasificación general: conviene repasar los ganadores.",
+    errorPagos && "No se pudo leer en el Google Sheet quién ha pagado.",
+  ].filter((t): t is string => !!t);
 
   return (
     <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-bold">Premios acumulados</h1>
         <p className="text-neutral-400 text-sm mt-1">
-          Datos en vivo del Google Sheet de la liga — se actualiza solo cuando
-          alguien rellena una jornada, el reto de los 77 puntos, la mejor
-          puntuación o el puesto final.
+          Calculados con los resultados reales de cada jornada
+          {premios && `, leídos el ${fechaHora(Date.parse(premios.actualizadoEn))}`}. Del Google
+          Sheet solo sale quién ha pagado.
         </p>
       </div>
 
-      {error && (
-        <div className="rounded-lg border border-red-900 bg-red-950/40 p-4 text-red-300 text-sm">
-          No se pudo leer el Google Sheet: {error}
-          <br />
-          Comprueba que el Sheet sigue compartido como &ldquo;cualquiera con
-          el enlace&rdquo;.
-        </div>
+      {!LIGA_API_URL && (
+        <p className="rounded-lg border border-amber-900 bg-amber-950/30 p-4 text-amber-200 text-sm">
+          Falta conectar esta página con LaLiga Fantasy.
+        </p>
       )}
-
-      {!error && jugadores === null && (
+      {error && (
+        <p className="rounded-lg border border-red-900 bg-red-950/40 p-3 text-red-300 text-sm">
+          No se pudieron leer los premios: {error}
+        </p>
+      )}
+      {avisos.map((t) => (
+        <p key={t} className="rounded-lg border border-amber-900 bg-amber-950/30 p-3 text-amber-200 text-sm">
+          {t}
+        </p>
+      ))}
+      {LIGA_API_URL && !premios && !error && (
         <p className="text-neutral-500 text-sm">Cargando premios…</p>
       )}
 
-      {!error && jugadores !== null && (
-        <div className="space-y-3">
-          {jugadores.map((j, i) => (
-            <TarjetaPremios key={j.jugador} j={j} puesto={i + 1} />
-          ))}
-        </div>
+      {premios && (
+        <>
+          <div className="space-y-3">
+            {premios.equipos.map((e, i) => (
+              <TarjetaPremios
+                key={e.nombre}
+                e={e}
+                puesto={i + 1}
+                pagado={pagos?.get(claveNombre(e.nombre))}
+                terminada={premios.terminada}
+              />
+            ))}
+          </div>
+          <div>
+            <h2 className="font-semibold mb-2">Ganador de cada jornada</h2>
+            <table className="w-full text-sm">
+              <tbody>
+                {premios.ganadores.toReversed().map((g) => (
+                  <tr key={g.jornada} className="border-t border-neutral-800/60">
+                    <td className="py-1.5 pr-3 text-neutral-500">J{g.jornada}</td>
+                    <td className="break-words">{g.nombres.join(" y ")}</td>
+                    <td className="text-right tabular-nums">{g.puntos} pts</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
       )}
     </div>
   );

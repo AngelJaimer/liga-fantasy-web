@@ -1,23 +1,31 @@
 import { DurableObject } from "cloudflare:workers";
 import { PAGINA_ADMIN } from "./admin.ts";
+import { calcularPremios, type Premios } from "./premios.ts";
 import {
   ErrorLaLiga,
   RUTAS,
   canjearCodigo,
   crearLogin,
   extraerCodigo,
+  jornadasCerradas,
   leer,
   normalizarClasificacion,
+  normalizarJornada,
   normalizarLigas,
   normalizarMaestro,
+  normalizarMercado,
   normalizarPlantilla,
   normalizarSemana,
   renovar,
   type Bases,
   type DatosLiga,
+  type EnMercado,
   type FichaMaestra,
   type JugadorLiga,
   type LoginPendiente,
+  type MercadoPublico,
+  type PuntosJornada,
+  type Semana,
   type Sesion,
 } from "./laliga.ts";
 
@@ -39,6 +47,10 @@ const PAUSA_BLOQUEO = 6 * HORA;
 const PAUSA_ENTRE_PLANTILLAS = 300;
 const LARGO_MINIMO_CLAVE = 16;
 
+/** Una jornada cerrada aún puede cambiar (partidos aplazados, correcciones). */
+const RELEER_JORNADA = 24 * HORA;
+
+type JornadasGuardadas = Record<number, { leidaEn: number; filas: PuntosJornada[] }>;
 type LigaElegida = { id: string; nombre: string };
 type Resultado<T> = { ok: true; datos: T } | { ok: false; status: number; error: string };
 
@@ -118,7 +130,10 @@ export class Liga extends DurableObject<Env> {
     if (!ligas.ok) return ligas;
     const liga = ligas.datos.find((l) => l.id === id);
     if (!liga) return { ok: false, status: 400, error: "Esa liga no es de esta cuenta." };
-    if (this.kv.get<LigaElegida>("liga")?.id !== id) this.kv.delete("datos");
+    if (this.kv.get<LigaElegida>("liga")?.id !== id) {
+      this.kv.delete("datos");
+      this.kv.delete("jornadas");
+    }
     this.kv.put("liga", liga);
     return { ok: true, datos: null };
   }
@@ -148,6 +163,8 @@ export class Liga extends DurableObject<Env> {
       const plantilla = await this.leerConSesion(RUTAS.plantilla(liga.id, equipo.id));
       jugadores.push(...normalizarPlantilla(plantilla, equipo.id, maestro));
     }
+    const mercado = await this.leerMercado(liga.id, maestro);
+    const jornadas = semana ? await this.leerJornadas(liga.id, semana) : null;
     // Si han elegido otra liga (o desconectado) mientras tanto, esto ya no vale.
     if (this.kv.get<LigaElegida>("liga")?.id !== liga.id) return null;
     // Todo o nada: con una plantilla sin leer se conservan los datos anteriores.
@@ -157,10 +174,60 @@ export class Liga extends DurableObject<Env> {
       semana,
       equipos,
       jugadores,
+      mercado,
     };
     this.kv.put("datos", datos);
+    if (jornadas) this.kv.put("jornadas", jornadas);
     this.kv.delete("ultimoError");
     return null;
+  }
+
+  /** El mercado es un extra: si falla, no debe tumbar plantillas y cláusulas. */
+  private async leerMercado(
+    ligaId: string,
+    maestro: Record<string, FichaMaestra>
+  ): Promise<EnMercado[] | null> {
+    try {
+      return normalizarMercado(await this.leerConSesion(RUTAS.mercado(ligaId)), maestro);
+    } catch (e) {
+      // Un bloqueo o una sesión caducada sí tienen que parar todo.
+      if (e instanceof ErrorLaLiga && [403, 409, 429].includes(e.status)) throw e;
+      console.warn("No se pudo leer el mercado:", e instanceof Error ? e.message : e);
+      return null;
+    }
+  }
+
+  /** Lee la última jornada cerrada siempre, y las demás una vez al día. */
+  private async leerJornadas(ligaId: string, semana: Semana): Promise<JornadasGuardadas> {
+    const jornadas = { ...this.kv.get<JornadasGuardadas>("jornadas") };
+    const cerradas = jornadasCerradas(semana, Date.now());
+    for (let n = 1; n <= cerradas; n++) {
+      const previa = jornadas[n];
+      if (n < cerradas && previa && Date.now() - previa.leidaEn < RELEER_JORNADA) continue;
+      await scheduler.wait(PAUSA_ENTRE_PLANTILLAS);
+      try {
+        const filas = normalizarJornada(await this.leerConSesion(RUTAS.jornada(ligaId, n)));
+        if (filas) jornadas[n] = { leidaEn: Date.now(), filas };
+      } catch (e) {
+        if (e instanceof ErrorLaLiga && [403, 409, 429].includes(e.status)) throw e;
+        console.warn(`No se pudo leer la jornada ${n}:`, e instanceof Error ? e.message : e);
+      }
+    }
+    return jornadas;
+  }
+
+  premios(): (Premios & { actualizadoEn: string }) | null {
+    const datos = this.kv.get<DatosLiga>("datos");
+    const guardadas = this.kv.get<JornadasGuardadas>("jornadas");
+    if (!datos?.semana || !guardadas) return null;
+    const jornadas = Object.fromEntries(Object.entries(guardadas).map(([n, j]) => [n, j.filas]));
+    const cerradas = jornadasCerradas(datos.semana, Date.parse(datos.actualizadoEn));
+    return { actualizadoEn: datos.actualizadoEn, ...calcularPremios(datos.equipos, jornadas, cerradas) };
+  }
+
+  mercado(): MercadoPublico | null {
+    const datos = this.kv.get<DatosLiga>("datos");
+    return datos?.mercado ? { actualizadoEn: datos.actualizadoEn, jugadores: datos.mercado } : null;
   }
 
   private async maestro(): Promise<Record<string, FichaMaestra>> {
@@ -286,6 +353,22 @@ export default {
       const { datos, estado } = await liga.datos();
       if (!datos) return json({ error: "Todavía no hay datos de la liga." }, 503, cabeceras);
       return json({ ...datos, aviso: estado.ultimoError }, 200, cabeceras);
+    }
+
+    // Sin clave: lo ve todo el grupo y no lleva nombres de mánagers ni pujas.
+    if (pathname === "/mercado" && request.method === "GET") {
+      const cabeceras = cors(request, env);
+      const mercado = await liga.mercado();
+      if (!mercado) return json({ error: "Todavía no hay datos del mercado." }, 503, cabeceras);
+      return json(mercado, 200, { ...cabeceras, "Cache-Control": "public, max-age=60" });
+    }
+
+    // Sin clave: es lo mismo que ya enseña el Google Sheet compartido del grupo.
+    if (pathname === "/premios" && request.method === "GET") {
+      const cabeceras = cors(request, env);
+      const premios = await liga.premios();
+      if (!premios) return json({ error: "Todavía no hay resultados de las jornadas." }, 503, cabeceras);
+      return json(premios, 200, { ...cabeceras, "Cache-Control": "public, max-age=60" });
     }
 
     if (pathname === "/admin" && request.method === "GET") return PAGINA_ADMIN();
