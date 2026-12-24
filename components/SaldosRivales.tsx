@@ -1,6 +1,6 @@
 import type { DatosVivos } from "@/lib/ligaViva";
 import { eur, fechaHora } from "@/lib/formato";
-import { saldoProbable, type Desglose, type Partida } from "@/worker/src/saldos";
+import { saldoProbable, type Desglose, type Partida, type Saldos } from "@/worker/src/saldos";
 
 // El `|| 0` evita el «-0 M€».
 const millones = (n: number) =>
@@ -32,6 +32,37 @@ function Cuentas({ d, partida }: { d: Desglose; partida?: Partida | null }) {
           </div>
         ))}
       </dl>
+    </details>
+  );
+}
+
+/** ¿Empezó con más dinero quien recibió una plantilla floja? Se mira con el equipo propio. */
+function PruebaInicial({ prueba, nombres }: { prueba: NonNullable<Saldos["prueba"]>; nombres: Map<string, string> }) {
+  const { faltan, plantillas } = prueba;
+  if (plantillas.length === 0) return null;
+  const media = plantillas.reduce((n, p) => n + p.valor, 0) / plantillas.length;
+  return (
+    <details className="rounded-lg border border-neutral-800 p-3 text-sm text-neutral-400" open>
+      <summary className="cursor-pointer font-medium text-neutral-300">Prueba: plantillas iniciales</summary>
+      <p className="py-2">
+        LaLiga da dinero extra a quien empieza con una plantilla floja. Aún no se usa en los saldos.
+        {faltan && ` A tu cuenta le faltan por explicar entre ${millones(faltan[0])} y ${millones(faltan[1])}.`}
+      </p>
+      <dl className="grid grid-cols-[1fr_auto_auto] gap-x-4 gap-y-0.5 tabular-nums">
+        {[...plantillas].sort((a, b) => a.valor - b.valor).map((p) => (
+          <div key={p.equipoId} className="contents">
+            <dt>
+              {nombres.get(p.equipoId) ?? "—"} ({p.jugadores} jug.{p.sinValor > 0 && `, ${p.sinValor} sin valor`})
+            </dt>
+            <dd className="text-right">{millones(p.valor)}</dd>
+            <dd className="text-right">
+              {p.valor > media && "+"}
+              {millones(p.valor - media)}
+            </dd>
+          </div>
+        ))}
+      </dl>
+      <p className="pt-2 text-xs">Valor al entrar en la liga y diferencia con la media ({millones(media)}).</p>
     </details>
   );
 }
@@ -122,6 +153,7 @@ export default function SaldosRivales({ datos, miEquipo }: { datos: DatosVivos; 
         )}
         {control?.desglose && <Cuentas d={control.desglose} partida={control.partida} />}
       </div>
+      {saldos.prueba && <PruebaInicial prueba={saldos.prueba} nombres={nombres} />}
       {!miEquipo && (
         <p className="text-sm text-amber-300">Elige tu equipo en «Buscar robos» para ver quién puede pagar tus cláusulas.</p>
       )}

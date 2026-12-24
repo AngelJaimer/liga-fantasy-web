@@ -109,6 +109,20 @@ export type Saldos = {
   sinPartida?: { min: number; max: number } | null;
   /** Dónde cae el saldo real propio, sin partida: 0 es el máximo y 1 el suelo. */
   tendencia?: number | null;
+  /**
+   * Prueba, aún sin usar en los saldos: ¿explica la compensación por empezar con una
+   * plantilla floja el dinero propio que falta por explicar?
+   */
+  prueba?: { faltan: [number, number] | null; plantillas: PlantillaInicial[] } | null;
+};
+
+export type PlantillaInicial = {
+  equipoId: string;
+  jugadores: number;
+  /** Lo que valían el día que entró en la liga. */
+  valor: number;
+  /** Jugadores cuyo valor de aquel día no se conoce. */
+  sinValor: number;
 };
 
 type Fichado = { equipo: string; en: number; precio: number; deLaLiga: boolean; valor?: [number, number] };
@@ -146,13 +160,66 @@ export function medirTendencia({ control }: Saldos): number | null {
 export const saldoProbable = (e: { min: number; max: number; suelo: number }, tendencia: number) =>
   Math.max(e.min, e.max - tendencia * (e.max - e.suelo));
 
+/** Con qué empezó cada uno: los que vendió, o aún tiene, sin haberlos fichado antes. */
+export function plantillasIniciales(
+  movimientos: Movimiento[],
+  usuarios: Record<string, string>,
+  jugadores: { id: string; equipoId: string }[],
+  v: ValoresDiarios
+): PlantillaInicial[] {
+  const movs = [...movimientos].sort((a, b) => a.en - b.en);
+  const equipoDe = (u: string | null) => (u ? usuarios[u] : undefined);
+  const entrada = new Map(Object.values(usuarios).map((id) => [id, movs[0]?.en ?? 0]));
+  const iniciales = new Map(Object.values(usuarios).map((id) => [id, new Set<string>()]));
+  const dueno = new Map<string, string | undefined>();
+  const lotenia = (equipo: string | undefined, jugador: string) => {
+    if (equipo && dueno.get(jugador) !== equipo) iniciales.get(equipo)?.add(jugador);
+  };
+  for (const m of movs) {
+    const uno = equipoDe(m.usuario1);
+    if (m.tipo === ALTA && uno) entrada.set(uno, m.en);
+    if (!m.jugador) continue;
+    if (m.tipo === COMPRA) dueno.set(m.jugador, uno);
+    else if (m.tipo === VENTA) {
+      lotenia(uno, m.jugador);
+      dueno.delete(m.jugador);
+    } else if (m.tipo === TRASPASO) {
+      lotenia(equipoDe(m.usuario2), m.jugador);
+      dueno.set(m.jugador, uno);
+    }
+  }
+  for (const j of jugadores) lotenia(j.equipoId, j.id);
+  return [...iniciales].map(([equipoId, ids]) => {
+    const dia = diaDe(v, entrada.get(equipoId)!);
+    const valores = [...ids].map((id) => (v.valores[id]?.[dia] ?? 0) * 1000);
+    return {
+      equipoId,
+      jugadores: ids.size,
+      valor: valores.reduce((a, b) => a + b, 0),
+      sinValor: valores.filter((n) => n === 0).length,
+    };
+  });
+}
+
+/** Dinero propio que no explica la cuenta si toda venta dudosa fue una subida: sin y con diarias. */
+export function dineroQueFalta({ control }: Saldos): [number, number] | null {
+  if (!control || control.partida) return null;
+  const d = control.desglose;
+  const cuenta =
+    INICIAL + d.premios + d.otrosPremios + d.ventas + d.vendidoAManagers - d.compras - d.compradoAManagers - d.subidas[1];
+  return [control.real - cuenta - d.diarias, control.real - cuenta];
+}
+
+const enMadrid = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Madrid" });
+/** Posición de ese día en las series de `v`. */
+const diaDe = (v: ValoresDiarios, en: number) =>
+  Math.round((Date.parse(enMadrid.format(en)) - Date.parse(v.desde)) / DIA_MS);
+
 /** Añade el valor de aquel día a los fichajes que aún no lo tienen. */
 export function ponerValores(movimientos: Movimiento[], v: ValoresDiarios): Movimiento[] {
-  const inicio = Date.parse(v.desde);
-  const enMadrid = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Madrid" });
   return movimientos.map((m) => {
     if (m.valor || !m.jugador || ![COMPRA, TRASPASO].includes(m.tipo)) return m;
-    const n = Math.round((Date.parse(enMadrid.format(m.en)) - inicio) / DIA_MS);
+    const n = diaDe(v, m.en);
     const serie = v.valores[m.jugador];
     if (!serie?.[n]) return m;
     // El valor cambia una vez al día y no se sabe si el fichaje fue antes o después.

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { detectarSubidas, estimarSaldos, medirTendencia, ponerClausulas, ponerValores, saldoProbable, type Movimiento } from "../worker/src/saldos.ts";
+import { detectarSubidas, dineroQueFalta, estimarSaldos, medirTendencia, plantillasIniciales, ponerClausulas, ponerValores, saldoProbable, type Movimiento } from "../worker/src/saldos.ts";
 
 const T0 = Date.parse("2026-08-01T00:00:00Z");
 const DIA = 86_400_000;
@@ -127,6 +127,29 @@ test("los premios por puntos y los del once ideal se cuentan aparte", () => {
   const { premios, otrosPremios } = r.equipos[0].desglose;
   assert.deepEqual([premios, otrosPremios, de(r, "A")[0]], [4 * M, 2 * M, 106]);
   assert.deepEqual(r.sinContar, [40]); // un tipo nuevo no se cuela en silencio
+});
+
+test("la plantilla inicial son los que salieron, o siguen, sin haber sido fichados", () => {
+  const movs = [
+    mov(9, 0, "ua", 0), mov(9, 2, "ub", 0),
+    mov(33, 3, "ua", M, "x"), // inicial de A, vendido
+    mov(31, 4, "ub", M, "x"), mov(33, 5, "ub", M, "x"), // B lo fichó: no es suyo de inicio
+    mov(1, 20, "ua", M, "y", "ub"), mov(33, 22, "ua", M, "y"), // inicial de B, robado por A
+  ];
+  const jugadores = [{ id: "z", equipoId: "A" }, { id: "w", equipoId: "B" }];
+  const v = { desde: "2026-08-01", valores: { x: [5000, 9, 9], z: [7000, 9, 9], y: [9, 9, 3000] } };
+  assert.deepEqual(plantillasIniciales(movs, { ua: "A", ub: "B" }, jugadores, v), [
+    { equipoId: "A", jugadores: 2, valor: 12 * M, sinValor: 0 },
+    { equipoId: "B", jugadores: 2, valor: 3 * M, sinValor: 1 }, // con el valor del día que entró
+  ]);
+});
+
+test("el dinero que falta se mide suponiendo que toda venta dudosa fue una subida", () => {
+  const movs = [mov(31, 1, "ua", 30 * M, "p"), mov(1, 20, "ub", 40_000_100, "p", "ua")]; // 105 M, y 4 de diarias
+  const r = estimar(movs, { propio: { equipoId: "A", saldo: 125 * M } });
+  assert.deepEqual(dineroQueFalta(r)!.map((x) => Math.round(x / M)), [16, 20]);
+  const partidas = { A: { saldo: M, en: T0 } };
+  assert.equal(dineroQueFalta(estimar(movs, { propio: { equipoId: "A", saldo: M }, partidas })), null);
 });
 
 test("un traspaso antes de 14 días o por debajo de la cláusula no es una cláusula", () => {

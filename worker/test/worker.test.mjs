@@ -236,6 +236,9 @@ test("el tablón se baja a trozos, y con él completo salen los saldos", async (
   assert.deepEqual(s.equipos.map((e) => [e.equipoId, e.min, e.max]), [["T1", 107e6, 108.1e6]]);
   assert.deepEqual([s.equipos[0].desglose.premios, s.equipos[0].desglose.compras], [8e6, 3e6]);
   assert.equal(s.control.real, 5000);
+  // T1 fichó y vendió al 50: de inicio solo tenía al 10; T2, al 11.
+  assert.deepEqual(s.prueba.plantillas.map((p) => [p.equipoId, p.jugadores, p.valor]), [["T1", 1, 1000], ["T2", 1, 0]]);
+  assert.equal(s.prueba.faltan.length, 2);
 
   // Página nueva entera y fallo en la siguiente: queda un hueco y no se estima.
   tablon = [[evento("n", 6, 0.1, { user1Id: "u1", amount: 5_000_000 })], ...tablon];
