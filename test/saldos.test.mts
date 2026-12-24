@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { detectarSubidas, dineroQueFalta, estimarSaldos, medirTendencia, plantillasIniciales, ponerClausulas, ponerValores, saldoProbable, type Movimiento } from "../worker/src/saldos.ts";
+import { detectarSubidas, estimarSaldos, medirTendencia, ponerClausulas, ponerValores, probarDesbloqueo, saldoProbable, type Movimiento } from "../worker/src/saldos.ts";
 
 const T0 = Date.parse("2026-08-01T00:00:00Z");
 const DIA = 86_400_000;
@@ -129,29 +129,6 @@ test("los premios por puntos y los del once ideal se cuentan aparte", () => {
   assert.deepEqual(r.sinContar, [40]); // un tipo nuevo no se cuela en silencio
 });
 
-test("la plantilla inicial son los que salieron, o siguen, sin haber sido fichados", () => {
-  const movs = [
-    mov(9, 0, "ua", 0), mov(9, 2, "ub", 0),
-    mov(33, 3, "ua", M, "x"), // inicial de A, vendido
-    mov(31, 4, "ub", M, "x"), mov(33, 5, "ub", M, "x"), // B lo fichó: no es suyo de inicio
-    mov(1, 20, "ua", M, "y", "ub"), mov(33, 22, "ua", M, "y"), // inicial de B, robado por A
-  ];
-  const jugadores = [{ id: "z", equipoId: "A" }, { id: "w", equipoId: "B" }];
-  const v = { desde: "2026-08-01", valores: { x: [5000, 9, 9], z: [7000, 9, 9], y: [9, 9, 3000] } };
-  assert.deepEqual(plantillasIniciales(movs, { ua: "A", ub: "B" }, jugadores, v), [
-    { equipoId: "A", jugadores: 2, valor: 12 * M, sinValor: 0 },
-    { equipoId: "B", jugadores: 2, valor: 3 * M, sinValor: 1 }, // con el valor del día que entró
-  ]);
-});
-
-test("el dinero que falta se mide suponiendo que toda venta dudosa fue una subida", () => {
-  const movs = [mov(31, 1, "ua", 30 * M, "p"), mov(1, 20, "ub", 40_000_100, "p", "ua")]; // 105 M, y 4 de diarias
-  const r = estimar(movs, { propio: { equipoId: "A", saldo: 125 * M } });
-  assert.deepEqual(dineroQueFalta(r)!.map((x) => Math.round(x / M)), [16, 20]);
-  const partidas = { A: { saldo: M, en: T0 } };
-  assert.equal(dineroQueFalta(estimar(movs, { propio: { equipoId: "A", saldo: M }, partidas })), null);
-});
-
 test("un traspaso antes de 14 días o por debajo de la cláusula no es una cláusula", () => {
   const r = estimar([mov(31, 1, "ub", 30 * M, "p"), mov(1, 5, "ua", 40 * M, "p", "ub"), mov(1, 30, "ub", 20 * M, "p", "ua")]);
   assert.deepEqual(r.clausulas, { pagadas: 0, acertadas: 0 });
@@ -168,6 +145,33 @@ test("la tendencia dice dónde cae el saldo real propio dentro del rango", () =>
   assert.equal(con(101 * M), 0.75);
   assert.equal(con(200 * M), null);
   assert.equal(medirTendencia(estimar([])), null);
+});
+
+test("una venta dudosa solo es subida si valía más que su cláusula al desbloquearse", () => {
+  const serie = (libre: number) => ({ desde: "2026-08-01", valores: { p: Array.from({ length: 30 }, (_, i) => (i < 14 ? 30_000 : libre)) } });
+  const con = (libre: number, saldo: number) => {
+    // Fichado por 30 M el día 1, libre el 15, vendido por algo más de 50 el 20.
+    const movs = ponerValores([mov(31, 1, "ua", 30 * M, "p"), mov(1, 20, "ub", 50_000_100, "p", "ua")], serie(libre));
+    return estimar(movs, { propio: { equipoId: "A", saldo } });
+  };
+  const sube = con(45_000, 112 * M);
+  const oferta = con(25_000, 122 * M);
+  assert.deepEqual([sube.dudosas, oferta.dudosas], [{ subida: 1, oferta: 0, sinDato: 0 }, { subida: 0, oferta: 1, sinDato: 0 }]);
+  // 100 − 30 + 50, más la mitad de las diarias; menos 10 de subida solo si había motivo.
+  assert.deepEqual([sube, oferta].map((r) => Math.round(r.control!.desbloqueo! / M)), [112, 122]);
+  assert.deepEqual([sube.control!.min, sube.control!.max], [oferta.control!.min, oferta.control!.max]); // el rango no cambia
+  assert.equal(probarDesbloqueo(oferta)!.sirve, true);
+  assert.equal(probarDesbloqueo(sube)!.sirve, false); // acierta, pero no más que contarlas todas
+  assert.equal(probarDesbloqueo(con(25_000, 90 * M))!.sirve, false);
+  assert.equal(probarDesbloqueo(estimar([])), null);
+});
+
+test("el valor al desbloquearse se añade aunque ya se supiera el del fichaje", () => {
+  const v = { desde: "2026-08-01", valores: { p: [1, 2, 3, ...Array(12).fill(5), 7, 6] } };
+  const m = { ...mov(31, 1, "ua", M, "p"), valor: [9, 9] as [number, number] };
+  const [r] = ponerValores([m], v);
+  assert.deepEqual([r.valor, r.valorLibre], [[9, 9], 7000]);
+  assert.equal(ponerValores([mov(31, 8, "ua", M, "p")], v)[0].valorLibre, undefined); // aún no ha llegado
 });
 
 test("sin el historial completo no se estima", () => {
