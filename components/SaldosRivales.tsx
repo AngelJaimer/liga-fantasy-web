@@ -1,6 +1,6 @@
 import type { DatosVivos } from "@/lib/ligaViva";
 import { eur, fechaHora } from "@/lib/formato";
-import { saldoProbable, type Desglose, type Partida, type Saldos } from "@/worker/src/saldos";
+import { saldoProbable, type Desglose, type Partida } from "@/worker/src/saldos";
 
 // El `|| 0` evita el «-0 M€».
 const millones = (n: number) =>
@@ -32,37 +32,6 @@ function Cuentas({ d, partida }: { d: Desglose; partida?: Partida | null }) {
           </div>
         ))}
       </dl>
-    </details>
-  );
-}
-
-/** ¿Empezó con más dinero quien recibió una plantilla floja? Se mira con el equipo propio. */
-function PruebaInicial({ prueba, nombres }: { prueba: NonNullable<Saldos["prueba"]>; nombres: Map<string, string> }) {
-  const { faltan, plantillas } = prueba;
-  if (plantillas.length === 0) return null;
-  const media = plantillas.reduce((n, p) => n + p.valor, 0) / plantillas.length;
-  return (
-    <details className="rounded-lg border border-neutral-800 p-3 text-sm text-neutral-400" open>
-      <summary className="cursor-pointer font-medium text-neutral-300">Prueba: plantillas iniciales</summary>
-      <p className="py-2">
-        LaLiga da dinero extra a quien empieza con una plantilla floja. Aún no se usa en los saldos.
-        {faltan && ` A tu cuenta le faltan por explicar entre ${millones(faltan[0])} y ${millones(faltan[1])}.`}
-      </p>
-      <dl className="grid grid-cols-[1fr_auto_auto] gap-x-4 gap-y-0.5 tabular-nums">
-        {[...plantillas].sort((a, b) => a.valor - b.valor).map((p) => (
-          <div key={p.equipoId} className="contents">
-            <dt>
-              {nombres.get(p.equipoId) ?? "—"} ({p.jugadores} jug.{p.sinValor > 0 && `, ${p.sinValor} sin valor`})
-            </dt>
-            <dd className="text-right">{millones(p.valor)}</dd>
-            <dd className="text-right">
-              {p.valor > media && "+"}
-              {millones(p.valor - media)}
-            </dd>
-          </div>
-        ))}
-      </dl>
-      <p className="pt-2 text-xs">Valor al entrar en la liga y diferencia con la media ({millones(media)}).</p>
     </details>
   );
 }
@@ -99,6 +68,16 @@ export default function SaldosRivales({ datos, miEquipo }: { datos: DatosVivos; 
     .sort((a, b) => b.clausula! - a.clausula!);
   const rivales = saldos.equipos.filter((e) => e.equipoId !== miEquipo).sort((a, b) => b.max - a.max);
   const { control, clausulas } = saldos;
+  const prueba = saldos.pruebaDesbloqueo;
+  const probable = (r: (typeof rivales)[number]) => {
+    if (prueba?.sirve && r.desbloqueo !== undefined) {
+      const cifra = Math.min(r.max, Math.max(r.min, r.desbloqueo));
+      return `Lo más probable, unos ${millones(cifra)}, por lo que valían sus jugadores al desbloquearse. `;
+    }
+    return saldos.tendencia != null && r.suelo !== undefined
+      ? `Lo más probable, unos ${millones(saldoProbable(r, saldos.tendencia))}, si sube cláusulas como tú. `
+      : "";
+  };
   const ancho = control ? control.max - control.min : 0;
   const dentro = control && control.real >= control.min && control.real <= control.max;
 
@@ -146,6 +125,20 @@ export default function SaldosRivales({ datos, miEquipo }: { datos: DatosVivos; 
             {millones(saldos.sinPartida.max)}.
           </p>
         )}
+        {prueba && control && (
+          <p>
+            Por el valor al desbloquearse saldrías con {millones(prueba.estimado)}; si toda venta dudosa fuera una
+            subida, con {millones(prueba.contandoTodas)}. Tienes {millones(control.real)}:{" "}
+            {prueba.sirve ? (
+              <span className="text-emerald-400">se usa con los rivales</span>
+            ) : (
+              <span className="text-amber-300">no acierta bastante, así que no se usa con los rivales</span>
+            )}
+            .
+            {saldos.dudosas &&
+              ` Ventas dudosas en la liga: ${saldos.dudosas.subida} parecen subidas, ${saldos.dudosas.oferta} ofertas y ${saldos.dudosas.sinDato} no se sabe.`}
+          </p>
+        )}
         {!!saldos.sinContar?.length && (
           <p className="text-amber-300">
             Hay movimientos de dinero que no se están contando (tipos {saldos.sinContar.join(", ")}).
@@ -153,7 +146,6 @@ export default function SaldosRivales({ datos, miEquipo }: { datos: DatosVivos; 
         )}
         {control?.desglose && <Cuentas d={control.desglose} partida={control.partida} />}
       </div>
-      {saldos.prueba && <PruebaInicial prueba={saldos.prueba} nombres={nombres} />}
       {!miEquipo && (
         <p className="text-sm text-amber-300">Elige tu equipo en «Buscar robos» para ver quién puede pagar tus cláusulas.</p>
       )}
@@ -171,8 +163,7 @@ export default function SaldosRivales({ datos, miEquipo }: { datos: DatosVivos; 
             ) : (
               r.max - r.min > RANGO_FIABLE && (
                 <p className="text-xs text-amber-300">
-                  {saldos.tendencia != null && r.suelo !== undefined &&
-                    `Lo más probable, unos ${millones(saldoProbable(r, saldos.tendencia))}, si sube cláusulas como tú. `}
+                  {probable(r)}
                   Muy aproximado: falta un saldo real de partida.
                 </p>
               )
