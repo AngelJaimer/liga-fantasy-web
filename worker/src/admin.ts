@@ -26,10 +26,14 @@ button.sec{background:#333}a{color:#34d399}#msg{min-height:1.5rem;color:#fcd34d}
 <li>Al acabar, la página se queda en blanco: es lo normal. En Network, la última fila sale como <b>(canceled)</b> y empieza por <code>?state=</code>. Botón derecho, <b>Copy</b>, <b>Copy link address</b>.</li>
 <li>Pégala aquí (caduca en 15 minutos): <textarea id="direccion" rows="3" aria-label="Dirección final"></textarea></li></ol>
 <button id="terminar">Conectar</button></div></section>
-<section><h2>2. Elegir liga</h2><button id="ligas" class="sec">Ver mis ligas</button>
-<div id="elegir" hidden><select id="lista" aria-label="Liga"></select><button id="usar">Usar esta liga</button></div></section>
+<section><h2>2. Ligas</h2>
+<p>Puedes seguir hasta 5. La primera es la principal: su mercado y sus premios se ven en la web sin clave de lectura. Los de las demás, no.</p>
+<ul id="seguidas"></ul>
+<button id="ligas" class="sec">Añadir una liga</button>
+<div id="elegir" hidden><select id="lista" aria-label="Liga"></select><button id="usar">Seguir esta liga</button></div></section>
 <section><h2>3. Saldo real de un rival (opcional)</h2>
 <p>Si un rival te dice cuánto dinero tiene ahora mismo, apúntalo y a partir de hoy su saldo se seguirá casi exacto. En la app es la primera de las tres cifras de abajo, sin restar pujas. Lo verá quien tenga la clave de lectura.</p>
+<select id="ligarival" aria-label="Liga del rival"></select>
 <button id="rivales" class="sec">Ver rivales</button>
 <div id="apuntar" hidden><select id="rival" aria-label="Rival"></select>
 <input id="saldo" inputmode="text" autocomplete="off" placeholder="164.250.300" aria-label="Saldo en euros">
@@ -42,7 +46,7 @@ button.sec{background:#333}a{color:#34d399}#msg{min-height:1.5rem;color:#fcd34d}
 <button id="avisos">Activar avisos</button><button id="sinavisos" class="sec">Quitar avisos</button></section>
 </div>
 <script>
-const $=id=>document.getElementById(id);let clave="";
+let seguidas=[];const $=id=>document.getElementById(id);let clave="";
 const decir=t=>{$("msg").textContent=t};
 async function api(ruta,cuerpo){
   const r=await fetch("/admin/"+ruta,{method:"POST",headers:{Authorization:"Bearer "+clave,"Content-Type":"application/json"},body:JSON.stringify(cuerpo||{})});
@@ -50,28 +54,40 @@ async function api(ruta,cuerpo){
 const cuando=t=>t?new Date(t).toLocaleString("es-ES"):"nunca";
 async function pintar(){const e=await api("estado");$("estado").textContent=
   (e.conectado?"Cuenta conectada":e.loginCaducado?"La sesión caducó: vuelve a entrar":"Sin conectar")+
-  " · Liga: "+(e.liga?e.liga.nombre:"sin elegir")+" · Últimos datos: "+cuando(e.ultimaActualizacion)+
+  (e.ligas.length?"":" · Liga: sin elegir")+
   (e.enPausaHasta?" · En pausa hasta "+cuando(e.enPausaHasta):"")+(e.ultimoError?" · Último error: "+e.ultimoError:"")+
-  " · Avisos: "+(e.avisos?"activados para "+e.avisos:"sin activar")+(e.ultimoFalloAviso?" · Fallo al avisar: "+e.ultimoFalloAviso:"")}
+  " · Avisos: "+(e.avisos?"activados para "+e.avisos:"sin activar")+(e.ultimoFalloAviso?" · Fallo al avisar: "+e.ultimoFalloAviso:"");
+  seguidas=e.ligas;const antes=$("ligarival").value;
+  $("ligarival").replaceChildren(...seguidas.map(l=>new Option(l.nombre,l.id)));$("ligarival").hidden=seguidas.length<2;
+  if(seguidas.some(l=>l.id===antes))$("ligarival").value=antes;
+  $("seguidas").replaceChildren(...seguidas.map((l,i)=>{const li=document.createElement("li");
+    li.append(l.nombre+(i?"":" (principal)")+" · datos: "+cuando(l.ultimaActualizacion)+(l.ultimoError?" · error: "+l.ultimoError:"")+" ");
+    if(i||seguidas.length===1){const b=document.createElement("button");b.className="sec";b.textContent="Quitar";
+      b.onclick=async()=>{if(!confirm("¿Dejar de seguir "+l.nombre+" y borrar sus datos guardados?"))return;b.disabled=true;
+        try{await api("liga/quitar",{id:l.id});decir("Liga quitada.")}catch(e){decir(e.message)}pintar().catch(()=>{})};li.append(b)}
+    return li}))}
+async function actualizarTodas(){const fallos=[];for(const l of seguidas){try{await api("actualizar",{liga:l.id})}catch(e){fallos.push(l.nombre+": "+e.message)}}
+  if(!seguidas.length)throw new Error("Falta elegir una liga.");if(fallos.length)throw new Error(fallos.join(" · "))}
 const accion=(id,fn)=>$(id).addEventListener("click",async()=>{$(id).disabled=true;decir("Un momento…");
   try{decir(await fn()||"")}catch(e){decir(e.message)}finally{$(id).disabled=false;pintar().catch(()=>{})}});
 $("f").addEventListener("submit",async ev=>{ev.preventDefault();clave=$("clave").value;
   try{await pintar();$("entrar").hidden=true;$("panel").hidden=false;decir("")}catch(e){decir(e.message)}});
 accion("iniciar",async()=>{$("url").value=(await api("login/iniciar")).url;$("pasos").hidden=false});
-async function verLigas(){const l=await api("ligas");$("lista").replaceChildren(...l.map(x=>new Option(x.nombre,x.id)));$("elegir").hidden=false;return l.length?"Elige tu liga.":"Esta cuenta no tiene ligas."}
+async function verLigas(){const l=(await api("ligas")).filter(x=>!seguidas.some(s=>s.id===x.id));$("lista").replaceChildren(...l.map(x=>new Option(x.nombre,x.id)));$("elegir").hidden=!l.length;return l.length?"Elige la liga.":seguidas.length?"Ya sigues todas tus ligas.":"Esta cuenta no tiene ligas."}
 accion("terminar",async()=>{await api("login/terminar",{direccion:$("direccion").value});$("direccion").value="";$("pasos").hidden=true;return verLigas()});
 accion("ligas",verLigas);
-accion("usar",async()=>{await api("liga",{id:$("lista").value});await api("actualizar");return "Listo: datos de la liga descargados."});
-accion("actualizar",async()=>{await api("actualizar");return "Datos actualizados."});
-async function verRivales(){const antes=$("rival").value;const l=await api("rivales");
+accion("usar",async()=>{const id=$("lista").value;await api("liga",{id});$("elegir").hidden=true;await api("actualizar",{liga:id});return "Listo: datos de la liga descargados."});
+accion("actualizar",async()=>{await actualizarTodas();return "Datos actualizados."});
+async function verRivales(){const antes=$("rival").value;const l=await api("rivales",{liga:$("ligarival").value});
   $("rival").replaceChildren(...l.map(r=>new Option(r.nombre+(r.partida?" · "+r.partida.saldo.toLocaleString("es-ES")+" € el "+cuando(r.partida.en):""),r.id)));
   if(antes)$("rival").value=antes;$("apuntar").hidden=false;return l.length?"Elige un rival.":"Primero actualiza los datos."}
 accion("rivales",verRivales);
+$("ligarival").addEventListener("change",()=>{$("apuntar").hidden=true});
 // Se actualiza antes para que las subidas de cláusula ya hechas no se cuenten después.
 accion("guardar",async()=>{if(!$("saldo").value.trim())throw new Error("Falta el saldo.");
-  await api("actualizar");await api("saldo",{id:$("rival").value,saldo:$("saldo").value});
-  $("saldo").value="";await verRivales();await api("actualizar");return "Guardado. Comprueba la cifra en la lista."});
-accion("olvidar",async()=>{await api("saldo",{id:$("rival").value,saldo:""});await verRivales();await api("actualizar");return "Borrado."});
+  const liga=$("ligarival").value;await api("actualizar",{liga});await api("saldo",{liga,id:$("rival").value,saldo:$("saldo").value});
+  $("saldo").value="";await verRivales();await api("actualizar",{liga});return "Guardado. Comprueba la cifra en la lista."});
+accion("olvidar",async()=>{const liga=$("ligarival").value;await api("saldo",{liga,id:$("rival").value,saldo:""});await verRivales();await api("actualizar",{liga});return "Borrado."});
 accion("avisos",async()=>{if(!$("token").value.trim())throw new Error("Falta el token.");
   const a=await api("avisos",{token:$("token").value});$("token").value="";return "Avisos activados para "+a.nombre+". Mira Telegram: tiene que haberte llegado un mensaje."});
 accion("sinavisos",async()=>{await api("avisos",{token:""});return "Avisos quitados."});

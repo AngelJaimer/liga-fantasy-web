@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import Campo, { CONTROL } from "@/components/Campo";
 import Dato from "@/components/Dato";
+import PerfilesRivales from "@/components/PerfilesRivales";
 import EstadoLiga from "@/components/EstadoLiga";
 import { ESTADOS, eur, fechaHora } from "@/lib/formato";
 import { analizar, type Consejo, type Contexto, type Partidos } from "@/lib/inteligencia";
@@ -95,6 +96,7 @@ export default function InteligenciaPage() {
   const liga = useLiga();
   const { datos, proy, sinProyecciones, ahora, miEquipo } = liga;
   const [partidos, setPartidos] = useState<Partidos | null>(null);
+  const [pestana, setPestana] = useState<"hacer" | "rivales">("hacer");
   const [sinPartidos, setSinPartidos] = useState(false);
 
   useEffect(() => {
@@ -138,6 +140,23 @@ export default function InteligenciaPage() {
       <EstadoLiga liga={liga} />
 
       {datos && (
+        <div className="flex gap-2">
+          {([["hacer", "Qué hacer"], ["rivales", "Rivales"]] as const).map(([id, nombre]) => (
+            <button
+              key={id}
+              type="button"
+              aria-pressed={pestana === id}
+              onClick={() => setPestana(id)}
+              className={`rounded-md px-3 py-2 text-sm ${
+                pestana === id ? "bg-emerald-600 text-white font-semibold" : "bg-neutral-900 text-neutral-300"
+              }`}
+            >
+              {nombre}
+            </button>
+          ))}
+        </div>
+      )}
+      {datos && (
         <div className="grid grid-cols-2 gap-3 rounded-lg border border-neutral-800 p-3">
           <Campo titulo="Mi equipo">
             <select className={CONTROL} value={miEquipo} onChange={(e) => liga.elegirEquipo(e.target.value)}>
@@ -152,13 +171,16 @@ export default function InteligenciaPage() {
           </Dato>
         </div>
       )}
-      {avisos.map((t) => (
+      {pestana === "hacer" && avisos.map((t) => (
         <p key={t} className="rounded-lg border border-amber-900 bg-amber-950/30 p-3 text-amber-200 text-sm">
           {t}
         </p>
       ))}
 
-      {ideas && (
+      {pestana === "rivales" && datos && liga.clave && (
+        <PerfilesRivales datos={datos} clave={liga.clave} ligaId={liga.ligaId ?? ""} partidos={partidos} miEquipo={miEquipo} ahora={ahora} />
+      )}
+      {pestana === "hacer" && ideas && (
         <>
           <Seccion
             titulo="Sube estas cláusulas"

@@ -2,6 +2,7 @@
 
 import { useState, type FormEvent } from "react";
 import Campo, { CONTROL } from "@/components/Campo";
+import SelectorLiga from "@/components/SelectorLiga";
 import { LIGA_API_URL } from "@/lib/ligaViva";
 import type { useLiga } from "@/lib/useLiga";
 
@@ -48,6 +49,7 @@ export default function EstadoLiga({ liga }: { liga: ReturnType<typeof useLiga> 
   if (!clave) return <PedirClave error={error} onClave={guardarClave} />;
   return (
     <>
+      <SelectorLiga ligas={liga.ligas} ligaId={liga.ligaId} onElegir={liga.elegirLiga} />
       {error && (
         <p className="rounded-lg border border-red-900 bg-red-950/40 p-3 text-red-300 text-sm">
           No se pudieron leer los datos: {error}

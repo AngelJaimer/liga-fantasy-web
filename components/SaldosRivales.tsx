@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { DatosVivos } from "@/lib/ligaViva";
 import { eur, fechaHora } from "@/lib/formato";
+import { abreEn, textoRestante, ventanaCerradaHasta } from "@/lib/robos";
 import { saldoConFrecuencia, saldoProbable, type Desglose, type Habitos, type Partida, type SaldoRival } from "@/worker/src/saldos";
 
 // El `|| 0` evita el «-0 M€».
@@ -78,7 +79,7 @@ function Lista({ titulo, color, nombres }: { titulo: string; color: string; nomb
   );
 }
 
-export default function SaldosRivales({ datos, miEquipo }: { datos: DatosVivos; miEquipo: string }) {
+export default function SaldosRivales({ datos, miEquipo, ahora }: { datos: DatosVivos; miEquipo: string; ahora: number }) {
   const { saldos } = datos;
   const [guardado, setModelo] = useState(() => leerGuardado<Modelo>(CLAVE_MODELO));
   const [criterios, setCriterios] = useState(() => leerGuardado<Record<string, number>>(CLAVE_CRITERIOS) ?? {});
@@ -101,8 +102,10 @@ export default function SaldosRivales({ datos, miEquipo }: { datos: DatosVivos; 
     );
   }
   const nombres = new Map(datos.equipos.map((e) => [e.id, e.nombre]));
+  const cerrada = ventanaCerradaHasta(datos.semana, ahora);
+  // Solo los que se pueden llevar ahora mismo: sin bloqueo, sin blindaje y con el plazo abierto.
   const mios = datos.jugadores
-    .filter((j) => j.equipoId === miEquipo && j.clausula)
+    .filter((j) => j.equipoId === miEquipo && j.clausula && !cerrada && abreEn(j, ahora) === 0)
     .sort((a, b) => b.clausula! - a.clausula!);
   const rivales = saldos.equipos.filter((e) => e.equipoId !== miEquipo).sort((a, b) => b.max - a.max);
   const { control, clausulas } = saldos;
@@ -200,7 +203,14 @@ export default function SaldosRivales({ datos, miEquipo }: { datos: DatosVivos; 
         )}
       </div>
       {!miEquipo && (
-        <p className="text-sm text-amber-300">Elige tu equipo en «Buscar robos» para ver quién puede pagar tus cláusulas.</p>
+        <p className="text-sm text-amber-300">Elige tu equipo en «Buscar robos» para ver quién puede robarte jugadores.</p>
+      )}
+      {miEquipo && mios.length === 0 && (
+        <p className="text-sm text-emerald-400">
+          {cerrada
+            ? `Ahora nadie puede robarte: no se pagan cláusulas hasta que empiece la jornada, en ${textoRestante(cerrada - ahora)}.`
+            : "Ahora nadie puede robarte: no tienes a ningún jugador con la cláusula abierta."}
+        </p>
       )}
       <ul className="space-y-3">
         {rivales.map((r) => (
@@ -240,7 +250,7 @@ export default function SaldosRivales({ datos, miEquipo }: { datos: DatosVivos; 
             {miEquipo && (
               <>
                 <Lista
-                  titulo="Puede pagarte"
+                  titulo="Puede robarte"
                   color="text-red-400"
                   nombres={mios.filter((j) => j.clausula! <= r.min).map((j) => `${j.nombre} (${millones(j.clausula!)})`)}
                 />
@@ -253,7 +263,7 @@ export default function SaldosRivales({ datos, miEquipo }: { datos: DatosVivos; 
                 />
                 {mios.length > 0 && mios.at(-1)!.clausula! > r.max && (
                   <p className="text-sm text-neutral-500">
-                    No parece que le llegue para nadie: tu cláusula más barata es de {eur(mios.at(-1)!.clausula)}.
+                    No parece que le llegue para nadie: tu cláusula abierta más barata es de {eur(mios.at(-1)!.clausula)}.
                   </p>
                 )}
               </>

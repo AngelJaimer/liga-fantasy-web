@@ -92,7 +92,7 @@ export default function PremiosPage() {
       <div>
         <h1 className="text-2xl font-bold">Premios acumulados</h1>
         <p className="text-neutral-400 text-sm mt-1">
-          Calculados con los resultados reales de cada jornada
+          De la liga principal, con los resultados reales de cada jornada
           {premios && `, leídos el ${fechaHora(Date.parse(premios.actualizadoEn))}`}. Del Google
           Sheet solo sale quién ha pagado.
         </p>

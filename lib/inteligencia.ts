@@ -22,6 +22,10 @@ export type Partido = {
 
 export type Partidos = {
   actualizadoEn: string;
+  /** Comienzo de cada jornada. */
+  inicios?: Record<string, string>;
+  /** Nombre y puntos por jornada de cada jugador, entrenadores incluidos. */
+  historial?: Record<string, { nombre: string; puntos: (number | null)[] }>;
   mediaLiga: number;
   clubes: Record<string, { nombre: string; proximos: Partido[] }>;
   jugadores: Record<

@@ -3,7 +3,7 @@ import type { Proyecciones } from "../../lib/robos.ts";
 import { PAGINA_ADMIN } from "./admin.ts";
 import { ANTELACION, aperturas, buscarChat, enviar, mensajeRobos, robosListos, type Telegram } from "./alertas.ts";
 import { calcularPremios, type Premios } from "./premios.ts";
-import { detectarSubidas, estimarSaldos, medirTendencia, ponerClausulas, ponerValores, saldoConFrecuencia, type Jornada, type Movimiento, type Partida, type Saldos, type Subida, type ValoresDiarios } from "./saldos.ts";
+import { detectarSubidas, estimarSaldos, medirTendencia, operacionesDe, ponerClausulas, ponerValores, saldoConFrecuencia, type Jornada, type Movimiento, type Operaciones, type Partida, type Saldos, type Subida, type ValoresDiarios } from "./saldos.ts";
 import {
   ErrorLaLiga,
   RUTAS,
@@ -76,13 +76,22 @@ type Tablon = {
   siguiente: number;
 };
 type LigaElegida = { id: string; nombre: string };
+
+/** Cada liga son unas 17 lecturas cada media hora: con muchas, LaLiga podría bloquear la cuenta. */
+const MAX_LIGAS = 5;
+/** Lo que se guarda de cada liga; lo demás (sesión, avisos, fichas) es común. */
+const CLAVES_LIGA = [
+  "datos", "jornadas", "tablon", "usuarios", "subidas", "partidas", "valoresLibreEn", "revisadoHasta", "ultimoError",
+] as const;
+type ClaveLiga = (typeof CLAVES_LIGA)[number];
 type Resultado<T> = { ok: true; datos: T } | { ok: false; status: number; error: string };
 
 export type Estado = {
   conectado: boolean;
   loginCaducado: boolean;
-  liga: LigaElegida | null;
-  ultimaActualizacion: string | null;
+  /** La primera es la principal: la que se ve sin clave en Premios y Mercado. */
+  ligas: (LigaElegida & { ultimaActualizacion: string | null; ultimoError: string | null })[];
+  /** De la cuenta o, si no, de la primera liga que falle. */
   ultimoError: string | null;
   enPausaHasta: string | null;
   /** Nombre del chat de Telegram que recibe los avisos. */
@@ -96,7 +105,45 @@ export type Estado = {
  */
 export class Liga extends DurableObject<Env> {
   private renovando: Promise<Sesion> | null = null;
-  private actualizando: Promise<Resultado<null>> | null = null;
+  private actualizando = new Map<string, Promise<Resultado<null>>>();
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    // Antes solo se seguía una liga y sus datos no llevaban el id delante.
+    const unica = this.kv.get<LigaElegida>("liga");
+    if (!unica) return;
+    ctx.storage.transactionSync(() => {
+      const suya = this.de(unica.id);
+      for (const clave of CLAVES_LIGA) {
+        const valor = this.kv.get(clave);
+        if (valor !== undefined) suya.put(clave, valor);
+        this.kv.delete(clave);
+      }
+      this.kv.put("ligas", [unica]);
+      this.kv.delete("liga");
+    });
+  }
+
+  /** Lo guardado de una liga. */
+  private de(id: string) {
+    const kv = this.kv;
+    return {
+      get: <T>(clave: ClaveLiga) => kv.get<T>(`${id}/${clave}`),
+      put: (clave: ClaveLiga, valor: unknown) => kv.put(`${id}/${clave}`, valor),
+      delete: (clave: ClaveLiga) => kv.delete(`${id}/${clave}`),
+    };
+  }
+
+  /** Ligas que se siguen; la primera es la principal. */
+  seguidas(): LigaElegida[] {
+    return this.kv.get<LigaElegida[]>("ligas") ?? [];
+  }
+
+  /** Sin id, la principal; null si no se sigue. */
+  private buscar(id: string): LigaElegida | null {
+    const ligas = this.seguidas();
+    return (id ? ligas.find((l) => l.id === id) : ligas[0]) ?? null;
+  }
 
   private get bases(): Bases {
     return {
@@ -111,20 +158,44 @@ export class Liga extends DurableObject<Env> {
 
   estado(): Estado {
     const pausa = this.kv.get<number>("pausaHasta") ?? 0;
+    const ligas = this.seguidas().map((l) => ({
+      ...l,
+      ultimaActualizacion: this.de(l.id).get<DatosLiga>("datos")?.actualizadoEn ?? null,
+      ultimoError: this.de(l.id).get<string>("ultimoError") ?? null,
+    }));
     return {
       conectado: this.kv.get("sesion") !== undefined,
       loginCaducado: this.kv.get<boolean>("loginCaducado") ?? false,
-      liga: this.kv.get<LigaElegida>("liga") ?? null,
-      ultimaActualizacion: this.kv.get<DatosLiga>("datos")?.actualizadoEn ?? null,
-      ultimoError: this.kv.get<string>("ultimoError") ?? null,
+      ligas,
+      ultimoError: this.kv.get<string>("ultimoError") ?? ligas.find((l) => l.ultimoError)?.ultimoError ?? null,
       enPausaHasta: pausa > Date.now() ? new Date(pausa).toISOString() : null,
       avisos: this.kv.get<Telegram>("telegram")?.nombre ?? null,
       ultimoFalloAviso: this.kv.get<string>("falloAviso") ?? null,
     };
   }
 
-  datos(): { datos: DatosLiga | null; estado: Estado } {
-    return { datos: this.kv.get<DatosLiga>("datos") ?? null, estado: this.estado() };
+  datos(id: string): { datos: DatosLiga; aviso: string | null } | null {
+    const liga = this.buscar(id);
+    const datos = liga && this.de(liga.id).get<DatosLiga>("datos");
+    if (!datos) return null;
+    return { datos, aviso: this.de(liga.id).get<string>("ultimoError") ?? this.kv.get<string>("ultimoError") ?? null };
+  }
+
+  operaciones(id: string): Operaciones | null {
+    const liga = this.buscar(id);
+    if (!liga) return null;
+    const kv = this.de(liga.id);
+    const tablon = kv.get<Tablon>("tablon");
+    const usuarios = kv.get<Record<string, string>>("usuarios");
+    if (!tablon || !usuarios) return null;
+    const jornadas = Object.entries(kv.get<JornadasGuardadas>("jornadas") ?? {}).map(
+      ([n, { filas }]) => [n, Object.fromEntries(filas.map((f) => [f.equipoId, f.puntos]))]
+    );
+    return {
+      completo: tablon.completo,
+      movimientos: operacionesDe(tablon.movimientos, usuarios),
+      jornadas: Object.fromEntries(jornadas),
+    };
   }
 
   async iniciarLogin(): Promise<Resultado<{ url: string }>> {
@@ -154,21 +225,31 @@ export class Liga extends DurableObject<Env> {
     return this.intentar(async () => normalizarLigas(await this.leerConSesion(RUTAS.ligas)));
   }
 
-  async elegirLiga(id: string): Promise<Resultado<null>> {
+  async anadirLiga(id: string): Promise<Resultado<null>> {
     const ligas = await this.ligas();
     if (!ligas.ok) return ligas;
     const liga = ligas.datos.find((l) => l.id === id);
     if (!liga) return { ok: false, status: 400, error: "Esa liga no es de esta cuenta." };
-    if (this.kv.get<LigaElegida>("liga")?.id !== id) {
-      this.kv.delete("datos");
-      this.kv.delete("jornadas");
-      this.kv.delete("tablon");
-      this.kv.delete("subidas");
-      this.kv.delete("partidas");
-      this.kv.delete("valoresLibreEn");
-      this.kv.delete("revisadoHasta");
+    const seguidas = this.seguidas();
+    if (seguidas.some((l) => l.id === id)) return { ok: true, datos: null };
+    if (seguidas.length >= MAX_LIGAS) {
+      return { ok: false, status: 400, error: `Se pueden seguir ${MAX_LIGAS} ligas como mucho.` };
     }
-    this.kv.put("liga", liga);
+    this.kv.put("ligas", [...seguidas, liga]);
+    return { ok: true, datos: null };
+  }
+
+  /** Deja de seguir una liga y borra lo guardado de ella. */
+  async quitarLiga(id: string): Promise<Resultado<null>> {
+    const seguidas = this.seguidas();
+    if (!seguidas.some((l) => l.id === id)) return { ok: false, status: 400, error: "Esa liga no se está siguiendo." };
+    // Si no, la siguiente pasaría a ser la principal y quedaría a la vista sin clave.
+    if (seguidas[0].id === id && seguidas.length > 1) {
+      return { ok: false, status: 400, error: "Es la liga principal: quita antes las demás." };
+    }
+    this.kv.put("ligas", seguidas.filter((l) => l.id !== id));
+    for (const clave of CLAVES_LIGA) this.de(id).delete(clave);
+    await this.programarAviso();
     return { ok: true, datos: null };
   }
 
@@ -178,17 +259,18 @@ export class Liga extends DurableObject<Env> {
     await this.ctx.storage.deleteAll();
   }
 
-  actualizar(): Promise<Resultado<null>> {
-    this.actualizando ??= this.intentar(() => this.descargar()).finally(() => {
-      this.actualizando = null;
-    });
-    return this.actualizando;
+  async actualizar(id: string): Promise<Resultado<null>> {
+    const liga = this.buscar(id);
+    if (!liga) return { ok: false, status: 409, error: "Falta conectar la cuenta y elegir la liga." };
+    const enCurso = this.actualizando.get(liga.id);
+    if (enCurso) return enCurso;
+    const tarea = this.intentar(() => this.descargar(liga), liga.id).finally(() => this.actualizando.delete(liga.id));
+    this.actualizando.set(liga.id, tarea);
+    return tarea;
   }
 
-  private async descargar(): Promise<null> {
-    const liga = this.kv.get<LigaElegida>("liga");
-    if (!liga) throw new ErrorLaLiga(409, "Falta conectar la cuenta y elegir la liga.");
-
+  private async descargar(liga: LigaElegida): Promise<null> {
+    const kv = this.de(liga.id);
     const maestro = await this.maestro();
     const semana = normalizarSemana(await leer(this.bases, RUTAS.semana, null));
     const clasificacion = await this.leerConSesion(RUTAS.clasificacion(liga.id));
@@ -205,14 +287,14 @@ export class Liga extends DurableObject<Env> {
     const miEquipo = await this.leerMiEquipo(clasificacion);
     const dineroEn = Date.now();
     const jornadas = semana ? await this.leerJornadas(liga.id, semana) : null;
-    const tablon = await this.conValores(await this.leerTablon(liga.id));
-    // Si han elegido otra liga (o desconectado) mientras tanto, esto ya no vale.
-    if (this.kv.get<LigaElegida>("liga")?.id !== liga.id) return null;
+    const tablon = await this.conValores(liga.id, await this.leerTablon(liga.id));
+    // Si se ha quitado la liga (o desconectado) mientras tanto, esto ya no vale.
+    if (!this.seguidas().some((l) => l.id === liga.id)) return null;
     // Todo o nada: con una plantilla sin leer se conservan los datos anteriores.
     const ahora = Date.now();
-    const previos = this.kv.get<DatosLiga>("datos");
+    const previos = kv.get<DatosLiga>("datos");
     const subidas = [
-      ...(this.kv.get<Subida[]>("subidas") ?? []),
+      ...(kv.get<Subida[]>("subidas") ?? []),
       ...detectarSubidas(previos?.jugadores ?? [], jugadores, ahora),
     ];
     const usuarios = usuariosDe(clasificacion);
@@ -223,7 +305,7 @@ export class Liga extends DurableObject<Env> {
     }
     // El saldo propio de la primera vez queda fijo: estimar desde él y comparar con el
     // real de cada momento dice si el seguimiento funciona.
-    const partidas = { ...this.kv.get<Record<string, Partida>>("partidas") };
+    const partidas = { ...kv.get<Record<string, Partida>>("partidas") };
     if (miEquipo?.saldo != null) partidas[miEquipo.id] ??= { saldo: miEquipo.saldo, en: dineroEn };
     const base = {
       ...tablon,
@@ -247,11 +329,13 @@ export class Liga extends DurableObject<Env> {
           ? null
           : this.saldos(base, partidas),
     };
-    this.kv.put("datos", datos);
-    this.kv.put("tablon", tablon);
-    this.kv.put("subidas", subidas);
-    this.kv.put("partidas", partidas);
-    if (jornadas) this.kv.put("jornadas", jornadas);
+    kv.put("datos", datos);
+    kv.put("tablon", tablon);
+    kv.put("usuarios", usuarios);
+    kv.put("subidas", subidas);
+    kv.put("partidas", partidas);
+    if (jornadas) kv.put("jornadas", jornadas);
+    kv.delete("ultimoError");
     this.kv.delete("ultimoError");
     this.kv.delete("avisadoCaducado");
     await this.programarAviso();
@@ -282,34 +366,53 @@ export class Liga extends DurableObject<Env> {
     }
   }
 
+  /** Cláusulas rivales por abrirse que aún no se han mirado, de cada liga; la primera, delante. */
+  private pendientes(): { liga: LigaElegida; abre: number }[] {
+    const ahora = Date.now();
+    return this.seguidas()
+      .flatMap((liga) => {
+        const kv = this.de(liga.id);
+        const datos = kv.get<DatosLiga>("datos");
+        const [proxima] = datos ? aperturas(datos, kv.get<number>("revisadoHasta") ?? 0, ahora) : [];
+        return proxima ? [{ liga, abre: proxima.abre }] : [];
+      })
+      .sort((a, b) => a.abre - b.abre);
+  }
+
   /** Despierta justo antes de la próxima cláusula rival que se abre, sin repetir las ya miradas. */
   private async programarAviso(): Promise<void> {
-    const datos = this.kv.get<DatosLiga>("datos");
-    const [proxima] = datos && this.kv.get("telegram")
-      ? aperturas(datos, this.kv.get<number>("revisadoHasta") ?? 0, Date.now())
-      : [];
+    const [proxima] = this.kv.get("telegram") ? this.pendientes() : [];
     if (proxima) await this.ctx.storage.setAlarm(Math.max(Date.now(), proxima.abre - ANTELACION));
     else await this.ctx.storage.deleteAlarm();
   }
 
+  /**
+   * Mira una liga cada vez: si coinciden varias, la siguiente despierta nada más acabar.
+   * Así cada una tiene su propio cupo de peticiones de Cloudflare.
+   */
   async alarm(): Promise<void> {
-    const desde = this.kv.get<number>("revisadoHasta") ?? 0;
+    const [proxima] = this.pendientes();
     const hasta = Date.now() + ANTELACION;
+    if (!proxima || proxima.abre > hasta) return this.programarAviso();
+    const { id } = proxima.liga;
+    const kv = this.de(id);
+    const desde = kv.get<number>("revisadoHasta") ?? 0;
     // Se marca antes de releer, porque al acabar de releer se programa el siguiente.
-    this.kv.put("revisadoHasta", hasta);
+    kv.put("revisadoHasta", hasta);
     // Si falla, valen los datos del último repaso, de hace media hora como mucho.
-    await this.actualizar();
+    await this.actualizar(id);
     await this.programarAviso();
-    const datos = this.kv.get<DatosLiga>("datos");
+    const datos = kv.get<DatosLiga>("datos");
     if (!datos) return;
     const ahora = Date.now();
     const lista = aperturas(datos, desde, ahora).filter((a) => a.abre <= hasta);
     if (lista.length === 0) return;
+    const titulo = this.seguidas().length > 1 ? `${datos.liga}\n` : "";
     await this.avisar(async () => {
       const res = await fetch(new URL("proyecciones.json", this.env.VALORES_URL), { signal: AbortSignal.timeout(15_000) });
       if (!res.ok) throw new Error(`No se pudieron leer las proyecciones: HTTP ${res.status}.`);
       const robos = robosListos(lista, datos, (await res.json()) as Proyecciones);
-      return robos.length ? mensajeRobos(robos, datos, Date.now()) : null;
+      return robos.length ? titulo + mensajeRobos(robos, datos, Date.now()) : null;
     });
   }
 
@@ -339,17 +442,20 @@ export class Liga extends DurableObject<Env> {
   }
 
   /** Rivales, con el saldo real que se haya apuntado de cada uno. */
-  rivales(): { id: string; nombre: string; partida: Partida | null }[] {
-    const datos = this.kv.get<DatosLiga>("datos");
-    const partidas = this.kv.get<Record<string, Partida>>("partidas") ?? {};
+  rivales(ligaId: string): { id: string; nombre: string; partida: Partida | null }[] {
+    const liga = this.buscar(ligaId);
+    if (!liga) return [];
+    const datos = this.de(liga.id).get<DatosLiga>("datos");
+    const partidas = this.de(liga.id).get<Record<string, Partida>>("partidas") ?? {};
     return (datos?.equipos ?? [])
       .filter((e) => e.id !== datos?.miEquipo?.id)
       .map((e) => ({ id: e.id, nombre: e.nombre, partida: partidas[e.id] ?? null }));
   }
 
   /** Apunta el saldo real de un rival ahora mismo; sin importe, lo borra. */
-  async apuntarSaldo(id: string, importe: string): Promise<Resultado<null>> {
-    if (!this.rivales().some((r) => r.id === id)) {
+  async apuntarSaldo(ligaId: string, id: string, importe: string): Promise<Resultado<null>> {
+    const liga = this.buscar(ligaId);
+    if (!liga || !this.rivales(liga.id).some((r) => r.id === id)) {
       return { ok: false, status: 400, error: "Ese equipo no es un rival de esta liga." };
     }
     const saldo = leerImporte(importe);
@@ -357,11 +463,11 @@ export class Liga extends DurableObject<Env> {
       return { ok: false, status: 400, error: "Escribe el saldo entero en euros, por ejemplo 164.250.300." };
     }
     // Espera a la actualización en curso, que guardaría las partidas de antes.
-    if (this.actualizando) await this.actualizando;
-    const partidas = { ...this.kv.get<Record<string, Partida>>("partidas") };
+    await this.actualizando.get(liga.id);
+    const partidas = { ...this.de(liga.id).get<Record<string, Partida>>("partidas") };
     if (saldo === null) delete partidas[id];
     else partidas[id] = { saldo, en: Date.now() };
-    this.kv.put("partidas", partidas);
+    this.de(liga.id).put("partidas", partidas);
     return { ok: true, datos: null };
   }
 
@@ -390,7 +496,7 @@ export class Liga extends DurableObject<Env> {
 
   /** Trae lo nuevo del tablón y, si falta historial, sigue por donde iba. */
   private async leerTablon(ligaId: string): Promise<Tablon> {
-    const previo = this.kv.get<Tablon>("tablon") ?? { movimientos: [], completo: false, siguiente: 0 };
+    const previo = this.de(ligaId).get<Tablon>("tablon") ?? { movimientos: [], completo: false, siguiente: 0 };
     const porId = new Map(previo.movimientos.map((m) => [m.id, m]));
     const hasta = (completo: boolean, siguiente: number): Tablon => ({
       movimientos: [...porId.values()],
@@ -460,16 +566,16 @@ export class Liga extends DurableObject<Env> {
   }
 
   /** Es un extra: sin los valores se estima igual, con un rango más ancho. */
-  private async conValores(tablon: Tablon): Promise<Tablon> {
+  private async conValores(ligaId: string, tablon: Tablon): Promise<Tablon> {
     // Con el historial a medias se espera, para no bajar el fichero varias veces.
-    const recientes = Date.now() - (this.kv.get<number>("valoresLibreEn") ?? 0) < RELEER_VALORES;
+    const recientes = Date.now() - (this.de(ligaId).get<number>("valoresLibreEn") ?? 0) < RELEER_VALORES;
     if (!tablon.completo || recientes) return tablon;
     try {
       const res = await fetch(this.env.VALORES_URL, { signal: AbortSignal.timeout(15_000) });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const valores = (await res.json()) as ValoresDiarios;
       const movimientos = ponerValores(tablon.movimientos, valores);
-      this.kv.put("valoresLibreEn", Date.now());
+      this.de(ligaId).put("valoresLibreEn", Date.now());
       return { ...tablon, movimientos };
     } catch (e) {
       console.warn("No se pudieron leer los valores diarios:", e instanceof Error ? e.message : e);
@@ -489,7 +595,7 @@ export class Liga extends DurableObject<Env> {
 
   /** Lee la última jornada cerrada siempre, y las demás una vez al día. */
   private async leerJornadas(ligaId: string, semana: Semana): Promise<JornadasGuardadas> {
-    const jornadas = { ...this.kv.get<JornadasGuardadas>("jornadas") };
+    const jornadas = { ...this.de(ligaId).get<JornadasGuardadas>("jornadas") };
     const cerradas = jornadasCerradas(semana, Date.now());
     for (let n = 1; n <= cerradas; n++) {
       const previa = jornadas[n];
@@ -503,17 +609,20 @@ export class Liga extends DurableObject<Env> {
     return jornadas;
   }
 
+  /** Solo de la principal: las reglas y los pagos son los de ese grupo. */
   premios(): (Premios & { actualizadoEn: string }) | null {
-    const datos = this.kv.get<DatosLiga>("datos");
-    const guardadas = this.kv.get<JornadasGuardadas>("jornadas");
+    const liga = this.buscar("");
+    if (!liga) return null;
+    const datos = this.de(liga.id).get<DatosLiga>("datos");
+    const guardadas = this.de(liga.id).get<JornadasGuardadas>("jornadas");
     if (!datos?.semana || !guardadas) return null;
     const jornadas = Object.fromEntries(Object.entries(guardadas).map(([n, j]) => [n, j.filas]));
     const cerradas = jornadasCerradas(datos.semana, Date.parse(datos.actualizadoEn));
     return { actualizadoEn: datos.actualizadoEn, ...calcularPremios(datos.equipos, jornadas, cerradas) };
   }
 
-  mercado(): MercadoPublico | null {
-    const datos = this.kv.get<DatosLiga>("datos");
+  mercado(id: string): MercadoPublico | null {
+    const datos = this.datos(id)?.datos;
     return datos?.mercado ? { actualizadoEn: datos.actualizadoEn, jugadores: datos.mercado } : null;
   }
 
@@ -564,7 +673,8 @@ export class Liga extends DurableObject<Env> {
     }
   }
 
-  private async intentar<T>(tarea: () => Promise<T>): Promise<Resultado<T>> {
+  /** Con ligaId, el error queda apuntado en esa liga. */
+  private async intentar<T>(tarea: () => Promise<T>, ligaId?: string): Promise<Resultado<T>> {
     const pausa = this.kv.get<number>("pausaHasta") ?? 0;
     if (pausa > Date.now()) {
       return { ok: false, status: 503, error: "En pausa: LaLiga rechazó las peticiones hace poco." };
@@ -577,7 +687,8 @@ export class Liga extends DurableObject<Env> {
       if (!(e instanceof ErrorLaLiga)) console.error("Fallo inesperado", e);
       // Insistir tras un 403/429 es lo que convierte un bloqueo corto en largo.
       if (status === 403 || status === 429) this.kv.put("pausaHasta", Date.now() + PAUSA_BLOQUEO);
-      this.kv.put("ultimoError", error);
+      if (!ligaId) this.kv.put("ultimoError", error);
+      else if (this.buscar(ligaId)) this.de(ligaId).put("ultimoError", error);
       return { ok: false, status, error };
     }
   }
@@ -625,35 +736,47 @@ function cors(request: Request, env: Env): Record<string, string> {
   };
 }
 
-async function campo(request: Request, nombre: string): Promise<string> {
+/** Los campos de texto del cuerpo; vacío si no vienen. */
+async function leerCampos(request: Request): Promise<(nombre: string) => string> {
   const cuerpo = (await request.json().catch(() => null)) as Record<string, unknown> | null;
-  const v = cuerpo?.[nombre];
-  return typeof v === "string" ? v : "";
+  return (nombre) => {
+    const v = cuerpo?.[nombre];
+    return typeof v === "string" ? v : "";
+  };
 }
 
 export default {
   async fetch(request, env): Promise<Response> {
-    const { pathname } = new URL(request.url);
+    const { pathname, searchParams } = new URL(request.url);
     const liga = env.LIGA.getByName("principal");
 
-    if (pathname === "/liga") {
+    if (["/ligas", "/liga", "/operaciones", "/mercado"].includes(pathname)) {
       const cabeceras = cors(request, env);
+      const id = searchParams.get("liga") ?? "";
       if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cabeceras });
       if (request.method !== "GET") return json({ error: "Método no permitido" }, 405, cabeceras);
-      if (!(await claveCorrecta(request, env.READ_KEY))) {
+      // Sin clave, solo el mercado de la liga principal: lo ve todo el grupo y no lleva
+      // nombres de mánagers ni pujas.
+      const publico = pathname === "/mercado" && !id;
+      if (!publico && !(await claveCorrecta(request, env.READ_KEY))) {
         return json({ error: "Clave incorrecta" }, 401, cabeceras);
       }
-      const { datos, estado } = await liga.datos();
-      if (!datos) return json({ error: "Todavía no hay datos de la liga." }, 503, cabeceras);
-      return json({ ...datos, aviso: estado.ultimoError }, 200, cabeceras);
-    }
-
-    // Sin clave: lo ve todo el grupo y no lleva nombres de mánagers ni pujas.
-    if (pathname === "/mercado" && request.method === "GET") {
-      const cabeceras = cors(request, env);
-      const mercado = await liga.mercado();
-      if (!mercado) return json({ error: "Todavía no hay datos del mercado." }, 503, cabeceras);
-      return json(mercado, 200, { ...cabeceras, "Cache-Control": "public, max-age=60" });
+      const ligas = await liga.seguidas();
+      if (pathname === "/ligas") return json(ligas, 200, cabeceras);
+      if (id && !ligas.some((l) => l.id === id)) return json({ error: "Esa liga ya no se sigue." }, 404, cabeceras);
+      if (pathname === "/mercado") {
+        const mercado = await liga.mercado(id);
+        if (!mercado) return json({ error: "Todavía no hay datos del mercado." }, 503, cabeceras);
+        return json(mercado, 200, publico ? { ...cabeceras, "Cache-Control": "public, max-age=60" } : cabeceras);
+      }
+      if (pathname === "/operaciones") {
+        const operaciones = await liga.operaciones(id);
+        if (!operaciones) return json({ error: "Falta actualizar los datos de la liga." }, 503, cabeceras);
+        return json(operaciones, 200, cabeceras);
+      }
+      const r = await liga.datos(id);
+      if (!r) return json({ error: "Todavía no hay datos de la liga." }, 503, cabeceras);
+      return json({ ...r.datos, aviso: r.aviso }, 200, cabeceras);
     }
 
     // Sin clave: es lo mismo que ya enseña el Google Sheet compartido del grupo.
@@ -668,27 +791,28 @@ export default {
 
     if (pathname.startsWith("/admin/") && request.method === "POST") {
       if (!(await claveCorrecta(request, env.ADMIN_KEY))) return json({ error: "Clave incorrecta" }, 401);
+      const campo = await leerCampos(request);
       switch (pathname) {
         case "/admin/estado":
           return json({ datos: await liga.estado() });
         case "/admin/login/iniciar":
           return respuesta(await liga.iniciarLogin());
         case "/admin/login/terminar":
-          return respuesta(await liga.terminarLogin(await campo(request, "direccion")));
+          return respuesta(await liga.terminarLogin(campo("direccion")));
         case "/admin/ligas":
           return respuesta(await liga.ligas());
         case "/admin/liga":
-          return respuesta(await liga.elegirLiga(await campo(request, "id")));
+          return respuesta(await liga.anadirLiga(campo("id")));
+        case "/admin/liga/quitar":
+          return respuesta(await liga.quitarLiga(campo("id")));
         case "/admin/actualizar":
-          return respuesta(await liga.actualizar());
+          return respuesta(await liga.actualizar(campo("liga")));
         case "/admin/rivales":
-          return json({ datos: await liga.rivales() });
-        case "/admin/saldo": {
-          const cuerpo = (await request.json().catch(() => null)) as Record<string, unknown> | null;
-          return respuesta(await liga.apuntarSaldo(String(cuerpo?.id ?? ""), String(cuerpo?.saldo ?? "")));
-        }
+          return json({ datos: await liga.rivales(campo("liga")) });
+        case "/admin/saldo":
+          return respuesta(await liga.apuntarSaldo(campo("liga"), campo("id"), campo("saldo")));
         case "/admin/avisos":
-          return respuesta(await liga.activarAvisos((await campo(request, "token")).trim()));
+          return respuesta(await liga.activarAvisos(campo("token").trim()));
         case "/admin/desconectar":
           await liga.desconectar();
           return json({ datos: null });
@@ -701,11 +825,14 @@ export default {
     const liga = env.LIGA.getByName("principal");
     const estado = await liga.estado();
     if (estado.loginCaducado) await liga.avisarSiCaduco();
-    if (!estado.conectado || !estado.liga) return;
-    const r = await liga.actualizar();
-    if (!r.ok) {
-      console.warn("Actualización fallida:", r.error);
-      await liga.avisarSiCaduco();
+    if (!estado.conectado) return;
+    // De una en una, para no juntar peticiones a LaLiga; si una falla, las demás siguen.
+    for (const { id, nombre } of estado.ligas) {
+      const r = await liga.actualizar(id);
+      if (!r.ok) {
+        console.warn(`Actualización fallida de ${nombre}:`, r.error);
+        await liga.avisarSiCaduco();
+      }
     }
   },
 } satisfies ExportedHandler<Env>;
