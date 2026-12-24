@@ -1,6 +1,6 @@
 import type { DatosVivos } from "@/lib/ligaViva";
 import { eur, fechaHora } from "@/lib/formato";
-import type { Desglose } from "@/worker/src/saldos";
+import type { Desglose, Partida } from "@/worker/src/saldos";
 
 // El `|| 0` evita el «-0 M€».
 const millones = (n: number) =>
@@ -9,9 +9,9 @@ const millones = (n: number) =>
 /** Con un rango más ancho, que el saldo real caiga dentro no demuestra nada. */
 const RANGO_FIABLE = 30e6;
 
-function Cuentas({ d }: { d: Desglose }) {
+function Cuentas({ d, partida }: { d: Desglose; partida?: Partida | null }) {
   const filas: [string, string][] = [
-    ["Saldo inicial", "+100 M€"],
+    partida ? [`Saldo real el ${fechaHora(partida.en)}`, millones(partida.saldo)] : ["Saldo inicial", "+100 M€"],
     ["Premios de jornada", `+${millones(d.premios)}`],
     ["Ventas a LaLiga", `+${millones(d.ventas)}`],
     ["Vendido a otros mánagers", `+${millones(d.vendidoAManagers)}`],
@@ -84,7 +84,9 @@ export default function SaldosRivales({ datos, miEquipo }: { datos: DatosVivos; 
         <p className="font-medium">¿Cuánto acierta?</p>
         {control ? (
           <p>
-            Con tu equipo estima entre {millones(control.min)} y {millones(control.max)}. Tienes{" "}
+            {control.partida
+              ? `Siguiendo tu equipo desde el ${fechaHora(control.partida.en)}, estima entre`
+              : "Con tu equipo estima entre"} {millones(control.min)} y {millones(control.max)}. Tienes{" "}
             {millones(control.real)}:{" "}
             <span className={dentro ? "text-emerald-400" : "text-amber-300"}>
               {dentro
@@ -107,7 +109,7 @@ export default function SaldosRivales({ datos, miEquipo }: { datos: DatosVivos; 
             ? "Aún no hay ninguna cláusula que se sepa seguro que se pagó."
             : `De ${clausulas.pagadas} cláusulas que se sabe que se pagaron, ${clausulas.acertadas} cabían en el máximo estimado.`}
         </p>
-        {control?.desglose && <Cuentas d={control.desglose} />}
+        {control?.desglose && <Cuentas d={control.desglose} partida={control.partida} />}
       </div>
       {!miEquipo && (
         <p className="text-sm text-amber-300">Elige tu equipo en «Buscar robos» para ver quién puede pagar tus cláusulas.</p>
@@ -121,6 +123,17 @@ export default function SaldosRivales({ datos, miEquipo }: { datos: DatosVivos; 
                 {millones(r.min)} – {millones(r.max)}
               </span>
             </div>
+            {r.partida ? (
+              <p className="text-xs text-emerald-400">Seguido desde su saldo real del {fechaHora(r.partida.en)}</p>
+            ) : (
+              r.max - r.min > RANGO_FIABLE && (
+                <p className="text-xs text-amber-300">
+                  {saldos.tendencia != null &&
+                    `Lo más probable, unos ${millones(r.max - saldos.tendencia * (r.max - r.min))}, si sube cláusulas como tú. `}
+                  Muy aproximado: falta un saldo real de partida.
+                </p>
+              )
+            )}
             {miEquipo && (
               <>
                 <Lista
@@ -142,7 +155,7 @@ export default function SaldosRivales({ datos, miEquipo }: { datos: DatosVivos; 
                 )}
               </>
             )}
-            {r.desglose && <Cuentas d={r.desglose} />}
+            {r.desglose && <Cuentas d={r.desglose} partida={r.partida} />}
           </li>
         ))}
       </ul>

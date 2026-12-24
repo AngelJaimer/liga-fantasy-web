@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { detectarSubidas, estimarSaldos, ponerClausulas, ponerValores, type Movimiento } from "../worker/src/saldos.ts";
+import { detectarSubidas, estimarSaldos, medirTendencia, ponerClausulas, ponerValores, type Movimiento } from "../worker/src/saldos.ts";
 
 const T0 = Date.parse("2026-08-01T00:00:00Z");
 const DIA = 86_400_000;
@@ -81,6 +81,19 @@ test("si las últimas cifras son las del fichaje, se pagó la cláusula y la sub
   assert.deepEqual(vendido(13_000_000, 16_000_000), [0, 1_500_000, 0]); // cifras redondas: no se sabe
 });
 
+test("desde un saldo conocido solo cuenta lo de después", () => {
+  const partidas = { A: { saldo: 50 * M, en: T0 + 20 * DIA } };
+  const movs = [mov(31, 1, "ua", 30 * M, "viejo"), mov(6, 5, "ua", 9 * M), mov(6, 25, "ua", 4 * M),
+    { ...mov(31, 30, "ua", 10 * M, "nuevo"), valor: [10 * M, 10 * M] as [number, number] }];
+  const jugadores = [{ id: "viejo", equipoId: "A", clausula: 90 * M }, { id: "nuevo", equipoId: "A", clausula: 14 * M }];
+  const sube = (dia: number) => ({ equipoId: "A", jugadorId: "viejo", en: T0 + dia * DIA, coste: 3 * M });
+  const r = estimar(movs, { partidas, jugadores, subidas: [sube(10), sube(22)] });
+  // 50 + 4 de premio - 10 del fichaje - 3 de la subida vista - 2 del nuevo; 20 días de recompensa.
+  assert.deepEqual(de(r, "A"), [39, 41]);
+  assert.deepEqual(r.equipos[0].partida, partidas.A);
+  assert.equal(r.equipos[1].partida, null);
+});
+
 test("un traspaso antes de 14 días o por debajo de la cláusula no es una cláusula", () => {
   const r = estimar([mov(31, 1, "ub", 30 * M, "p"), mov(1, 5, "ua", 40 * M, "p", "ub"), mov(1, 30, "ub", 20 * M, "p", "ua")]);
   assert.deepEqual(r.clausulas, { pagadas: 0, acertadas: 0 });
@@ -90,6 +103,13 @@ test("el equipo propio sirve de control y no sale entre los rivales", () => {
   const r = estimar([], { propio: { equipoId: "A", saldo: 101 * M } });
   assert.deepEqual([r.control!.real, r.control!.min, r.control!.max], [101 * M, 100 * M, 104 * M]);
   assert.deepEqual(r.equipos.map((e) => e.equipoId), ["B"]);
+});
+
+test("la tendencia dice dónde cae el saldo real propio dentro del rango", () => {
+  const con = (saldo: number) => medirTendencia(estimar([], { propio: { equipoId: "A", saldo } })); // de 100 a 104 M
+  assert.equal(con(101 * M), 0.75);
+  assert.equal(con(200 * M), null);
+  assert.equal(medirTendencia(estimar([])), null);
 });
 
 test("sin el historial completo no se estima", () => {

@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { PAGINA_ADMIN } from "./admin.ts";
 import { calcularPremios, type Premios } from "./premios.ts";
-import { detectarSubidas, estimarSaldos, ponerClausulas, ponerValores, type Movimiento, type Subida, type ValoresDiarios } from "./saldos.ts";
+import { detectarSubidas, estimarSaldos, medirTendencia, ponerClausulas, ponerValores, type Movimiento, type Partida, type Subida, type ValoresDiarios } from "./saldos.ts";
 import {
   ErrorLaLiga,
   RUTAS,
@@ -156,6 +156,7 @@ export class Liga extends DurableObject<Env> {
       this.kv.delete("jornadas");
       this.kv.delete("tablon");
       this.kv.delete("subidas");
+      this.kv.delete("partidas");
       this.kv.delete("valoresEn");
     }
     this.kv.put("liga", liga);
@@ -192,6 +193,7 @@ export class Liga extends DurableObject<Env> {
       normalizarMercado(await this.leerConSesion(RUTAS.mercado(liga.id)), maestro)
     );
     const miEquipo = await this.leerMiEquipo(clasificacion);
+    const dineroEn = Date.now();
     const jornadas = semana ? await this.leerJornadas(liga.id, semana) : null;
     const tablon = await this.conValores(await this.leerTablon(liga.id));
     // Si han elegido otra liga (o desconectado) mientras tanto, esto ya no vale.
@@ -209,6 +211,18 @@ export class Liga extends DurableObject<Env> {
         tablon.movimientos, previos.jugadores, Date.parse(previos.actualizadoEn), usuarios
       );
     }
+    // El saldo propio de la primera vez queda fijo: estimar desde él y comparar con el
+    // real de cada momento dice si el seguimiento funciona.
+    const partidas = { ...this.kv.get<Record<string, Partida>>("partidas") };
+    if (miEquipo?.saldo != null) partidas[miEquipo.id] ??= { saldo: miEquipo.saldo, en: dineroEn };
+    const base = {
+      ...tablon,
+      usuarios,
+      jugadores,
+      subidas,
+      propio: miEquipo?.saldo != null ? { equipoId: miEquipo.id, saldo: miEquipo.saldo } : null,
+      ahora,
+    };
     const datos: DatosLiga = {
       liga: liga.nombre,
       actualizadoEn: new Date().toISOString(),
@@ -220,21 +234,42 @@ export class Liga extends DurableObject<Env> {
       saldos:
         Object.keys(usuarios).length < equipos.length
           ? null
-          : estimarSaldos({
-              ...tablon,
-              usuarios,
-              jugadores,
-              subidas,
-              propio: miEquipo?.saldo != null ? { equipoId: miEquipo.id, saldo: miEquipo.saldo } : null,
-              ahora,
-            }),
+          : { ...estimarSaldos({ ...base, partidas }), tendencia: medirTendencia(estimarSaldos(base)) },
     };
     this.kv.put("datos", datos);
     this.kv.put("tablon", tablon);
     this.kv.put("subidas", subidas);
+    this.kv.put("partidas", partidas);
     if (jornadas) this.kv.put("jornadas", jornadas);
     this.kv.delete("ultimoError");
     return null;
+  }
+
+  /** Rivales, con el saldo real que se haya apuntado de cada uno. */
+  rivales(): { id: string; nombre: string; partida: Partida | null }[] {
+    const datos = this.kv.get<DatosLiga>("datos");
+    const partidas = this.kv.get<Record<string, Partida>>("partidas") ?? {};
+    return (datos?.equipos ?? [])
+      .filter((e) => e.id !== datos?.miEquipo?.id)
+      .map((e) => ({ id: e.id, nombre: e.nombre, partida: partidas[e.id] ?? null }));
+  }
+
+  /** Apunta el saldo real de un rival ahora mismo; sin importe, lo borra. */
+  async apuntarSaldo(id: string, importe: string): Promise<Resultado<null>> {
+    if (!this.rivales().some((r) => r.id === id)) {
+      return { ok: false, status: 400, error: "Ese equipo no es un rival de esta liga." };
+    }
+    const saldo = leerImporte(importe);
+    if (importe.trim() && saldo === null) {
+      return { ok: false, status: 400, error: "Escribe el saldo entero en euros, por ejemplo 164.250.300." };
+    }
+    // Espera a la actualización en curso, que guardaría las partidas de antes.
+    if (this.actualizando) await this.actualizando;
+    const partidas = { ...this.kv.get<Record<string, Partida>>("partidas") };
+    if (saldo === null) delete partidas[id];
+    else partidas[id] = { saldo, en: Date.now() };
+    this.kv.put("partidas", partidas);
+    return { ok: true, datos: null };
   }
 
   /** Para lo que es un extra: si falla, no debe tumbar plantillas y cláusulas. */
@@ -418,6 +453,12 @@ export class Liga extends DurableObject<Env> {
   }
 }
 
+/** «164.250.300 €», «-72009295»… null si no es un número entero de euros. */
+function leerImporte(texto: string): number | null {
+  const limpio = texto.replace(/[\s€]/g, "").replace("−", "-");
+  return /^-?(\d{1,10}|\d{1,3}(\.\d{3}){1,3})$/.test(limpio) ? Number(limpio.replaceAll(".", "")) : null;
+}
+
 // ---------- HTTP ----------
 
 async function claveCorrecta(request: Request, clave: string | undefined): Promise<boolean> {
@@ -510,6 +551,12 @@ export default {
           return respuesta(await liga.elegirLiga(await campo(request, "id")));
         case "/admin/actualizar":
           return respuesta(await liga.actualizar());
+        case "/admin/rivales":
+          return json({ datos: await liga.rivales() });
+        case "/admin/saldo": {
+          const cuerpo = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+          return respuesta(await liga.apuntarSaldo(String(cuerpo?.id ?? ""), String(cuerpo?.saldo ?? "")));
+        }
         case "/admin/desconectar":
           await liga.desconectar();
           return json({ datos: null });

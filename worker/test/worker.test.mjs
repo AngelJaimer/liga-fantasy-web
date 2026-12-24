@@ -231,6 +231,27 @@ test("el tablón se baja a trozos, y con él completo salen los saldos", async (
   assert.deepEqual([t.completo, t.movimientos, t.equipos[0].min], [true, 12, 117e6]);
 });
 
+test("un saldo real apuntado sustituye a la estimación, y el propio se apunta solo", async () => {
+  const saldos = async () => (await (await liga()).json()).saldos;
+  const { control } = await saldos();
+  assert.equal(control.partida.saldo, 5000);
+  assert.ok(control.min <= 5000 && control.max - control.min <= 100_000);
+
+  assert.deepEqual((await admin("rivales")).datos.map((r) => [r.id, r.partida]), [["T1", null]]);
+  assert.equal((await admin("saldo", { id: "T2", saldo: "1" })).status, 400); // el propio no
+  assert.equal((await admin("saldo", { id: "T1", saldo: "164,5M" })).status, 400);
+  assert.equal((await admin("saldo", { id: "T1", saldo: "1" }, READ)).status, 401);
+  assert.equal((await admin("saldo", { id: "T1", saldo: "−72.009.295 €" })).status, 200);
+  assert.equal((await admin("rivales")).datos[0].partida.saldo, -72_009_295);
+  assert.equal((await admin("actualizar")).status, 200);
+  const [t1] = (await saldos()).equipos;
+  assert.deepEqual([t1.min, t1.max], [-72_009_295, -71_909_295]);
+
+  assert.equal((await admin("saldo", { id: "T1", saldo: "" })).status, 200);
+  assert.equal((await admin("actualizar")).status, 200);
+  assert.equal((await saldos()).equipos[0].min, 117e6);
+});
+
 test("si falla el saldo, se sigue sabiendo cuál es mi equipo", async () => {
   falso.romper = { ruta: `${C}/teams/T2/money`, status: 500 };
   assert.equal((await admin("actualizar")).status, 200);

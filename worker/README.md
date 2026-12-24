@@ -59,6 +59,10 @@ LaLiga solo enseña el saldo propio. El de los demás se estima con el tablón d
 (ver `src/saldos.ts`). La primera vez se descarga todo el historial, 8 páginas por
 actualización, así que puede tardar varias. Al cambiar de liga se empieza de cero.
 
+Del pasado falta información y el rango sale ancho. Si un rival te dice su saldo, apúntalo
+en `/admin` (apartado 3): desde ese momento solo queda la duda de la recompensa diaria.
+Con el equipo propio se hace solo, y sirve para comprobar que el seguimiento acierta.
+
 ## Qué pasa cuando algo falla
 
 - **La sesión caduca:** `/admin` lo dice y hay que volver a entrar. Se renueva sola
