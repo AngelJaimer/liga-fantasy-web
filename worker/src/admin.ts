@@ -28,6 +28,10 @@ button.sec{background:#333}a{color:#34d399}#msg{min-height:1.5rem;color:#fcd34d}
 <button id="terminar">Conectar</button></div></section>
 <section><h2>2. Elegir liga</h2><button id="ligas" class="sec">Ver mis ligas</button>
 <div id="elegir" hidden><select id="lista" aria-label="Liga"></select><button id="usar">Usar esta liga</button></div></section>
+<section><h2>Prueba: histórico de operaciones</h2>
+<p>Mira cómo responde LaLiga al pedir tu histórico. No cambia nada, y el resultado no lleva claves ni nombres de mánagers.</p>
+<button id="historico" class="sec">Probar histórico</button>
+<textarea id="resultado" rows="8" readonly hidden aria-label="Resultado de la prueba"></textarea></section>
 </div>
 <script>
 const $=id=>document.getElementById(id);let clave="";
@@ -50,6 +54,7 @@ accion("terminar",async()=>{await api("login/terminar",{direccion:$("direccion")
 accion("ligas",verLigas);
 accion("usar",async()=>{await api("liga",{id:$("lista").value});await api("actualizar");return "Listo: datos de la liga descargados."});
 accion("actualizar",async()=>{await api("actualizar");return "Datos actualizados."});
+accion("historico",async()=>{$("resultado").value=await api("historico");$("resultado").hidden=false;return "Copia el resultado de abajo."});
 accion("desconectar",async()=>{if(!confirm("¿Borrar la sesión y los datos guardados?"))return;await api("desconectar");return "Desconectado."});
 </script></body></html>`;
 

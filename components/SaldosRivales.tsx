@@ -14,9 +14,9 @@ function Cuentas({ d }: { d: Desglose }) {
     ["Saldo inicial", "+100 M€"],
     ["Premios de jornada", `+${millones(d.premios)}`],
     ["Ventas a LaLiga", `+${millones(d.ventas)}`],
-    ["Cláusulas cobradas", `+${millones(d.clausulasCobradas)}`],
+    ["Vendido a otros mánagers", `+${millones(d.vendidoAManagers)}`],
     ["Compras a LaLiga", `−${millones(d.compras)}`],
-    ["Cláusulas pagadas", `−${millones(d.clausulasPagadas)}`],
+    ["Comprado a otros mánagers", `−${millones(d.compradoAManagers)}`],
     ["Subidas de cláusula", `−${millones(d.subidas[0])} a −${millones(d.subidas[1])}`],
     ["Recompensa diaria", `0 a +${millones(d.diarias)}`],
   ];
@@ -76,7 +76,8 @@ export default function SaldosRivales({ datos, miEquipo }: { datos: DatosVivos; 
       <p className="text-xs text-neutral-500">
         Estimado con los movimientos de la liga{saldos.desde && ` desde el ${fechaHora(Date.parse(saldos.desde))}`}.
         El máximo supone que cobran la recompensa todos los días; el mínimo, que nunca y que subieron
-        cláusulas todo lo que cuadra con las actuales. No incluye el dinero extra que da LaLiga al
+        cláusulas todo lo posible: en las ventas antiguas a otros mánagers
+        no se sabe si pagaron la cláusula o fue una oferta aceptada. No incluye el dinero extra que da LaLiga al
         empezar con una plantilla floja, ni las subidas antiguas de jugadores que ya vendieron a LaLiga.
       </p>
       <div className="rounded-lg border border-neutral-800 p-3 text-sm text-neutral-300 space-y-1">
@@ -103,7 +104,7 @@ export default function SaldosRivales({ datos, miEquipo }: { datos: DatosVivos; 
         )}
         <p>
           {clausulas.pagadas === 0
-            ? "Aún no hay cláusulas pagadas con las que comprobarlo."
+            ? "Aún no se ha visto pagar ninguna cláusula desde que se vigila la liga."
             : `De ${clausulas.pagadas} cláusulas pagadas, ${clausulas.acertadas} cabían en el máximo estimado.`}
         </p>
         {control?.desglose && <Cuentas d={control.desglose} />}

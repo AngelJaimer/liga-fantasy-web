@@ -160,7 +160,7 @@ export async function leer(bases: Bases, ruta: string, bearer: string | null): P
     Referer: "https://fantasy.laliga.com/",
   };
   if (bearer) headers.Authorization = `Bearer ${bearer}`;
-  const res = await fetch(`${bases.api}${ruta}?x-lang=es`, {
+  const res = await fetch(`${bases.api}${ruta}${ruta.includes("?") ? "&" : "?"}x-lang=es`, {
     headers,
     signal: AbortSignal.timeout(TIMEOUT_MS),
   });
@@ -177,6 +177,8 @@ export const RUTAS = {
   dinero: (equipo: string) => `${COMPETICION}/teams/${encodeURIComponent(equipo)}/money`,
   // En singular: el mercado cuelga de /league/, no de /leagues/.
   mercado: (liga: string) => `${COMPETICION}/league/${encodeURIComponent(liga)}/market`,
+  /** Operaciones propias, subidas de cláusula incluidas. Sin documentar cómo se pagina. */
+  historico: (liga: string) => `${COMPETICION}/league/${encodeURIComponent(liga)}/market/history`,
   clasificacion: (liga: string) => `${COMPETICION}/leagues/${encodeURIComponent(liga)}/standing`,
   /** Sin la palabra «week»: con ella responde 404. */
   jornada: (liga: string, n: number) =>
@@ -357,6 +359,29 @@ export function normalizarDinero(crudo: unknown): Omit<MiEquipo, "id"> {
   const d = objeto(crudo);
   const saldo = numero(d.teamMoney);
   return { saldo, disponible: saldo === null ? null : saldo - (numero(d.teamInvestment) ?? 0) };
+}
+
+/** Qué forma tiene una respuesta sin documentar, sin ids ni nombres de personas. */
+export function describirHistorico(crudo: unknown) {
+  const filas = Array.isArray(crudo) ? crudo : objeto(crudo).data;
+  if (!Array.isArray(filas)) return { claves: Object.keys(objeto(crudo)) };
+  const personal = /user|manager|team|buyer|seller|owner|mail|avatar|token/i;
+  const resumir = (v: unknown, hondo = 0): unknown => {
+    if (Array.isArray(v)) return `lista de ${v.length}`;
+    if (v === null || typeof v !== "object") return v;
+    if (hondo > 1) return "…";
+    return Object.fromEntries(
+      Object.entries(v).map(([k, x]) => [k, personal.test(k) ? "…" : resumir(x, hondo + 1)])
+    );
+  };
+  const tipos: Record<string, { veces: number; ejemplo: unknown }> = {};
+  for (const f of filas) {
+    const o = objeto(f);
+    const tipo = String(o.operation ?? o.type ?? o.activityTypeId ?? "?");
+    (tipos[tipo] ??= { veces: 0, ejemplo: resumir(o) }).veces++;
+  }
+  const fecha = (f: unknown) => objeto(f).date ?? objeto(f).createdAt ?? null;
+  return { filas: filas.length, primera: fecha(filas[0]), ultima: fecha(filas.at(-1)), tipos };
 }
 
 /** El tablón nombra a los mánagers por su id de usuario, no por el de su equipo. */

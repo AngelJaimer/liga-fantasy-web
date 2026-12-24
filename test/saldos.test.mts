@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { detectarSubidas, estimarSaldos, ponerValores, type Movimiento } from "../worker/src/saldos.ts";
+import { detectarSubidas, estimarSaldos, ponerClausulas, ponerValores, type Movimiento } from "../worker/src/saldos.ts";
 
 const T0 = Date.parse("2026-08-01T00:00:00Z");
 const DIA = 86_400_000;
@@ -23,9 +23,9 @@ const de = (r: ReturnType<typeof estimar>, id: string) => {
 test("suma compras, ventas, premios y traspasos a los dos lados", () => {
   const r = estimar([mov(31, 1, "ua", 30 * M, "p"), mov(6, 5, "ua", 4 * M), mov(1, 20, "ub", 35 * M, "p", "ua"), mov(33, 25, "ub", 20 * M, "p")]);
   // B pagó 35 M por alguien que costó 30: A pudo gastarse hasta 2,5 M en subirla.
-  assert.deepEqual(de(r, "A"), [106.5, 111.25]); // el máximo descuenta 1,75 M seguros
+  assert.deepEqual(de(r, "A"), [106.5, 113]); // o nada, si fue una oferta aceptada
   assert.deepEqual(de(r, "B"), [85, 89]);
-  assert.deepEqual(r.clausulas, { pagadas: 1, acertadas: 1 });
+  assert.deepEqual(r.clausulas, { pagadas: 0, acertadas: 0 });
 });
 
 test("la subida de cláusula de quien sigue en plantilla baja el saldo", () => {
@@ -49,10 +49,24 @@ test("con el valor del día del fichaje, la subida se sabe casi exacta", () => {
 });
 
 test("una cláusula que no cabía cuenta como fallo y corrige la estimación", () => {
-  const r = estimar([mov(31, 1, "ub", 100 * M, "p"), mov(1, 20, "ua", 110 * M, "p", "ub")]);
+  const pago = mov(1, 20, "ua", 110 * M, "p", "ub");
+  const r = estimar([mov(31, 1, "ub", 100 * M, "p"), { ...pago, clausulaVista: 110 * M }]);
   assert.deepEqual(r.clausulas, { pagadas: 1, acertadas: 0 }); // tenía 102,1 M como mucho
   // Tras pagar se quedó a cero o más: hoy, entre 0 y lo cobrado desde entonces.
   assert.deepEqual(de(r, "A").map((x) => +x.toFixed(1)), [0, 1.9]);
+});
+
+test("con la última cláusula vista se sabe si fue cláusula u oferta, y cuánto se subió", () => {
+  const compra = mov(31, 1, "ua", 30 * M, "p");
+  const subidas = (salida: Movimiento) => {
+    const movs = ponerClausulas([compra, salida], [{ id: "p", equipoId: "A", clausula: 40 * M }], T0 + 10 * DIA, { ua: "A", ub: "B" });
+    assert.equal(movs[0].clausulaVista, undefined);
+    const r = estimar(movs);
+    return [r.equipos[0].desglose.subidas[1] / M, r.clausulas.pagadas];
+  };
+  assert.deepEqual(subidas(mov(1, 20, "ub", 40 * M, "p", "ua")), [5, 1]); // cláusula
+  assert.deepEqual(subidas(mov(1, 20, "ub", 60 * M, "p", "ua")), [5, 0]); // oferta aceptada
+  assert.deepEqual(subidas(mov(33, 20, "ua", 25 * M, "p")), [5, 0]); // vendido a LaLiga
 });
 
 test("un traspaso antes de 14 días o por debajo de la cláusula no es una cláusula", () => {

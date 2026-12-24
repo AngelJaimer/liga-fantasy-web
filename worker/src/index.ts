@@ -1,12 +1,13 @@
 import { DurableObject } from "cloudflare:workers";
 import { PAGINA_ADMIN } from "./admin.ts";
 import { calcularPremios, type Premios } from "./premios.ts";
-import { detectarSubidas, estimarSaldos, ponerValores, type Movimiento, type Subida, type ValoresDiarios } from "./saldos.ts";
+import { detectarSubidas, estimarSaldos, ponerClausulas, ponerValores, type Movimiento, type Subida, type ValoresDiarios } from "./saldos.ts";
 import {
   ErrorLaLiga,
   RUTAS,
   canjearCodigo,
   crearLogin,
+  describirHistorico,
   equipoPropio,
   extraerCodigo,
   jornadasCerradas,
@@ -198,11 +199,17 @@ export class Liga extends DurableObject<Env> {
     if (this.kv.get<LigaElegida>("liga")?.id !== liga.id) return null;
     // Todo o nada: con una plantilla sin leer se conservan los datos anteriores.
     const ahora = Date.now();
+    const previos = this.kv.get<DatosLiga>("datos");
     const subidas = [
       ...(this.kv.get<Subida[]>("subidas") ?? []),
-      ...detectarSubidas(this.kv.get<DatosLiga>("datos")?.jugadores ?? [], jugadores, ahora),
+      ...detectarSubidas(previos?.jugadores ?? [], jugadores, ahora),
     ];
     const usuarios = usuariosDe(clasificacion);
+    if (previos) {
+      tablon.movimientos = ponerClausulas(
+        tablon.movimientos, previos.jugadores, Date.parse(previos.actualizadoEn), usuarios
+      );
+    }
     const datos: DatosLiga = {
       liga: liga.nombre,
       actualizadoEn: new Date().toISOString(),
@@ -330,6 +337,27 @@ export class Liga extends DurableObject<Env> {
       if (filas) jornadas[n] = { leidaEn: Date.now(), filas };
     }
     return jornadas;
+  }
+
+  /** Prueba de solo lectura: averiguar cómo se pide el histórico entero. */
+  async probarHistorico(): Promise<Resultado<string>> {
+    return this.intentar(async () => {
+      const liga = this.kv.get<LigaElegida>("liga");
+      if (!liga) throw new ErrorLaLiga(409, "Falta conectar la cuenta y elegir la liga.");
+      const salida: Record<string, unknown> = {};
+      for (const sufijo of ["", "/1", "/2", "?page=2", "?offset=30", "?limit=200"]) {
+        await scheduler.wait(PAUSA_ENTRE_PLANTILLAS);
+        try {
+          salida[`history${sufijo}`] = describirHistorico(await this.leerConSesion(RUTAS.historico(liga.id) + sufijo));
+        } catch (e) {
+          if (!(e instanceof ErrorLaLiga) || e.status === 409) throw e;
+          salida[`history${sufijo}`] = `error ${e.status}`;
+          // Aquí un rechazo no debe pausar los datos de la liga, pero tampoco se insiste.
+          if (e.status === 403 || e.status === 429) break;
+        }
+      }
+      return JSON.stringify(salida, null, 1);
+    });
   }
 
   premios(): (Premios & { actualizadoEn: string }) | null {
@@ -504,6 +532,8 @@ export default {
           return respuesta(await liga.elegirLiga(await campo(request, "id")));
         case "/admin/actualizar":
           return respuesta(await liga.actualizar());
+        case "/admin/historico":
+          return respuesta(await liga.probarHistorico());
         case "/admin/desconectar":
           await liga.desconectar();
           return json({ datos: null });
