@@ -34,6 +34,12 @@ button.sec{background:#333}a{color:#34d399}#msg{min-height:1.5rem;color:#fcd34d}
 <div id="apuntar" hidden><select id="rival" aria-label="Rival"></select>
 <input id="saldo" inputmode="text" autocomplete="off" placeholder="164.250.300" aria-label="Saldo en euros">
 <button id="guardar">Guardar saldo</button><button id="olvidar" class="sec">Borrar el apuntado</button></div></section>
+<section><h2>4. Avisos de robos en el móvil (Telegram)</h2>
+<p>Un mensaje unos 5 minutos antes de que se abra la cláusula de un rival, solo si te llega el saldo y se espera ganar dinero en 7 días.</p>
+<ol><li>En Telegram, abre <b>@BotFather</b>, envía <code>/newbot</code> y sigue los pasos. Te dará un token.</li>
+<li>Abre tu bot nuevo y pulsa <b>Iniciar</b>.</li>
+<li>Pega aquí el token: <input id="token" type="password" autocomplete="off" aria-label="Token de Telegram"></li></ol>
+<button id="avisos">Activar avisos</button><button id="sinavisos" class="sec">Quitar avisos</button></section>
 </div>
 <script>
 const $=id=>document.getElementById(id);let clave="";
@@ -45,7 +51,8 @@ const cuando=t=>t?new Date(t).toLocaleString("es-ES"):"nunca";
 async function pintar(){const e=await api("estado");$("estado").textContent=
   (e.conectado?"Cuenta conectada":e.loginCaducado?"La sesión caducó: vuelve a entrar":"Sin conectar")+
   " · Liga: "+(e.liga?e.liga.nombre:"sin elegir")+" · Últimos datos: "+cuando(e.ultimaActualizacion)+
-  (e.enPausaHasta?" · En pausa hasta "+cuando(e.enPausaHasta):"")+(e.ultimoError?" · Último error: "+e.ultimoError:"")}
+  (e.enPausaHasta?" · En pausa hasta "+cuando(e.enPausaHasta):"")+(e.ultimoError?" · Último error: "+e.ultimoError:"")+
+  " · Avisos: "+(e.avisos?"activados para "+e.avisos:"sin activar")+(e.ultimoFalloAviso?" · Fallo al avisar: "+e.ultimoFalloAviso:"")}
 const accion=(id,fn)=>$(id).addEventListener("click",async()=>{$(id).disabled=true;decir("Un momento…");
   try{decir(await fn()||"")}catch(e){decir(e.message)}finally{$(id).disabled=false;pintar().catch(()=>{})}});
 $("f").addEventListener("submit",async ev=>{ev.preventDefault();clave=$("clave").value;
@@ -65,6 +72,9 @@ accion("guardar",async()=>{if(!$("saldo").value.trim())throw new Error("Falta el
   await api("actualizar");await api("saldo",{id:$("rival").value,saldo:$("saldo").value});
   $("saldo").value="";await verRivales();await api("actualizar");return "Guardado. Comprueba la cifra en la lista."});
 accion("olvidar",async()=>{await api("saldo",{id:$("rival").value,saldo:""});await verRivales();await api("actualizar");return "Borrado."});
+accion("avisos",async()=>{if(!$("token").value.trim())throw new Error("Falta el token.");
+  const a=await api("avisos",{token:$("token").value});$("token").value="";return "Avisos activados para "+a.nombre+". Mira Telegram: tiene que haberte llegado un mensaje."});
+accion("sinavisos",async()=>{await api("avisos",{token:""});return "Avisos quitados."});
 accion("desconectar",async()=>{if(!confirm("¿Borrar la sesión y los datos guardados?"))return;await api("desconectar");return "Desconectado."});
 </script></body></html>`;
 

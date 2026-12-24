@@ -63,6 +63,14 @@ Del pasado falta información y el rango sale ancho. Si un rival te dice su sald
 en `/admin` (apartado 3): desde ese momento solo queda la duda de la recompensa diaria.
 Con el equipo propio se hace solo, y sirve para comprobar que el seguimiento acierta.
 
+## Avisos de robos
+
+En `/admin`, apartado 4, se conecta un bot de Telegram propio. Unos 5 minutos antes de que se
+abra la cláusula de un rival llega un mensaje, solo si hay saldo disponible para pagarla, el
+jugador no está lesionado ni sancionado y su proyección a 7 días supera la cláusula. Los avisos
+van con una alarma del Durable Object, no con el cron, y antes de avisar se releen los datos.
+El token se guarda junto a la sesión y se borra al desconectar.
+
 ## Qué pasa cuando algo falla
 
 - **La sesión caduca:** `/admin` lo dice y hay que volver a entrar. Se renueva sola

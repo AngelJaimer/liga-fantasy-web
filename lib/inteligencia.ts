@@ -1,6 +1,7 @@
 import type { DatosLiga, JugadorLiga } from "../worker/src/laliga";
 import { quienPuedePagar } from "./pagadores.ts";
 import {
+  NO_JUEGA,
   abreEn,
   evaluarMercado,
   evaluarRobo,
@@ -79,7 +80,6 @@ const MAX_POR_LISTA = 8;
 /** Caída esperada a 14 días a partir de la cual compensa vender. */
 const CAIDA = -0.05;
 const BAJON = 1.5;
-const NO_JUEGA = ["injured", "suspended", "out_of_league"];
 
 const millones = (n: number) =>
   `${(n / 1e6).toLocaleString("es-ES", { maximumFractionDigits: 1 })} M€`;
