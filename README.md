@@ -22,6 +22,10 @@ Pages) más un Worker de Cloudflare que lee LaLiga Fantasy.
   publica jugador, precio y cierre, sin nombres de mánagers ni pujas.
 - **`/liga`**: buscador de robos, cuenta atrás de cláusulas y clasificación.
   Pide la clave de lectura del Worker.
+- **`/inteligencia`** (Liga Intelligence, beta): qué hacer ahora con tu equipo.
+  Cláusulas que conviene subir, a quién vender, por quién pujar y a quién
+  fichar, según valor, rendimiento, próximo rival y saldo. Las reglas están en
+  `lib/inteligencia.ts`. Pide la clave de lectura, porque enseña tu saldo.
 - **Un gate de contraseña** (`components/PasswordGate.tsx`) protege todo el
   sitio — no es seguridad real (el sitio es estático y público, cualquiera
   con paciencia podría sacar el hash del JS servido), solo un filtro para
@@ -40,6 +44,10 @@ cuenta atrás de las cláusulas bloqueadas y la clasificación. Tiene dos piezas
 - **`scripts/calcular-proyecciones.mjs`**, que corre en el workflow diario, baja
   de la API pública (sin login) el histórico de valor de cada jugador y genera
   `public/proyecciones.json`.
+
+- **`scripts/calcular-partidos.mjs`** genera `public/partidos.json` (próximos
+  rivales y rendimiento). La fórmula de puntos esperados y cómo se probó están
+  en la cabecera del script.
 
 **Cómo se calcula la probabilidad de recuperar una cláusula:** se agrupan todos
 los casos de la temporada por el último cambio diario de valor y se mira en qué

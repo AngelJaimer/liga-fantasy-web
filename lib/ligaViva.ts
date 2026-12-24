@@ -1,5 +1,6 @@
 import type { DatosLiga, MercadoPublico } from "../worker/src/laliga";
 import type { Premios } from "../worker/src/premios";
+import type { Partidos } from "./inteligencia";
 import type { Proyecciones } from "./robos";
 
 // URL pública del Worker (ver worker/README.md). No es un secreto: la
@@ -37,8 +38,11 @@ export type PremiosVivos = Premios & { actualizadoEn: string };
 /** Tampoco necesita clave: es lo mismo que enseña el Google Sheet del grupo. */
 export const cargarPremios = () => leerPublico<PremiosVivos>("/premios");
 
-export async function cargarProyecciones(): Promise<Proyecciones> {
-  const res = await fetch(`${BASE_PATH}/proyecciones.json`, { cache: "no-cache" });
+async function leerEstatico<T>(fichero: string): Promise<T> {
+  const res = await fetch(`${BASE_PATH}/${fichero}`, { cache: "no-cache" });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  return (await res.json()) as Proyecciones;
+  return (await res.json()) as T;
 }
+
+export const cargarProyecciones = () => leerEstatico<Proyecciones>("proyecciones.json");
+export const cargarPartidos = () => leerEstatico<Partidos>("partidos.json");

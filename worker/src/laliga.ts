@@ -170,7 +170,9 @@ export async function leer(bases: Bases, ruta: string, bearer: string | null): P
 }
 
 export const RUTAS = {
+  yo: "/api/v4/user/me",
   ligas: `${COMPETICION}/leagues`,
+  dinero: (equipo: string) => `${COMPETICION}/teams/${encodeURIComponent(equipo)}/money`,
   // En singular: el mercado cuelga de /league/, no de /leagues/.
   mercado: (liga: string) => `${COMPETICION}/league/${encodeURIComponent(liga)}/market`,
   clasificacion: (liga: string) => `${COMPETICION}/leagues/${encodeURIComponent(liga)}/standing`,
@@ -235,6 +237,14 @@ export type DatosLiga = {
   jugadores: JugadorLiga[];
   /** null si no se pudo leer. */
   mercado: EnMercado[] | null;
+  /** El equipo de la cuenta conectada; null si no se pudo identificar. */
+  miEquipo: MiEquipo | null;
+};
+
+export type MiEquipo = {
+  id: string;
+  /** Saldo menos lo comprometido en pujas; null si no se pudo leer. */
+  disponible: number | null;
 };
 
 export type FichaMaestra = {
@@ -311,6 +321,25 @@ export function normalizarClasificacion(crudo: unknown): Equipo[] {
   });
   if (equipos.length === 0) throw new ErrorLaLiga(502, "LaLiga devolvió una clasificación vacía");
   return equipos;
+}
+
+/** Busca en la clasificación el equipo del usuario conectado. */
+export function equipoPropio(clasificacion: unknown, yo: unknown): string | null {
+  const usuario = objeto(yo);
+  const mio = texto(usuario.id) ?? texto(usuario.userId);
+  if (!mio) return null;
+  for (const fila of lista(clasificacion, "clasificación")) {
+    const equipo = objeto(fila.team);
+    const manager = texto(objeto(equipo.manager).id) ?? texto(equipo.managerId) ?? texto(fila.managerId);
+    if (manager === mio) return texto(equipo.id) ?? texto(fila.teamId);
+  }
+  return null;
+}
+
+export function normalizarDinero(crudo: unknown): number | null {
+  const d = objeto(crudo);
+  const saldo = numero(d.teamMoney);
+  return saldo === null ? null : saldo - (numero(d.teamInvestment) ?? 0);
 }
 
 export function normalizarMaestro(jugadores: unknown, clubes: unknown): Record<string, FichaMaestra> {

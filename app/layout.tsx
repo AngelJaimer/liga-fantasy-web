@@ -25,10 +25,11 @@ export const viewport: Viewport = {
   themeColor: "#0a0a0a",
 };
 
-const LINKS = [
+const LINKS: { href: string; label: string; beta?: boolean }[] = [
   { href: "/", label: "Premios" },
   { href: "/liga", label: "Mi liga" },
   { href: "/mercado", label: "Mercado" },
+  { href: "/inteligencia", label: "Liga Intelligence", beta: true },
 ];
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
@@ -40,21 +41,22 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       <body className="min-h-full flex flex-col bg-neutral-950 text-neutral-100">
         <PasswordGate>
           <header className="border-b border-neutral-800 bg-neutral-900/60 backdrop-blur sticky top-0 z-10">
-            <nav className="max-w-5xl mx-auto flex items-center gap-1 px-3 py-2.5 overflow-x-auto">
+            <nav className="max-w-5xl mx-auto flex flex-wrap items-center gap-x-1 px-3 py-2">
               <Link
                 href="/"
                 className="font-semibold tracking-tight text-sm sm:text-base shrink-0 px-2 py-1.5"
               >
                 ⚽ Liga
               </Link>
-              <div className="ml-auto flex items-center gap-1">
+              <div className="sm:ml-auto flex flex-wrap items-center gap-x-1">
                 {LINKS.map((l) => (
                   <Link
                     key={l.href}
                     href={l.href}
-                    className="text-sm text-neutral-300 active:text-white active:bg-neutral-800 transition rounded-md px-3 py-1.5 shrink-0"
+                    className="text-sm text-neutral-300 active:text-white active:bg-neutral-800 transition rounded-md px-2 sm:px-3 py-1.5 whitespace-nowrap"
                   >
                     {l.label}
+                    {l.beta && <span className="text-[10px] text-amber-300"> *beta</span>}
                   </Link>
                 ))}
               </div>

@@ -1,0 +1,105 @@
+#!/usr/bin/env node
+/**
+ * Genera public/partidos.json: próximos partidos de cada club, lo favorable que
+ * es cada rival y el rendimiento de cada jugador. Todo sale de la API pública.
+ *
+ * Puntos esperados = (media de la liga + 0,8 × (media del jugador − media de la
+ * liga)) × favorable^0,75. Se eligió probándolo en las jornadas 9 a 17 de la
+ * 26/27 (3.721 casos): error cuadrático 11,3, frente a 12,0 con la media del
+ * jugador, 13,0 con sus últimos 5 partidos y 15,3 con la media de la liga.
+ * Solo vale si el jugador juega: no sabe de alineaciones.
+ */
+import { writeFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const SALIDA = path.join(path.dirname(fileURLToPath(import.meta.url)), "../public/partidos.json");
+const BASE = "https://fantasy-api.llt-services.com";
+const CMP = `${BASE}/api/v1/competition/1`;
+const JORNADAS = 38;
+const TERMINADO = 7;
+/** Partidos medios que se suman a cada club para que una goleada no lo dispare. */
+const SUAVIZADO = 5;
+const PROXIMOS = 4;
+const MIN_PARTIDOS = 3;
+
+async function leer(url) {
+  const res = await fetch(url, { signal: AbortSignal.timeout(20_000) });
+  if (!res.ok) throw new Error(`HTTP ${res.status} en ${url}`);
+  return res.json();
+}
+const redondear = (n) => Math.round(n * 100) / 100;
+const media = (ns) => (ns.length ? ns.reduce((a, b) => a + b, 0) / ns.length : 0);
+
+const semana = await leer(`${CMP}/week/current?x-lang=es`);
+const partidos = [];
+for (let n = 1; n <= Math.min(JORNADAS, semana.weekNumber + PROXIMOS); n++) {
+  for (const p of await leer(`${CMP}/calendar?weekNumber=${n}&x-lang=es`)) partidos.push({ ...p, jornada: n });
+  await new Promise((r) => setTimeout(r, 200));
+}
+const jugados = partidos.filter((p) => p.matchState === TERMINADO && p.localScore !== null);
+
+const goles = new Map(); // club → { favor, contra, n }
+const sumar = (club, favor, contra) => {
+  const g = goles.get(club) ?? { favor: 0, contra: 0, n: 0 };
+  goles.set(club, { favor: g.favor + favor, contra: g.contra + contra, n: g.n + 1 });
+};
+for (const p of jugados) {
+  sumar(p.localId, p.localScore, p.visitorScore);
+  sumar(p.visitorId, p.visitorScore, p.localScore);
+}
+const golesMedios = media(jugados.flatMap((p) => [p.localScore, p.visitorScore])) || 1;
+/** 1 = club medio; 1,2 = marca (o encaja) un 20 % más. */
+const relativo = (club, que) => {
+  const g = goles.get(club) ?? { favor: 0, contra: 0, n: 0 };
+  return (g[que] + SUAVIZADO * golesMedios) / (g.n + SUAVIZADO) / golesMedios;
+};
+
+const clubes = {};
+for (const c of await leer(`${BASE}/api/v3/teams-master?x-lang=es`)) clubes[c.id] = { nombre: c.name, proximos: [] };
+const ahora = Date.now();
+const futuros = partidos
+  .filter((p) => p.matchState !== TERMINADO && Date.parse(p.matchDate) > ahora)
+  .sort((a, b) => Date.parse(a.matchDate) - Date.parse(b.matchDate));
+for (const p of futuros) {
+  for (const [club, rival, casa] of [[p.localId, p.visitorId, true], [p.visitorId, p.localId, false]]) {
+    const lista = clubes[club]?.proximos;
+    if (!lista || lista.length >= PROXIMOS) continue;
+    const campo = casa ? 1.1 : 0.9;
+    lista.push({
+      jornada: p.jornada,
+      fecha: new Date(p.matchDate).toISOString(),
+      rival: clubes[rival]?.nombre ?? "?",
+      casa,
+      // Más de 1 = favorable. A un defensa le conviene un rival que marca poco;
+      // a un delantero, uno que encaja mucho.
+      defensa: redondear(campo / relativo(rival, "favor")),
+      ataque: redondear(campo * relativo(rival, "contra")),
+    });
+  }
+}
+
+const ultimas = [...new Set(jugados.map((p) => p.jornada))].sort((a, b) => b - a).slice(0, 5);
+const jugadores = {};
+const todos = [];
+for (const j of await leer(`${CMP}/players?x-lang=es`)) {
+  if (String(j.positionId) === "5") continue;
+  const semanas = j.weekPoints ?? [];
+  const puntos = semanas.map((w) => w.points);
+  todos.push(...puntos);
+  const recientes = semanas.filter((w) => ultimas.includes(w.weekNumber)).map((w) => w.points);
+  jugadores[j.id] = {
+    club: String(j.teamId),
+    estado: j.playerStatus ?? null,
+    media: puntos.length >= MIN_PARTIDOS ? redondear(media(puntos)) : null,
+    ultimos5: recientes.length ? redondear(media(recientes)) : null,
+    jugados5: recientes.length,
+  };
+}
+if (todos.length < 1000 && semana.weekNumber > 5) throw new Error("Muy pocos datos de puntos");
+
+writeFileSync(
+  SALIDA,
+  JSON.stringify({ actualizadoEn: new Date().toISOString(), mediaLiga: redondear(media(todos)), clubes, jugadores })
+);
+console.log(`Guardado: ${Object.keys(jugadores).length} jugadores, ${futuros.length} partidos por jugar`);

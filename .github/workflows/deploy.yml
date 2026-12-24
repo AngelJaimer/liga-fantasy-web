@@ -37,11 +37,16 @@ jobs:
         continue-on-error: true
         run: node scripts/calcular-proyecciones.mjs
 
+      # Próximos rivales y rendimiento, para /inteligencia.
+      - name: Calcular partidos y rendimiento
+        continue-on-error: true
+        run: node scripts/calcular-partidos.mjs
+
       - name: Comitear los datos si cambiaron
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add public/proyecciones.json
+          git add public/proyecciones.json public/partidos.json
           git diff --cached --quiet && echo "Sin cambios" || git commit -m "chore: actualizar proyecciones $(date -u +%F)"
           git push
 

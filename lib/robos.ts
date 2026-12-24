@@ -105,6 +105,14 @@ export function evaluarRobo(jugador: JugadorLiga, p: Proyecciones | null): Robo 
   };
 }
 
+/** Valor que en 14 días solo supera el `1 - p` de los casos parecidos. */
+export function maximoEn14(j: JugadorLiga, p: Proyecciones, cuantil: number): number | null {
+  const cambio = ultimoCambio(p.jugadores[j.id] ?? null);
+  if (cambio === null || j.valor < p.valorMinimo) return null;
+  const { maximos } = grupoDe(p.modelos["14"], cambio);
+  return maximos.length ? j.valor * maximos[Math.floor(cuantil * (maximos.length - 1))] : null;
+}
+
 export type Orden = "prob" | "margen" | "sobrecoste" | "clausula";
 
 export type Filtros = {

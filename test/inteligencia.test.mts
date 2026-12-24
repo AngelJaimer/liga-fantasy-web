@@ -1,0 +1,99 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { analizar, contextoDe, type Partidos } from "../lib/inteligencia.ts";
+import type { Proyecciones } from "../lib/robos.ts";
+import type { DatosLiga, EnMercado, JugadorLiga } from "../worker/src/laliga.ts";
+
+const AHORA = Date.parse("2026-12-24T12:00:00Z");
+const enDias = (d: number) => new Date(AHORA + d * 86_400_000).toISOString();
+const jugador = (id: string, equipoId: string, x: Partial<JugadorLiga> = {}): JugadorLiga => ({
+  id, nombre: id, posicion: "Delantero", club: null, estado: "ok", equipoId, valor: 10e6,
+  clausula: 10e6, bloqueadaHasta: null, blindadoHasta: null, puntos: 0, media: 0, ...x,
+});
+const venta = (id: string, x: Partial<EnMercado> = {}): EnMercado => ({
+  id, nombre: id, posicion: "Delantero", club: null, valor: 10e6, precio: 9e6, cierra: enDias(1), deManager: false, ...x,
+});
+const modelo = {
+  bordes: [0],
+  grupos: [
+    { casos: 50, mediana: 0.8, maximos: Array(101).fill(1) },
+    { casos: 60, mediana: 1.2, maximos: Array.from({ length: 101 }, (_, i) => 1 + i / 100) },
+  ],
+};
+const sube = { hasta: "", valores: [9e6, 10e6], max: [1, ""] as [number, string], min: [1, ""] as [number, string] };
+const baja = { ...sube, valores: [11e6, 10e6] };
+const IDS = ["sube", "sube2", "sube3", "caro", "lesion"];
+const proy: Proyecciones = {
+  actualizadoEn: "", valorMinimo: 1e6, modelos: { "7": modelo, "14": modelo, "30": modelo },
+  jugadores: { ...Object.fromEntries(IDS.map((i) => [i, sube])), baja, crack: baja },
+};
+const ficha = (media: number, ultimos5 = media, estado = "ok") => ({ club: "1", estado, media, ultimos5, jugados5: 5 });
+const partidos: Partidos = {
+  actualizadoEn: "", mediaLiga: 3,
+  clubes: { "1": { nombre: "Uno", proximos: [
+    { jornada: 17, fecha: enDias(-1), rival: "Pasado", casa: true, defensa: 1, ataque: 1 },
+    { jornada: 18, fecha: enDias(5), rival: "Dos", casa: false, defensa: 0.8, ataque: 1.2 },
+  ] } },
+  jugadores: { sube: ficha(3), sube2: ficha(3), sube3: ficha(3), caro: ficha(3), baja: ficha(5, 2), lesion: ficha(9, 9, "injured"), crack: ficha(9) },
+};
+const datos = (jugadores: JugadorLiga[], mercado: EnMercado[] | null = []): DatosLiga => ({
+  liga: "", actualizadoEn: "", semana: null, equipos: [], jugadores, mercado, miEquipo: null,
+});
+const ver = (d: DatosLiga, disponible: number | null = 50e6) => analizar(d, "Y", disponible, proy, partidos, AHORA);
+const ids = (l: { id: string }[]) => l.map((c) => c.id);
+
+test("cláusulas: avisa de las que suben y se abren pronto, no de las que bajan o siguen lejos", () => {
+  const r = ver(datos([
+    jugador("sube", "Y", { bloqueadaHasta: enDias(0.9) }),
+    jugador("sube2", "Y", { bloqueadaHasta: enDias(1.1) }),
+    jugador("sube3", "Y", { clausula: 30e6 }),
+    jugador("caro", "Y"), // ya abierta
+    jugador("baja", "Y"),
+  ]));
+  assert.deepEqual(ids(r.clausulas), ["caro", "sube"]);
+  // Percentil 75 = 17,5 M; subir 7,5 M cuesta la mitad.
+  assert.match(r.clausulas[0].accion, /17,5 M€.*3,8 M€/);
+});
+
+test("vender: los que caen y no están ya en el mercado; sin mercado no se opina", () => {
+  assert.deepEqual(ids(ver(datos([jugador("baja", "Y"), jugador("sube", "Y")])).vender), ["baja"]);
+  assert.deepEqual(ver(datos([jugador("baja", "Y")], [venta("baja")])).vender, []);
+  assert.deepEqual(ver(datos([jugador("baja", "Y")], null)).vender, []);
+});
+
+test("vender: rendir mal no basta si el valor sube", () => {
+  const malo = { ...partidos, jugadores: { sube: { ...ficha(8, 2), jugados5: 1 } } };
+  assert.deepEqual(analizar(datos([jugador("sube", "Y")]), "Y", null, proy, malo, AHORA).vender, []);
+  const sinTendencia = { ...proy, jugadores: {} };
+  assert.deepEqual(ids(analizar(datos([jugador("sube", "Y")]), "Y", null, sinTendencia, malo, AHORA).vender), ["sube"]);
+});
+
+test("pujar: solo lo que sube, cabe en el saldo, no es mío y puede jugar", () => {
+  const d = datos(
+    [jugador("sube", "Y")],
+    [venta("sube"), venta("sube2"), venta("caro", { valor: 80e6, precio: 80e6 }), venta("lesion"), venta("baja")]
+  );
+  const { pujar } = ver(d);
+  assert.deepEqual(ids(pujar), ["sube2"]);
+  assert.deepEqual(pujar[0].datos[0], ["Puja mínima", 10e6]); // el valor, no el precio de salida
+  assert.match(ver(d, 12e6).pujar[0].accion, /12 M€/);
+  assert.deepEqual(ids(ver(d, null).pujar), ["caro", "sube2"]);
+});
+
+test("fichar: mejora a los míos y la cláusula se puede pagar pronto", () => {
+  const mio = jugador("sube", "Y");
+  assert.deepEqual(ids(ver(datos([mio, jugador("crack", "X")])).fichar), ["crack"]);
+  assert.deepEqual(ver(datos([mio, jugador("crack", "X", { bloqueadaHasta: enDias(9) })])).fichar, []);
+  assert.deepEqual(ver(datos([mio, jugador("crack", "X")]), 5e6).fichar, []);
+  assert.deepEqual(ver(datos([mio, jugador("lesion", "X")])).fichar, []);
+});
+
+test("el próximo partido es el futuro, y el rival pesa según la posición", () => {
+  const delantero = contextoDe("sube", "Delantero", null, partidos, AHORA);
+  assert.equal(delantero.proximo?.rival, "Dos");
+  assert.equal(delantero.dificultad, "favorable");
+  const defensa = contextoDe("sube", "Defensa", null, partidos, AHORA);
+  assert.equal(defensa.dificultad, "difícil");
+  assert.ok(delantero.puntos! > 3 && defensa.puntos! < 3);
+  assert.equal(contextoDe("nadie", "Defensa", "doubtful", partidos, AHORA).estado, "doubtful");
+});
