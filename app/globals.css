@@ -3,19 +3,38 @@
 /* El diseño es solo oscuro, también en dispositivos en modo claro. */
 :root {
   color-scheme: dark;
-  --background: #0a0a0a;
-  --foreground: #ededed;
+}
+
+/* Azul noche de marcador. Verde, rojo y ámbar se reservan para lo que significan:
+   ganar, perder y cuidado. Lo que se pulsa o está elegido va en blanco. */
+@theme {
+  --color-neutral-50: #f5f7fb;
+  --color-neutral-100: #e9edf6;
+  --color-neutral-200: #d3daea;
+  --color-neutral-300: #b7c1d8;
+  --color-neutral-400: #9aa6c1;
+  --color-neutral-500: #8491ae;
+  --color-neutral-600: #5b6885;
+  --color-neutral-700: #3a4664;
+  --color-neutral-800: #26304a;
+  --color-neutral-900: #171f33;
+  --color-neutral-950: #0c1222;
 }
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
   --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --font-cifra: var(--font-barlow);
 }
 
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+@layer base {
+  body {
+    font-family: var(--font-sans), system-ui, sans-serif;
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-neutral-100);
+    outline-offset: 2px;
+  }
+  summary {
+    cursor: pointer;
+  }
 }

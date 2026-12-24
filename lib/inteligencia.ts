@@ -4,7 +4,7 @@ import {
   NO_JUEGA,
   abreEn,
   evaluarMercado,
-  evaluarRobo,
+  evaluarRobo, riesgoDePerder, type Riesgo,
   maximoEn14,
   textoRestante,
   type Proyecciones,
@@ -63,6 +63,8 @@ export type Consejo = {
   motivos: string[];
   datos: [string, number | null][];
   contexto: Contexto;
+  /** Solo en las ventas: lo que se arriesga al no vender. */
+  riesgo?: Riesgo[];
 };
 
 export type Inteligencia = {
@@ -209,6 +211,7 @@ export function analizar(
           ],
           datos: [["Valor hoy", j.valor], ["Proyección 14 d", p14]],
           contexto,
+          riesgo: riesgoDePerder(j, proy),
           orden: fuera ? -Infinity : (p14 ?? j.valor) - j.valor,
         });
       }

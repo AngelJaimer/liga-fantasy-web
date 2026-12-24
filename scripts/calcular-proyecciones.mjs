@@ -67,6 +67,9 @@ function entrenar(muestra) {
       return {
         casos: g.length,
         mediana: g.length ? redondear(cuantil(final, 0.5)) : 1,
+        // Riesgo de no vender: parte que acaba valiendo menos y múltiplo del peor 10%.
+        cae: g.length ? redondear(final.filter((f) => f < 1).length / g.length) : 0,
+        peor: g.length ? redondear(cuantil(final, 0.1)) : 1,
         // Percentiles 0..100 del máximo alcanzado, como múltiplo del valor inicial.
         maximos: g.length
           ? Array.from({ length: 101 }, (_, p) => redondear(cuantil(max, p / 100)))

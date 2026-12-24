@@ -3,21 +3,23 @@
 import { useEffect, useMemo, useState } from "react";
 import Campo, { CONTROL } from "@/components/Campo";
 import Dato from "@/components/Dato";
-import PerfilesRivales from "@/components/PerfilesRivales";
 import EstadoLiga from "@/components/EstadoLiga";
-import { ESTADOS, eur, fechaHora } from "@/lib/formato";
+import PerfilesRivales from "@/components/PerfilesRivales";
+import { Aviso, Explicacion, Importe, Jugador, REJILLA, Segmentos, TARJETA, Titulo } from "@/components/Ui";
+import { useLiga } from "@/lib/LigaProvider";
+import { corto, pct } from "@/lib/formato";
 import { analizar, type Consejo, type Contexto, type Partidos } from "@/lib/inteligencia";
 import { cargarPartidos } from "@/lib/ligaViva";
 import { textoRestante, ventanaCerradaHasta } from "@/lib/robos";
-import { useLiga } from "@/lib/useLiga";
+import { usePestana } from "@/lib/usePestana";
 
 const COLOR = { favorable: "text-emerald-400", normal: "text-neutral-300", "difícil": "text-red-400" };
 
 function ProximoPartido({ c, ahora }: { c: Contexto; ahora: number }) {
-  if (!c.proximo) return <p className="text-xs text-neutral-500">Sin próximo partido conocido.</p>;
+  if (!c.proximo) return <p className="text-sm text-neutral-400">Sin próximo partido conocido.</p>;
   const { rival, casa, fecha } = c.proximo;
   return (
-    <p className="text-xs text-neutral-400">
+    <p className="border-t border-neutral-800 pt-3 text-sm text-neutral-400">
       Próximo: {rival} ({casa ? "en casa" : "fuera"}), en {textoRestante(Date.parse(fecha) - ahora)}
       {c.dificultad && <span className={COLOR[c.dificultad]}> · {c.dificultad}</span>}
       {c.puntos !== null && (
@@ -28,75 +30,83 @@ function ProximoPartido({ c, ahora }: { c: Contexto; ahora: number }) {
 }
 
 function TarjetaConsejo({ c, ahora }: { c: Consejo; ahora: number }) {
-  const { estado } = c.contexto;
   return (
-    <li className="rounded-lg border border-neutral-800 bg-neutral-900/40 p-4 space-y-2">
-      <div>
-        <div className="font-medium">{c.nombre}</div>
-        <div className="text-xs text-neutral-500">
-          {c.club ?? "—"} · {c.posicion ?? "—"}
-          {estado && estado !== "ok" && (
-            <span className="text-amber-400"> · {ESTADOS[estado] ?? estado}</span>
-          )}
-        </div>
-      </div>
-      {c.accion && <p className="text-sm font-semibold text-emerald-300">{c.accion}</p>}
+    <li className={`${TARJETA} space-y-3`}>
+      <Jugador nombre={c.nombre} club={c.club} posicion={c.posicion} estado={c.contexto.estado} />
+      {c.accion && <p className="font-semibold">{c.accion}</p>}
       {c.motivos.length > 0 && (
-        <ul className="list-disc list-outside pl-4 text-sm text-neutral-300 space-y-0.5">
+        <ul className="list-outside list-disc space-y-0.5 pl-4 text-sm text-neutral-300">
           {c.motivos.map((m) => (
             <li key={m}>{m}</li>
           ))}
         </ul>
       )}
-      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-sm">
+      <div className="grid grid-cols-3 gap-3">
         {c.datos.map(([titulo, n]) => (
-          <Dato key={titulo} titulo={titulo}>{eur(n)}</Dato>
+          <Dato key={titulo} titulo={titulo}><Importe n={n} /></Dato>
         ))}
       </div>
+      {!!c.riesgo?.length && (
+        <div className="rounded-lg bg-neutral-950/60 p-3 text-sm">
+          <h3 className="text-neutral-400">Riesgo si te lo quedas</h3>
+          <ul className="mt-1 space-y-0.5">
+            {c.riesgo.map((r) => (
+              <li key={r.dias}>
+                En {r.dias} días, <span className="font-medium">{pct(r.prob, 0).replace("+", "")}</span> de que baje; en el peor
+                10% de los casos perderías <span className="font-medium text-red-300"><Importe n={r.perdida} /></span> o más
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       <ProximoPartido c={c.contexto} ahora={ahora} />
     </li>
   );
 }
 
-function Seccion({
-  titulo,
-  explicacion,
-  vacio,
-  consejos,
-  ahora,
-}: {
-  titulo: string;
-  explicacion: string;
-  vacio: string;
-  consejos: Consejo[];
-  ahora: number;
-}) {
-  return (
-    <section className="space-y-3">
-      <div>
-        <h2 className="text-lg font-semibold">
-          {titulo} <span className="text-neutral-500 font-normal">({consejos.length})</span>
-        </h2>
-        <p className="text-xs text-neutral-500">{explicacion}</p>
-      </div>
-      {consejos.length === 0 ? (
-        <p className="text-sm text-neutral-500">{vacio}</p>
-      ) : (
-        <ul className="space-y-3">
-          {consejos.map((c) => (
-            <TarjetaConsejo key={c.id} c={c} ahora={ahora} />
-          ))}
-        </ul>
-      )}
-    </section>
-  );
-}
+const PESTANAS = [["hacer", "Qué hacer"], ["rivales", "Rivales"]] as const;
+const IDS = PESTANAS.map(([id]) => id);
+
+type Lista = "clausulas" | "vender" | "pujar" | "robar" | "fichar" | "bajas";
+/** Por urgencia: primero lo que puedes perder. */
+const SECCIONES: { id: Lista; corto: string; titulo: string; explicacion: string; vacio: string }[] = [
+  {
+    id: "clausulas", corto: "Subir cláusula", titulo: "Sube estas cláusulas",
+    explicacion: "Tuyos con la cláusula abierta, o que se abre en las próximas 24 horas, que a un rival le saldría rentable y podría pagar.",
+    vacio: "Ninguna cláusula tuya corre peligro claro en las próximas 24 horas.",
+  },
+  {
+    id: "vender", corto: "Vender", titulo: "Ponlos en el mercado",
+    explicacion: "Tuyos que no están a la venta y pierden valor, rinden mal o ya no juegan en LaLiga.",
+    vacio: "No hay nadie que convenga vender.",
+  },
+  {
+    id: "pujar", corto: "Pujar", titulo: "Puja por ellos",
+    explicacion: "Los vende LaLiga, están a tu alcance y se espera que suban de valor en 14 días.",
+    vacio: "LaLiga no vende a nadie que te puedas permitir y vaya a subir.",
+  },
+  {
+    id: "robar", corto: "Robar", titulo: "Róbalos por la cláusula",
+    explicacion: "Los vende otro mánager, tienen la cláusula abierta y en 7 días se espera que valgan más de lo que pagas.",
+    vacio: "Ningún jugador en venta por otro mánager sale rentable en 7 días.",
+  },
+  {
+    id: "fichar", corto: "Mejorar once", titulo: "Fichajes por rendimiento",
+    explicacion: "Mejorarían tu equipo en el próximo partido, por mercado o pagando la cláusula, y te los puedes permitir.",
+    vacio: "Nadie a tu alcance mejora claramente lo que tienes.",
+  },
+  {
+    id: "bajas", corto: "Bajas y dudas", titulo: "Bajas y dudas",
+    explicacion: "Revisa tu alineación antes de la jornada.",
+    vacio: "No tienes lesionados, sancionados ni dudas.",
+  },
+];
 
 export default function InteligenciaPage() {
   const liga = useLiga();
   const { datos, proy, sinProyecciones, ahora, miEquipo } = liga;
   const [partidos, setPartidos] = useState<Partidos | null>(null);
-  const [pestana, setPestana] = useState<"hacer" | "rivales">("hacer");
+  const [pestana, setPestana] = usePestana(IDS, "hacer");
   const [sinPartidos, setSinPartidos] = useState(false);
 
   useEffect(() => {
@@ -121,111 +131,88 @@ export default function InteligenciaPage() {
     sinPartidos && "No se pudieron cargar los partidos ni el rendimiento.",
   ].filter((t): t is string => !!t);
 
+  const conIdeas = ideas ? SECCIONES.filter((x) => ideas[x.id].length > 0) : [];
+  const sinIdeas = ideas ? SECCIONES.filter((x) => ideas[x.id].length === 0) : [];
+
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold">
-          Liga Intelligence <span className="text-sm font-normal text-amber-300">*beta</span>
-        </h1>
-        <p className="text-neutral-400 text-sm mt-1">
-          Qué hacer ahora con tu equipo
-          {datos && `, con datos de ${fechaHora(Date.parse(datos.actualizadoEn))}`}.
-        </p>
-        <p className="text-neutral-500 text-xs mt-2">
-          *Beta: son estimaciones propias según valor, rendimiento, próximo rival y saldo. No conocen
-          las alineaciones ni las noticias de última hora.
-        </p>
-      </div>
-
-      <EstadoLiga liga={liga} />
+    <div className="space-y-5">
+      <Titulo beta actualizado={datos?.actualizadoEn} ahora={ahora}>Liga Intelligence</Titulo>
+      <EstadoLiga />
 
       {datos && (
-        <div className="flex gap-2">
-          {([["hacer", "Qué hacer"], ["rivales", "Rivales"]] as const).map(([id, nombre]) => (
-            <button
-              key={id}
-              type="button"
-              aria-pressed={pestana === id}
-              onClick={() => setPestana(id)}
-              className={`rounded-md px-3 py-2 text-sm ${
-                pestana === id ? "bg-emerald-600 text-white font-semibold" : "bg-neutral-900 text-neutral-300"
-              }`}
-            >
-              {nombre}
-            </button>
-          ))}
-        </div>
+        <>
+          <Segmentos opciones={PESTANAS} valor={pestana} onCambio={setPestana} etiqueta="Vista" />
+          <div className="grid grid-cols-2 items-end gap-4 sm:max-w-md">
+            <Campo titulo="Para el equipo">
+              <select className={CONTROL} value={miEquipo} onChange={(e) => liga.elegirEquipo(e.target.value)}>
+                <option value="">Elige el tuyo</option>
+                {datos.equipos.map((e) => (
+                  <option key={e.id} value={e.id}>{e.nombre}</option>
+                ))}
+              </select>
+            </Campo>
+            <Dato titulo="Saldo disponible">
+              <span className={`font-cifra text-2xl font-semibold tabular-nums ${disponible !== null && disponible < 0 ? "text-red-400" : ""}`}>
+                {corto(disponible)}
+              </span>
+            </Dato>
+          </div>
+        </>
       )}
-      {datos && (
-        <div className="grid grid-cols-2 gap-3 rounded-lg border border-neutral-800 p-3">
-          <Campo titulo="Mi equipo">
-            <select className={CONTROL} value={miEquipo} onChange={(e) => liga.elegirEquipo(e.target.value)}>
-              <option value="">Elige el tuyo</option>
-              {datos.equipos.map((e) => (
-                <option key={e.id} value={e.id}>{e.nombre}</option>
-              ))}
-            </select>
-          </Campo>
-          <Dato titulo="Saldo disponible">
-            <span className="font-semibold">{eur(disponible)}</span>
-          </Dato>
-        </div>
-      )}
-      {pestana === "hacer" && avisos.map((t) => (
-        <p key={t} className="rounded-lg border border-amber-900 bg-amber-950/30 p-3 text-amber-200 text-sm">
-          {t}
-        </p>
-      ))}
 
       {pestana === "rivales" && datos && liga.clave && (
-        <PerfilesRivales datos={datos} clave={liga.clave} ligaId={liga.ligaId ?? ""} partidos={partidos} miEquipo={miEquipo} ahora={ahora} />
+        <PerfilesRivales key={liga.ligaId} datos={datos} clave={liga.clave} ligaId={liga.ligaId ?? ""} partidos={partidos} miEquipo={miEquipo} ahora={ahora} />
       )}
+
+      {pestana === "hacer" && avisos.map((t) => <Aviso key={t}>{t}</Aviso>)}
       {pestana === "hacer" && ideas && (
         <>
-          <Seccion
-            titulo="Sube estas cláusulas"
-            explicacion="Tuyos con la cláusula abierta, o que se abre en las próximas 24 horas, que a un rival le saldría rentable y podría pagar."
-            vacio="Ninguna cláusula tuya corre peligro claro en las próximas 24 horas."
-            consejos={ideas.clausulas}
-            ahora={ahora}
-          />
-          <Seccion
-            titulo="Ponlos en el mercado"
-            explicacion="Tuyos que no están a la venta y pierden valor, rinden mal o ya no juegan en LaLiga."
-            vacio="No hay nadie que convenga vender."
-            consejos={ideas.vender}
-            ahora={ahora}
-          />
-          <Seccion
-            titulo="Puja por ellos"
-            explicacion="Los vende LaLiga, están a tu alcance y se espera que suban de valor en 14 días."
-            vacio="LaLiga no vende a nadie que te puedas permitir y vaya a subir."
-            consejos={ideas.pujar}
-            ahora={ahora}
-          />
-          <Seccion
-            titulo="Róbalos por la cláusula"
-            explicacion="Los vende otro mánager, tienen la cláusula abierta y en 7 días se espera que valgan más de lo que pagas."
-            vacio="Ningún jugador en venta por otro mánager sale rentable en 7 días."
-            consejos={ideas.robar}
-            ahora={ahora}
-          />
-          <Seccion
-            titulo="Fichajes por rendimiento"
-            explicacion="Mejorarían tu equipo en el próximo partido, por mercado o pagando la cláusula, y te los puedes permitir."
-            vacio="Nadie a tu alcance mejora claramente lo que tienes."
-            consejos={ideas.fichar}
-            ahora={ahora}
-          />
-          {ideas.bajas.length > 0 && (
-            <Seccion
-              titulo="Bajas y dudas"
-              explicacion="Revisa tu alineación antes de la jornada."
-              vacio=""
-              consejos={ideas.bajas}
-              ahora={ahora}
-            />
+          <nav aria-label="Resumen" className="grid grid-cols-3 gap-2 sm:grid-cols-6">
+            {SECCIONES.map((x) => {
+              const n = ideas[x.id].length;
+              return (
+                <button
+                  key={x.id}
+                  type="button"
+                  disabled={n === 0}
+                  onClick={() => document.getElementById(x.id)?.scrollIntoView({ behavior: "smooth" })}
+                  className="rounded-xl border border-neutral-800 bg-neutral-900/60 px-3 py-2 text-left enabled:hover:border-neutral-500 disabled:border-transparent"
+                >
+                  <span className={`block font-cifra text-2xl font-semibold leading-tight ${n ? "" : "text-neutral-500"}`}>{n}</span>
+                  <span className="text-xs text-neutral-400">{x.corto}</span>
+                </button>
+              );
+            })}
+          </nav>
+          {conIdeas.map((x) => (
+            <section key={x.id} id={x.id} className="scroll-mt-20 space-y-3 pt-2">
+              <div>
+                <h2 className="font-cifra text-2xl font-semibold">{x.titulo}</h2>
+                <p className="max-w-prose text-sm text-neutral-400">{x.explicacion}</p>
+              </div>
+              <ul className={REJILLA}>
+                {ideas[x.id].map((c) => (
+                  <TarjetaConsejo key={c.id} c={c} ahora={ahora} />
+                ))}
+              </ul>
+            </section>
+          ))}
+          {sinIdeas.length > 0 && (
+            <section className="pt-2 text-sm text-neutral-400">
+              <h2 className="font-medium text-neutral-200">Sin nada que hacer</h2>
+              <ul className="mt-1 list-outside list-disc space-y-0.5 pl-4">
+                {sinIdeas.map((x) => (
+                  <li key={x.id}>{x.vacio}</li>
+                ))}
+              </ul>
+            </section>
           )}
+          <Explicacion titulo="Qué tiene en cuenta">
+            <p>
+              Son estimaciones propias según valor, rendimiento, próximo rival y saldo. No conocen las alineaciones ni
+              las noticias de última hora.
+            </p>
+          </Explicacion>
         </>
       )}
     </div>

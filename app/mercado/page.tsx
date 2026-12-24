@@ -2,13 +2,12 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Dato from "@/components/Dato";
-import DatoProyeccion from "@/components/DatoProyeccion";
 import HistoricoValor from "@/components/HistoricoValor";
-import { colorCambio, eur, fechaHora, pct } from "@/lib/formato";
-import { LIGA_API_URL, cargarMercado, cargarProyecciones } from "@/lib/ligaViva";
-import { useLigaElegida } from "@/lib/useLigaElegida";
-import SelectorLiga from "@/components/SelectorLiga";
-import { evaluarMercado, textoRestante, type Oferta, type Proyecciones } from "@/lib/robos";
+import { Aviso, BOTON_SUAVE, Cambio, Cargando, Explicacion, Importe, Jugador, REJILLA, Segmentos, TARJETA, Titulo, ValorFuturo } from "@/components/Ui";
+import { useLiga } from "@/lib/LigaProvider";
+import { corto, eur } from "@/lib/formato";
+import { LIGA_API_URL, cargarMercado } from "@/lib/ligaViva";
+import { evaluarMercado, textoRestante, type Oferta } from "@/lib/robos";
 import type { MercadoPublico } from "@/worker/src/laliga";
 
 const REFRESCO_MS = 5 * 60_000;
@@ -26,77 +25,61 @@ function TarjetaOferta({ o, ahora }: { o: Oferta; ahora: number }) {
   const [abierto, setAbierto] = useState(false);
   const j = o.jugador;
   return (
-    <div className="rounded-lg border border-neutral-800 bg-neutral-900/40 p-4 space-y-3">
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0">
-          <div className="font-medium truncate">{j.nombre}</div>
-          <div className="text-xs text-neutral-500">
-            {j.club ?? "—"} · {j.posicion ?? "—"}
-            {j.deManager && " · lo vende un mánager"}
+    <li className={`${TARJETA} space-y-4`}>
+      <div className="flex items-start justify-between gap-3">
+        <Jugador nombre={j.nombre} club={j.club} posicion={j.posicion}>
+          {j.deManager && " · lo vende un mánager"}
+        </Jugador>
+        <div className="shrink-0 text-right">
+          <div className={`font-cifra text-2xl font-semibold leading-none ${o.puja ? "" : "text-neutral-400"}`}>
+            {o.puja === null ? "Sin dato" : o.puja === 0 ? "No rentable" : corto(o.puja)}
           </div>
-        </div>
-        <div className="text-right shrink-0">
-          <div className="text-[10px] uppercase text-neutral-500">Puja rentable (est.)</div>
-          <div className={o.puja === 0 ? "text-sm text-red-400" : "font-semibold"}>
-            {o.puja === null ? "Sin dato" : o.puja === 0 ? "Sin rentabilidad" : eur(o.puja)}
-          </div>
+          <div className="mt-1 text-xs text-neutral-400">{o.puja ? "puja hasta" : "a 14 días"}</div>
         </div>
       </div>
-      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-sm">
-        <Dato titulo="Precio de salida">{eur(j.precio)}</Dato>
+      <div className="grid grid-cols-3 gap-3">
+        <Dato titulo="Sale por"><Importe n={j.precio} /></Dato>
         <Dato titulo="Valor hoy">
-          {eur(j.valor)}{" "}
-          <span className={`text-xs ${colorCambio(o.cambioDiario)}`}>{pct(o.cambioDiario, 1)}</span>
+          <Importe n={j.valor} />
+          <span className="block"><Cambio n={o.cambioDiario} /></span>
         </Dato>
-        <DatoProyeccion p={o.proyeccion} />
+        <Dato titulo="En 14 días"><ValorFuturo p={o.proyeccion} /></Dato>
       </div>
-      <div className="flex items-center justify-between gap-2 text-xs">
-        <span className="text-neutral-400">
-          {j.cierra && `Cierra en ${textoRestante(Date.parse(j.cierra) - ahora)}`}
-        </span>
-        <button
-          type="button"
-          aria-expanded={abierto}
-          onClick={() => setAbierto(!abierto)}
-          className="rounded-md bg-neutral-800 px-3 py-1.5 text-neutral-200 shrink-0"
-        >
+      <div className="flex items-center justify-between gap-2 border-t border-neutral-800 pt-3 text-sm text-neutral-300">
+        <span>{j.cierra && `Cierra en ${textoRestante(Date.parse(j.cierra) - ahora)}`}</span>
+        <button type="button" aria-expanded={abierto} onClick={() => setAbierto(!abierto)} className={BOTON_SUAVE}>
           {abierto ? "Cerrar" : "Detalle"}
         </button>
       </div>
-      {abierto && <HistoricoValor t={o.tendencia} />}
-    </div>
+      {abierto && (
+        <HistoricoValor t={o.tendencia}>
+          <Dato titulo="Precio exacto">{eur(j.precio)}</Dato>
+          {o.puja ? <Dato titulo="Puja rentable exacta">{eur(o.puja)}</Dato> : null}
+        </HistoricoValor>
+      )}
+    </li>
   );
 }
 
 export default function MercadoPage() {
-  const { clave, ligaId, ligas, elegirLiga } = useLigaElegida();
-  const [mercado, setMercado] = useState<MercadoPublico | null>(null);
-  const [proy, setProy] = useState<Proyecciones | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [ahora, setAhora] = useState(0);
+  const { clave, ligaId, proy, ahora } = useLiga();
+  // Con el id de su liga: al cambiar arriba, lo de la anterior deja de valer.
+  const [leido, setLeido] = useState<{ ligaId: string; mercado?: MercadoPublico; error?: string } | null>(null);
   const [vendedor, setVendedor] = useState<Vendedor>("laliga");
-
-  useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setAhora(Date.now());
-    const reloj = setInterval(() => setAhora(Date.now()), 30_000);
-    // Sin proyecciones el mercado sigue siendo útil: solo faltan las estimaciones.
-    cargarProyecciones().then(setProy, () => {});
-    return () => clearInterval(reloj);
-  }, []);
+  const { mercado = null, error = null } = leido?.ligaId === ligaId ? leido! : {};
 
   useEffect(() => {
     if (!LIGA_API_URL || ligaId === null) return;
-    // Al cambiar de liga, lo que llegue tarde de la anterior no vale.
     let vigente = true;
     const cargar = () =>
       cargarMercado(clave, ligaId).then(
-        (m) => {
-          if (!vigente) return;
-          setMercado(m);
-          setError(null);
-        },
-        (e) => vigente && setError(e instanceof Error ? e.message : "Error desconocido")
+        (m) => vigente && setLeido({ ligaId, mercado: m }),
+        (e) =>
+          vigente &&
+          setLeido((a) => ({
+            ...(a?.ligaId === ligaId ? a : { ligaId }),
+            error: e instanceof Error ? e.message : "Error desconocido",
+          }))
       );
     cargar();
     const refresco = setInterval(cargar, REFRESCO_MS);
@@ -114,78 +97,44 @@ export default function MercadoPage() {
 
   return (
     <div className="space-y-5">
-      <div>
-        <h1 className="text-2xl font-bold">Mercado</h1>
-        <p className="text-neutral-400 text-sm mt-1">
-          {mercado
-            ? `El mercado real de la liga, leído el ${fechaHora(Date.parse(mercado.actualizadoEn))}.`
-            : "El mercado real de la liga."}
-        </p>
-        <p className="text-neutral-500 text-xs mt-2">
-          Puja rentable: lo máximo que podrías pagar con un 50% de probabilidad estimada de que el
-          valor llegue a esa cifra en 14 días. Es una estimación propia, sin contar lesiones ni
-          partidos.
-        </p>
-      </div>
-
-      <SelectorLiga
-        ligas={ligas}
-        ligaId={ligaId}
-        onElegir={(id) => {
-          setMercado(null);
-          setError(null);
-          elegirLiga(id);
-        }}
-      />
-      {!LIGA_API_URL && (
-        <p className="rounded-lg border border-amber-900 bg-amber-950/30 p-4 text-amber-200 text-sm">
-          Falta conectar esta página con LaLiga Fantasy.
-        </p>
-      )}
-      {error && (
-        <p className="rounded-lg border border-red-900 bg-red-950/40 p-3 text-red-300 text-sm">
-          No se pudo leer el mercado: {error}
-        </p>
-      )}
-      {LIGA_API_URL && !mercado && !error && (
-        <p className="text-sm text-neutral-500">Cargando el mercado…</p>
-      )}
+      <Titulo actualizado={mercado?.actualizadoEn} ahora={ahora}>Mercado</Titulo>
+      {!LIGA_API_URL && <Aviso>Falta conectar esta página con LaLiga Fantasy.</Aviso>}
+      {error && <Aviso tono="error">No se pudo leer el mercado: {error}</Aviso>}
+      {LIGA_API_URL && !mercado && !error && <Cargando que="el mercado" />}
       {mercado && ofertas.length === 0 && (
-        <p className="text-sm text-neutral-500">
-          No hay jugadores en el mercado ahora mismo. Si acaba de cambiar, los nuevos tardan hasta
-          media hora en aparecer.
+        <p className="text-sm text-neutral-400">
+          No hay jugadores en el mercado ahora mismo. Si acaba de cambiar, los nuevos tardan hasta media hora en
+          aparecer.
         </p>
       )}
       {ofertas.length > 0 && (
-        <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Quién vende">
-          <span className="text-sm text-neutral-400 mr-1">Vende:</span>
-          {VENDEDORES.map(([id, nombre]) => (
-            <button
-              key={id}
-              type="button"
-              aria-pressed={vendedor === id}
-              onClick={() => setVendedor(id)}
-              className={`rounded-md px-3 py-2 text-sm ${
-                vendedor === id ? "bg-emerald-600 text-white font-semibold" : "bg-neutral-900 text-neutral-300"
-              }`}
-            >
-              {nombre} ({ofertas.filter((o) => vendidoPor(o, id)).length})
-            </button>
-          ))}
-        </div>
+        <>
+          <div className="space-y-2 sm:flex sm:items-start sm:justify-between sm:gap-4 sm:space-y-0">
+            <Segmentos
+              etiqueta="Quién vende"
+              opciones={VENDEDORES.map(([id, nombre]) => [id, nombre, ofertas.filter((o) => vendidoPor(o, id)).length] as const)}
+              valor={vendedor}
+              onCambio={setVendedor}
+            />
+            <Explicacion titulo="Qué es la puja rentable">
+              <p>
+                Lo máximo que podrías pagar con un 50% de probabilidad estimada de que el valor llegue a esa cifra en
+                14 días. Es una estimación propia, sin contar lesiones ni partidos.
+              </p>
+            </Explicacion>
+          </div>
+          {visibles.length === 0 && (
+            <p className="text-sm text-neutral-400">
+              {vendedor === "laliga" ? "LaLiga no vende a nadie ahora mismo." : "Ningún mánager vende a nadie ahora mismo."}
+            </p>
+          )}
+          <ul className={REJILLA}>
+            {visibles.map((o) => (
+              <TarjetaOferta key={o.jugador.id} o={o} ahora={ahora} />
+            ))}
+          </ul>
+        </>
       )}
-      {ofertas.length > 0 && visibles.length === 0 && (
-        <p className="text-sm text-neutral-500">
-          {vendedor === "laliga"
-            ? "LaLiga no vende a nadie ahora mismo."
-            : "Ningún mánager vende a nadie ahora mismo."}
-        </p>
-      )}
-      <div className="space-y-3">
-        {visibles.map((o) => (
-          <TarjetaOferta key={o.jugador.id} o={o} ahora={ahora} />
-        ))}
-      </div>
     </div>
   );
 }

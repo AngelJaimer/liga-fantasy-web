@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { abreEn, buscarRobos, cuentaAtras, evaluarMercado, evaluarRobo, textoRestante, ventanaCerradaHasta } from "../lib/robos.ts";
+import {
+  riesgoDePerder, abreEn, buscarRobos, cuentaAtras, evaluarMercado, evaluarRobo, textoRestante, ventanaCerradaHasta } from "../lib/robos.ts";
 import type { Filtros, Proyecciones } from "../lib/robos.ts";
 import type { DatosLiga, EnMercado, JugadorLiga } from "../worker/src/laliga.ts";
 
@@ -95,4 +96,19 @@ test("texto de la cuenta atrás", () => {
   assert.equal(textoRestante(26 * 3_600_000), "1 d 2 h");
   assert.equal(textoRestante(90 * 60_000), "1 h 30 min");
   assert.equal(textoRestante(30_000), "1 min");
+});
+
+test("riesgo de no vender: por tendencia, y nada con proyecciones antiguas", () => {
+  const conRiesgo = { ...modelo, grupos: modelo.grupos.map((g) => ({ ...g, cae: 0.9, peor: 0.8 })) };
+  const proy = {
+    actualizadoEn: "",
+    valorMinimo: 1_000_000,
+    modelos: { 7: conRiesgo, 14: conRiesgo, 30: conRiesgo },
+    jugadores: { x: { hasta: "", valores: [11e6, 10e6], max: [11e6, ""], min: [10e6, ""] } },
+  } as never;
+  const j = { id: "x", valor: 10e6 } as never;
+  const [a, b] = riesgoDePerder(j, proy);
+  assert.deepEqual([a.dias, a.prob, Math.round(a.perdida), b.dias], [7, 0.9, 2e6, 14]);
+  assert.deepEqual(riesgoDePerder({ id: "x", valor: 500_000 } as never, proy), []);
+  assert.deepEqual(riesgoDePerder(j, { ...(proy as object), modelos: { 7: modelo, 14: modelo, 30: modelo } } as never), []);
 });

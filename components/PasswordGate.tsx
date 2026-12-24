@@ -1,6 +1,8 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
+import { CONTROL } from "@/components/Campo";
+import { BOTON } from "@/components/Ui";
 
 // Esto NO es seguridad de verdad: el sitio es estático y público, así que
 // cualquiera con ganas puede leer este hash en el JS servido y, con tiempo,
@@ -53,10 +55,10 @@ export default function PasswordGate({ children }: { children: React.ReactNode }
       <div className="flex-1 flex items-center justify-center px-4">
         <form
           onSubmit={onSubmit}
-          className="w-full max-w-sm space-y-4 rounded-lg border border-neutral-800 bg-neutral-900/60 p-6"
+          className="w-full max-w-sm space-y-4 rounded-xl border border-neutral-800 bg-neutral-900/60 p-6"
         >
           <div>
-            <h1 className="text-lg font-semibold">⚽ Liga Fantasy</h1>
+            <h1 className="font-cifra text-2xl font-semibold">Liga Fantasy</h1>
             <p className="text-sm text-neutral-400 mt-1">
               Solo para el grupo — pide la contraseña si no la tienes.
             </p>
@@ -70,14 +72,15 @@ export default function PasswordGate({ children }: { children: React.ReactNode }
               setError(false);
             }}
             placeholder="Contraseña"
-            className="w-full rounded-md border border-neutral-700 bg-neutral-950 px-3 py-2 text-sm text-neutral-100 outline-none focus:border-emerald-500"
+            aria-label="Contraseña"
+            className={CONTROL}
           />
           {error && (
             <p className="text-sm text-red-400">Contraseña incorrecta.</p>
           )}
           <button
             type="submit"
-            className="w-full rounded-md bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-500 transition"
+            className={`w-full ${BOTON}`}
           >
             Entrar
           </button>

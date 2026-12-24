@@ -3,15 +3,16 @@
 import { useEffect, useMemo, useState } from "react";
 import Dato from "@/components/Dato";
 import type { Partidos } from "@/lib/inteligencia";
-import { colorCambio, eur, pct } from "@/lib/formato";
+import { Aviso, Cargando, Explicacion, Importe, REJILLA, TARJETA } from "@/components/Ui";
+import { colorCambio, corto, pct } from "@/lib/formato";
 import { cargarOperaciones, cargarValores, type DatosVivos } from "@/lib/ligaViva";
 import { crearPerfiles, type FichajeDetallado, type Nivel, type Perfil } from "@/lib/perfiles";
 import type { Operaciones, SaldoRival, ValoresDiarios } from "@/worker/src/saldos";
 
 const COLOR: Record<Nivel, string> = {
-  Peligroso: "bg-red-950 text-red-300 border-red-800",
-  "A vigilar": "bg-amber-950 text-amber-300 border-amber-800",
-  "No peligroso": "bg-emerald-950 text-emerald-300 border-emerald-800",
+  Peligroso: "bg-red-400/15 text-red-300",
+  "A vigilar": "bg-amber-300/15 text-amber-200",
+  "No peligroso": "bg-emerald-400/15 text-emerald-300",
 };
 
 const lectura = (n: number) =>
@@ -38,12 +39,12 @@ function Fila({ f, nombres }: { f: FichajeDetallado; nombres: Map<string, string
       <div className="flex justify-between gap-3">
         <span>{f.nombre}</span>
         <span className={`tabular-nums ${colorCambio(f.resultado)}`}>
-          {f.resultado === null ? "—" : `${eur(f.resultado)} (${pct(f.resultado / f.precio)})`}
+          {f.resultado === null ? "—" : `${corto(f.resultado)} (${pct(f.resultado / f.precio)})`}
         </span>
       </div>
-      <div className="flex justify-between gap-3 text-xs text-neutral-500">
+      <div className="flex justify-between gap-3 text-sm text-neutral-400">
         <span>
-          {fecha(f.en)} · {eur(f.precio)} · {f.de ? `de ${nombres.get(f.de) ?? "otro mánager"}` : "de LaLiga"}
+          {fecha(f.en)} · <Importe n={f.precio} /> · {f.de ? `de ${nombres.get(f.de) ?? "otro mánager"}` : "de LaLiga"}
           {f.salida ? ` · vendido el ${fecha(f.salida.en)}` : " · lo tiene"}
         </span>
         <span className="shrink-0">{f.puntos} pts</span>
@@ -55,34 +56,42 @@ function Fila({ f, nombres }: { f: FichajeDetallado; nombres: Map<string, string
 function Tarjeta({ p, saldo, nombres }: { p: Perfil; saldo?: SaldoRival; nombres: Map<string, string> }) {
   const buenos = p.ultimos.filter((f) => (f.resultado ?? 0) > 0).length;
   return (
-    <li className="space-y-3 rounded-lg border border-neutral-800 bg-neutral-900/40 p-4">
+    <li className={`${TARJETA} space-y-4`}>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-lg font-semibold">{nombres.get(p.equipoId) ?? "—"}</h2>
-        <span className={`rounded-md border px-2 py-1 text-sm font-semibold ${COLOR[p.nivel]}`}>
+        <h2 className="min-w-0 truncate font-cifra text-2xl font-semibold">{nombres.get(p.equipoId) ?? "—"}</h2>
+        <span className={`rounded-lg px-2.5 py-1 text-sm font-semibold ${COLOR[p.nivel]}`}>
           {p.nivel} · {p.peligro}/100
         </span>
       </div>
-      <p className="text-sm text-neutral-300">
-        {p.estrategia === null || p.ventaja === null ? (
-          "Pocos fichajes para saber si acierta por suerte o por estrategia."
-        ) : (
-          <>
-            <span className="font-semibold">Suerte o estrategia: {p.estrategia}/100</span>, {lectura(p.estrategia)}. En 7
-            días, sus fichajes rinden un {pct(p.ventaja, 1)} frente a jugadores de valor parecido.
-          </>
-        )}
-      </p>
-      <div className="grid grid-cols-2 gap-2 text-sm sm:grid-cols-3">
-        <Dato titulo="Fichajes en positivo">
+      {p.estrategia === null || p.ventaja === null ? (
+        <p className="text-sm text-neutral-400">Pocos fichajes para saber si acierta por suerte o por estrategia.</p>
+      ) : (
+        <div className="space-y-1.5 text-sm">
+          <p className="flex justify-between gap-3">
+            <span>Suerte o estrategia: {lectura(p.estrategia)}</span>
+            <span className="font-semibold tabular-nums">{p.estrategia}/100</span>
+          </p>
+          {/* La marca del centro es fichar al azar. */}
+          <div aria-hidden className="relative h-1.5 rounded-full bg-neutral-800">
+            <div className="h-full rounded-full bg-neutral-300" style={{ width: `${p.estrategia}%` }} />
+            <div className="absolute -top-1 left-1/2 h-3.5 w-0.5 bg-neutral-500" />
+          </div>
+          <p className="text-neutral-400">
+            En 7 días, sus fichajes rinden un {pct(p.ventaja, 1)} frente a jugadores de valor parecido.
+          </p>
+        </div>
+      )}
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+        <Dato titulo="Fichajes rentables">
           {p.total.enPositivo} de {p.total.conResultado}
         </Dato>
-        <Dato titulo="Resultado de la temporada">
-          <span className={colorCambio(p.total.resultado)}>{eur(p.total.resultado)}</span>
+        <Dato titulo="Resultado total">
+          <span className={colorCambio(p.total.resultado)}>{corto(p.total.resultado)}</span>
         </Dato>
-        <Dato titulo="Puntos por jornada (5 últ.)">
+        <Dato titulo="Puntos, últimas 5 j.">
           {p.forma === null ? "—" : p.forma.toLocaleString("es-ES", { maximumFractionDigits: 1 })}
         </Dato>
-        <Dato titulo="Fichados a mánagers (30 d)">{p.aManagersMes}</Dato>
+        <Dato titulo="Quitados en 30 días">{p.aManagersMes}</Dato>
         <Dato titulo="Aguanta un fichaje">{p.diasMediana === null ? "—" : `${Math.round(p.diasMediana)} días`}</Dato>
       </div>
       <ul className="list-outside list-disc space-y-0.5 pl-4 text-sm text-neutral-300">
@@ -144,24 +153,26 @@ export default function PerfilesRivales({
   );
   const nombres = new Map(datos.equipos.map((e) => [e.id, e.nombre]));
 
-  if (error) return <p className="text-sm text-amber-300">No se pudieron cargar los fichajes de la liga: {error}</p>;
-  if (!miEquipo) return <p className="text-sm text-amber-300">Elige tu equipo para ver a tus rivales.</p>;
+  if (error) return <Aviso>No se pudieron cargar los fichajes de la liga: {error}</Aviso>;
+  if (!miEquipo) return <Aviso>Elige tu equipo para ver a tus rivales.</Aviso>;
   if (cargado && !cargado.operaciones.completo) {
     return <p className="text-sm text-neutral-400">El historial de la liga aún se está descargando.</p>;
   }
   if (cargado && partidos && !partidos.historial) {
     return <p className="text-sm text-neutral-400">Faltan los puntos de cada jugador: llegarán con la próxima publicación.</p>;
   }
-  if (!perfiles) return <p className="text-sm text-neutral-400">Calculando perfiles…</p>;
+  if (!perfiles) return <Cargando que="los perfiles" />;
   return (
     <div className="space-y-3">
-      <p className="text-xs text-neutral-500">
+      <Explicacion titulo="Cómo se calcula el peligro">
+       <p>
         El peligro compara a tus rivales entre sí: forma (25 %), acierto al fichar (25 %), fichajes a otros mánagers (20 %),
         clasificación (15 %) y dinero estimado (15 %). El resultado de cada fichaje es la venta, o su valor de hoy, menos el
         precio; no incluye subidas de cláusula de jugadores que ya vendió. Los puntos son los que hizo mientras era suyo, lo
         alineara o no.
-      </p>
-      <ul className="space-y-3">
+       </p>
+      </Explicacion>
+      <ul className={REJILLA}>
         {perfiles.map((p) => (
           <Tarjeta key={p.equipoId} p={p} saldo={datos.saldos?.equipos.find((s) => s.equipoId === p.equipoId)} nombres={nombres} />
         ))}
