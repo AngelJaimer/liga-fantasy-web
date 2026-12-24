@@ -1,6 +1,6 @@
 {
   "fuente": "https://www.futbolfantasy.com/analytics/laliga-fantasy/mercado",
-  "actualizadoEn": "2026-12-24T09:43:16.467Z",
+  "actualizadoEn": "2026-12-24T13:38:19.327Z",
   "totalJugadores": 698,
   "jugadores": [
     {
@@ -1654,7 +1654,7 @@
       "valorHace1d": 709987,
       "valorHace7d": 699185,
       "valorHace30d": 674741,
-      "pujaMaximaRentable": 759310,
+      "pujaMaximaRentable": 785560,
       "sinRentabilidad": false,
       "valorMax30d": 711446,
       "valorMin30d": 675938
@@ -2470,7 +2470,7 @@
       "valorHace1d": 39015439,
       "valorHace7d": 36156497,
       "valorHace30d": 32676060,
-      "pujaMaximaRentable": 44060498,
+      "pujaMaximaRentable": 44018498,
       "sinRentabilidad": false,
       "valorMax30d": 39558073,
       "valorMin30d": 29027217
