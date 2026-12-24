@@ -7,6 +7,7 @@ import {
   RUTAS,
   canjearCodigo,
   crearLogin,
+  describirHistorico,
   equipoPropio,
   extraerCodigo,
   jornadasCerradas,
@@ -338,6 +339,27 @@ export class Liga extends DurableObject<Env> {
     return jornadas;
   }
 
+  /** Prueba de solo lectura: averiguar cómo se pide el histórico entero. */
+  async probarHistorico(): Promise<Resultado<string>> {
+    return this.intentar(async () => {
+      const liga = this.kv.get<LigaElegida>("liga");
+      if (!liga) throw new ErrorLaLiga(409, "Falta conectar la cuenta y elegir la liga.");
+      const salida: Record<string, unknown> = {};
+      for (const sufijo of ["", "/1", "/2", "?page=2", "?offset=30", "?limit=200"]) {
+        await scheduler.wait(PAUSA_ENTRE_PLANTILLAS);
+        try {
+          salida[`history${sufijo}`] = describirHistorico(await this.leerConSesion(RUTAS.historico(liga.id) + sufijo));
+        } catch (e) {
+          if (!(e instanceof ErrorLaLiga) || e.status === 409) throw e;
+          salida[`history${sufijo}`] = `error ${e.status}`;
+          // Aquí un rechazo no debe pausar los datos de la liga, pero tampoco se insiste.
+          if (e.status === 403 || e.status === 429) break;
+        }
+      }
+      return JSON.stringify(salida, null, 1);
+    });
+  }
+
   premios(): (Premios & { actualizadoEn: string }) | null {
     const datos = this.kv.get<DatosLiga>("datos");
     const guardadas = this.kv.get<JornadasGuardadas>("jornadas");
@@ -510,6 +532,8 @@ export default {
           return respuesta(await liga.elegirLiga(await campo(request, "id")));
         case "/admin/actualizar":
           return respuesta(await liga.actualizar());
+        case "/admin/historico":
+          return respuesta(await liga.probarHistorico());
         case "/admin/desconectar":
           await liga.desconectar();
           return json({ datos: null });
