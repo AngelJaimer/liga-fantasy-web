@@ -54,6 +54,9 @@ cuenta atrás de las cláusulas bloqueadas y la clasificación. Tiene dos piezas
   rivales y rendimiento). La fórmula de puntos esperados y cómo se probó están
   en la cabecera del script.
 
+**Lo que cuesta un jugador aún bloqueado:** su cláusula nunca está por debajo de su valor, así
+que el margen se calcula con lo que se espera que cueste el día que se abra.
+
 **Cómo se calcula la probabilidad de recuperar una cláusula:** se agrupan todos
 los casos de la temporada por el último cambio diario de valor y se mira en qué
 fracción el valor alcanzó el precio de la cláusula en los 7 o 14 días

@@ -6,7 +6,7 @@ import type { DatosVivos } from "@/lib/ligaViva";
 import { corto, fechaHora } from "@/lib/formato";
 import { puedePagar } from "@/lib/pagadores";
 import { abreEn, textoRestante, ventanaCerradaHasta } from "@/lib/robos";
-import { saldoConFrecuencia, type Desglose, type Habitos, type Partida, type SaldoRival } from "@/worker/src/saldos";
+import type { Desglose, Habitos, Partida, SaldoRival } from "@/worker/src/saldos";
 
 // El `|| 0` evita el «-0 M€».
 const millones = (n: number) =>
@@ -36,7 +36,7 @@ function leerGuardado<T>(clave: string): T | null {
 
 function Perfil({ h }: { h: Habitos }) {
   const partes = [
-    h.conMotivo > 0 && `Ha subido ${h.subidos} de ${h.conMotivo} cláusulas que tenía motivo para subir`,
+    h.desbloqueados > 0 && `Ha subido la cláusula a ${h.subidos} de los ${h.desbloqueados} jugadores que tiene ya sin bloqueo`,
     h.sobreprecio !== null &&
       `ficha de LaLiga un ${Math.abs(h.sobreprecio * 100).toLocaleString("es-ES", { maximumFractionDigits: 1 })} % por ${h.sobreprecio < 0 ? "debajo" : "encima"} del valor`,
   ].filter(Boolean);
@@ -122,8 +122,11 @@ export default function SaldosRivales({ datos, miEquipo, ahora }: { datos: Datos
   const verSaldo = (r: SaldoRival) => {
     if (r.partida) return { medio: null, bajo: r.min, alto: r.max };
     const criterio = modelo === "criterio" ? criterios[r.equipoId] : undefined;
-    const medio = criterio === undefined ? r.probable?.medio : saldoConFrecuencia(r, criterio, r.probable?.cobro ?? 0.5);
-    return { medio: medio ?? null, bajo: r.probable?.bajo ?? r.min, alto: r.probable?.alto ?? r.max };
+    const bajo = r.probable?.bajo ?? r.min;
+    const alto = r.probable?.alto ?? r.max;
+    // Cuanto más sube cláusulas, más cerca del extremo bajo.
+    const medio = criterio === undefined ? r.probable?.medio : Math.round(alto - criterio * (alto - bajo));
+    return { medio: medio ?? null, bajo, alto };
   };
   const cambiarModelo = (m: Modelo) => {
     localStorage.setItem(CLAVE_MODELO, JSON.stringify(m));
@@ -208,8 +211,12 @@ export default function SaldosRivales({ datos, miEquipo, ahora }: { datos: Datos
               del 20 % del valor del equipo.
             </p>
             <p>
-              Probada con ligas inventadas sobre precios reales, el saldo cae dentro del margen unas 8 de cada 10 veces
-              y tiende a quedarse por debajo de la cifra central. No incluye el dinero extra que da LaLiga al empezar
+              La cláusula sube sola cuando el valor del jugador la supera, y eso no lo paga nadie: solo se cuenta lo
+              que pasa de ahí.
+            </p>
+            <p>
+              Probada con ligas inventadas sobre precios reales, el saldo cae dentro del margen algo más de 8 de cada 10
+              veces y la cifra central falla por unos 20 M€ de media y tiende a quedarse algo alta. No incluye el dinero extra que da LaLiga al empezar
               con una plantilla floja.
             </p>
           </Explicacion>

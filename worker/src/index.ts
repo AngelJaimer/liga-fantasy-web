@@ -5,7 +5,7 @@ import { ANTELACION, aperturas, buscarChat, chatDelCodigo, enlaceBot, enviar, me
 import { partir, type Amigo, type Registro } from "./registro.ts";
 import { calcularPremios, type Premios } from "./premios.ts";
 import { estimarProbables } from "./estimacion.ts";
-import { RECOMPENSAS, analizar, detectarSubidas, estimarSaldos, operacionesDe, ponerClausulas, ponerPlantillas, ponerValores, plantillasIniciales, type Inicial, type Jornada, type Movimiento, type Operaciones, type Partida, type Recompensa, type Saldos, type Subida, type ValoresDiarios } from "./saldos.ts";
+import { RECOMPENSAS, analizar, detectarSubidas, estimarSaldos, operacionesDe, ponerClausulas, soloPagadas, ponerPlantillas, ponerValores, plantillasIniciales, type Inicial, type Jornada, type Movimiento, type Operaciones, type Partida, type Recompensa, type Saldos, type Subida, type ValoresDiarios } from "./saldos.ts";
 import {
   ErrorLaLiga,
   RUTAS,
@@ -96,10 +96,14 @@ const DESCANSO_WEB = 2 * MINUTO;
 const CUENTAS_A_LA_VEZ = 3;
 /** Lo que se guarda de cada liga; lo demás (sesión, avisos, fichas) es común. */
 const CLAVES_LIGA = [
-  "datos", "jornadas", "tablon", "usuarios", "subidas", "partidas", "premium", "valoresExactosEn", "iniciales", "revisadoHasta", "ultimoError",
+  "datos", "jornadas", "tablon", "usuarios", "subidas", "subidasPagadas", "partidas", "premium", "aperturasEn", "iniciales", "revisadoHasta", "ultimoError",
 ] as const;
 type ClaveLiga = (typeof CLAVES_LIGA)[number];
 type Resultado<T> = { ok: true; datos: T } | { ok: false; status: number; error: string };
+
+/** Las vistas hasta ahora. Las guardadas con el nombre antiguo incluyen algunas que nadie pagó. */
+const subidasDe = (kv: { get<T>(clave: ClaveLiga): T | undefined }) =>
+  kv.get<Subida[]>("subidasPagadas") ?? soloPagadas(kv.get<Subida[]>("subidas") ?? []);
 
 /**
  * Único dueño de la sesión y de los datos de una cuenta de LaLiga. Al ser un solo objeto, dos
@@ -225,7 +229,7 @@ export class Liga extends DurableObject<Env> {
       jugadores: datos.jugadores.map(({ id, equipoId, valor, clausula, bloqueadaHasta }) => ({ id, equipoId, valor, clausula, bloqueadaHasta })),
       miEquipo: datos.miEquipo,
       saldos: datos.saldos,
-      subidas: kv.get<Subida[]>("subidas") ?? [],
+      subidas: subidasDe(kv),
       partidas: kv.get<Record<string, Partida>>("partidas") ?? {},
       jornadas: kv.get<JornadasGuardadas>("jornadas") ?? {},
       inicios: this.kv.get<{ fechas: Record<string, string> }>("inicios")?.fechas ?? {},
@@ -341,7 +345,7 @@ export class Liga extends DurableObject<Env> {
     const ahora = Date.now();
     const previos = kv.get<DatosLiga>("datos");
     const subidas = [
-      ...(kv.get<Subida[]>("subidas") ?? []),
+      ...subidasDe(kv),
       ...detectarSubidas(previos?.jugadores ?? [], jugadores, ahora),
     ];
     const usuarios = usuariosDe(clasificacion);
@@ -363,7 +367,8 @@ export class Liga extends DurableObject<Env> {
       jornadas: await this.jornadasEmpezadas(jornadas ?? {}, ahora),
       recompensas,
       esPremium: premium,
-      iniciales: kv.get<Inicial[]>("iniciales"),
+      // Las guardadas antes de saber con qué cláusula empiezan no sirven.
+      iniciales: kv.get<Inicial[]>("iniciales")?.filter((i) => i.clausula),
       ahora,
     };
     const datos: DatosLiga = {
@@ -382,7 +387,8 @@ export class Liga extends DurableObject<Env> {
     kv.put("datos", datos);
     kv.put("tablon", tablon);
     kv.put("usuarios", usuarios);
-    kv.put("subidas", subidas);
+    kv.put("subidasPagadas", subidas);
+    kv.delete("subidas");
     kv.put("partidas", partidas);
     if (jornadas) kv.put("jornadas", jornadas);
     kv.delete("ultimoError");
@@ -624,7 +630,7 @@ export class Liga extends DurableObject<Env> {
   }
 
   private saldos(base: Parameters<typeof estimarSaldos>[0], partidas: Record<string, Partida>): Saldos {
-    const { saldos: libre, evidencias, niveles } = analizar(base);
+    const { saldos: libre, evidencias, niveles, abiertas } = analizar(base);
     const seguido = estimarSaldos({ ...base, partidas });
     // Desde un saldo conocido se ve cada gasto: lo que sobra es lo cobrado por los anuncios.
     const c = seguido.control;
@@ -633,7 +639,7 @@ export class Liga extends DurableObject<Env> {
         ? Math.min(1, Math.max(0, 1 - (c.max - c.real) / c.desglose.diarias))
         : null;
     const { equipos, aCiegas } = libre.completo
-      ? estimarProbables({ evidencias, niveles, propio: base.propio, cobroVisto })
+      ? estimarProbables({ evidencias, niveles, abiertas, propio: base.propio, cobroVisto })
       : { equipos: {}, aCiegas: null };
     return {
       ...seguido,
@@ -695,7 +701,7 @@ export class Liga extends DurableObject<Env> {
   /** Es un extra: sin los valores se estima igual, con un rango más ancho. */
   private async conValores(ligaId: string, tablon: Tablon, jugadores: JugadorLiga[], usuarios: Record<string, string>): Promise<Tablon> {
     // Con el historial a medias se espera, para no bajar el fichero varias veces.
-    const recientes = Date.now() - (this.de(ligaId).get<number>("valoresExactosEn") ?? 0) < RELEER_VALORES;
+    const recientes = Date.now() - (this.de(ligaId).get<number>("aperturasEn") ?? 0) < RELEER_VALORES;
     if (!tablon.completo || recientes) return tablon;
     try {
       const res = await fetch(this.env.VALORES_URL, { signal: AbortSignal.timeout(15_000) });
@@ -704,7 +710,7 @@ export class Liga extends DurableObject<Env> {
       const movimientos = ponerPlantillas(ponerValores(tablon.movimientos, valores), jugadores, usuarios, valores);
       this.de(ligaId).put("iniciales", plantillasIniciales(movimientos, jugadores, usuarios, valores));
       // La web tarda en publicarse más que el Worker: hasta que el fichero traiga los exactos, se reintenta.
-      if (valores.exacto) this.de(ligaId).put("valoresExactosEn", Date.now());
+      if (valores.exacto) this.de(ligaId).put("aperturasEn", Date.now());
       return { ...tablon, movimientos };
     } catch (e) {
       console.warn("No se pudieron leer los valores diarios:", e instanceof Error ? e.message : e);

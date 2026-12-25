@@ -27,6 +27,8 @@ export type Proyeccion = Record<7 | 14 | 30, number>;
 export type Robo = {
   jugador: JugadorLiga;
   clausula: number;
+  /** Lo que se espera pagar cuando se abra: la cláusula nunca está por debajo del valor. */
+  pagaras: number;
   /** Cuánto cuesta la cláusula por encima del valor (0.2 = 20 % más cara). */
   sobrecoste: number;
   cambioDiario: number | null;
@@ -81,7 +83,13 @@ function proyectar(p: Proyecciones, valor: number, cambio: number): Proyeccion {
   return { 7: a(7), 14: a(14), 30: a(30) };
 }
 
-export function evaluarRobo(jugador: JugadorLiga, p: Proyecciones | null): Robo | null {
+/** Valor esperado dentro de unos días, en línea recta entre las proyecciones. */
+function valorDentroDe(dias: number, hoy: number, p: Proyeccion): number {
+  return dias <= 7 ? hoy + ((p[7] - hoy) * dias) / 7 : p[7] + ((p[14] - p[7]) * (Math.min(dias, 14) - 7)) / 7;
+}
+
+/** Sin `ahora`, se evalúa como si ya se pudiera pagar. */
+export function evaluarRobo(jugador: JugadorLiga, p: Proyecciones | null, ahora?: number): Robo | null {
   const { clausula, valor } = jugador;
   if (!clausula || !valor) return null;
   const tendencia = p?.jugadores[jugador.id] ?? null;
@@ -90,6 +98,7 @@ export function evaluarRobo(jugador: JugadorLiga, p: Proyecciones | null): Robo 
   const robo: Robo = {
     jugador,
     clausula,
+    pagaras: clausula,
     sobrecoste: multiplo - 1,
     cambioDiario,
     proyeccion: null,
@@ -100,9 +109,12 @@ export function evaluarRobo(jugador: JugadorLiga, p: Proyecciones | null): Robo 
   };
   if (!p || cambioDiario === null || valor < p.valorMinimo) return robo;
   const g14 = grupoDe(p.modelos["14"], cambioDiario);
+  const proyeccion = proyectar(p, valor, cambioDiario);
+  const abre = ahora === undefined ? 0 : abreEn(jugador, ahora);
   return {
     ...robo,
-    proyeccion: proyectar(p, valor, cambioDiario),
+    proyeccion,
+    pagaras: abre ? Math.max(clausula, Math.round(valorDentroDe((abre - ahora!) / DIA_MS, valor, proyeccion))) : clausula,
     prob7: probabilidad(grupoDe(p.modelos["7"], cambioDiario), multiplo),
     prob14: probabilidad(g14, multiplo),
     casos: g14.casos,
@@ -143,9 +155,9 @@ export type Filtros = {
   orden: Orden;
 };
 
-/** Lo que se ganaría a 14 días según la proyección. */
+/** Lo que se ganaría a 14 días según la proyección, pagando lo que cueste al abrirse. */
 export function margen(r: Robo): number | null {
-  return r.proyeccion === null ? null : r.proyeccion[14] - r.clausula;
+  return r.proyeccion === null ? null : r.proyeccion[14] - r.pagaras;
 }
 
 export function buscarRobos(
@@ -166,7 +178,7 @@ export function buscarRobos(
     .filter((j) => j.equipoId !== f.miEquipo)
     .filter((j) => !f.posicion || j.posicion === f.posicion)
     .filter((j) => f.abreEnDias === null || abreEn(j, ahora) <= ahora + f.abreEnDias * DIA_MS)
-    .flatMap((j) => evaluarRobo(j, p) ?? [])
+    .flatMap((j) => evaluarRobo(j, p, ahora) ?? [])
     .filter((r) => f.clausulaMax === null || r.clausula <= f.clausulaMax)
     .filter((r) => f.probMin === 0 || (r.prob14 ?? 0) >= f.probMin)
     .sort(

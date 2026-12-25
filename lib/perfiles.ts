@@ -178,8 +178,9 @@ export function crearPerfiles(p: {
     const j = f.salida ? undefined : plantilla.get(`${f.equipo}/${f.jugador}`);
     const serie = v.valores[f.jugador] ?? [];
     const dia = diaDe(v, f.en);
-    const alFichar = Math.max(f.precio, 1e6, Math.round((serie[dia] ?? 0) * 1000));
-    const subida = j?.clausula ? Math.max(0, j.clausula - alFichar) / 2 : 0;
+    // La cláusula sigue sola al valor: solo se pagó lo que pase de lo que valía al desbloquearse.
+    const sinPagar = Math.max(f.precio, 1e6, (serie[dia + 14] ?? 0) * 1000);
+    const subida = j?.clausula && j.clausula > (j.valor ?? 0) ? Math.max(0, j.clausula - sinPagar) / 2 : 0;
     const fin = f.salida?.importe ?? j?.valor ?? (serie.at(-1) ? serie.at(-1)! * 1000 : null);
     const hasta = f.salida?.en ?? ahora;
     const puntos = p.historial[f.jugador]?.puntos ?? [];

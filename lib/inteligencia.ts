@@ -260,8 +260,10 @@ export function analizar(
   for (const j of datos.jugadores) {
     if (idsMios.has(j.id) || !j.clausula) continue;
     const abre = abreEn(j, ahora);
-    if (abre > ahora + DIAS_FICHAR * DIA_MS || !llega(j.clausula)) continue;
-    const robo = evaluarRobo(j, proy);
+    if (abre > ahora + DIAS_FICHAR * DIA_MS) continue;
+    const robo = evaluarRobo(j, proy, ahora);
+    const precio = robo?.pagaras ?? j.clausula;
+    if (!llega(precio)) continue;
     const p14 = robo?.proyeccion?.[14] ?? null;
     const p7 = robo?.proyeccion?.[7] ?? null;
     const contexto = ctx(j);
@@ -287,7 +289,7 @@ export function analizar(
     }
     candidatos.push({
       j,
-      precio: j.clausula,
+      precio,
       via: abre ? "Paga su cláusula cuando se abra, esta semana" : "Paga su cláusula",
       p14,
     });
