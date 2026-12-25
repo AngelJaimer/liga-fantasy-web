@@ -1,5 +1,5 @@
 import type { Operaciones } from "../worker/src/saldos";
-import { diaDe, saldoConFrecuencia, type SaldoRival, type ValoresDiarios } from "../worker/src/saldos.ts";
+import { TODO_SUBIDAS, diaDe, saldoConFrecuencia, type SaldoRival, type ValoresDiarios } from "../worker/src/saldos.ts";
 
 /**
  * Perfil de cada mánager con todos sus fichajes de la temporada.
@@ -219,7 +219,7 @@ export function crearPerfiles(p: {
       aManagersMes: suyos.filter((f) => f.de && ahora - f.en < MES_MS).length,
       aMi: suyos.filter((f) => f.de && f.de === p.miEquipo).length,
       diasMediana: dias.length ? cuantil(dias, 0.5) : null,
-      dinero: !s ? null : s.habitos?.frecuencia != null ? saldoConFrecuencia(s, s.habitos.frecuencia, false, p.cobro ?? 0.5) : (s.min + s.max) / 2,
+      dinero: !s ? null : saldoConFrecuencia(s, TODO_SUBIDAS, true, p.cobro ?? 0.5),
     };
   });
   // El equipo propio no se puntúa: aquí importa cuál de los rivales es más peligroso.

@@ -176,8 +176,8 @@ export type Saldos = {
     max: number;
     porHabitos?: number | null;
     porPrecio?: number | null;
-    /** Parte de las recompensas con la que cuadra cada modelo; de menos de 0 o más de 1, no cuadra. */
-    cobro?: { habitos: number; precio: number } | null;
+    /** Parte de las recompensas con la que cuadra el modelo por precio; fuera de 0 a 1, no cuadra. */
+    cobro?: { precio: number } | null;
   } | null;
   /** Parte de las recompensas que se ha visto cobrar al equipo propio, siguiendo su saldo. */
   cobroVisto?: number | null;
@@ -237,6 +237,13 @@ export const diaDe = (v: ValoresDiarios, en: number) =>
 /** Con pocos jugadores a la vista, pesa más la media de la liga: como si hubiera estos de más. */
 const PESO_LIGA = 4;
 
+/**
+ * En el modelo por precio, lo que no parece una oferta fue una subida: nadie ofrece más que
+ * una cláusula abierta. Los hábitos no sirven para eso, porque solo se miden en los jugadores
+ * que siguen, y a los de cláusula sin subir ya se los llevaron.
+ */
+export const TODO_SUBIDAS = 1;
+
 /** Saldo si esa parte de las ventas dudosas fueron subidas y se cobró esa parte de las recompensas. */
 export const saldoConFrecuencia = (
   e: { min: number; max: number; sinTope?: number; desglose: Pick<Desglose, "subidas" | "diarias" | "porPrecio"> },
@@ -265,8 +272,8 @@ export function cobroNecesario(
 }
 
 /** Parte de las recompensas que se supone cobrada: la vista en el equipo propio o la que hace cuadrar el modelo. */
-export function cobroSupuesto(s: Pick<Saldos, "cobroVisto" | "sinPartida"> | null | undefined, conPrecio = false): number | null {
-  const necesario = s?.sinPartida?.cobro?.[conPrecio ? "precio" : "habitos"];
+export function cobroSupuesto(s: Pick<Saldos, "cobroVisto" | "sinPartida"> | null | undefined): number | null {
+  const necesario = s?.sinPartida?.cobro?.precio;
   return s?.cobroVisto ?? (necesario == null ? null : Math.min(1, Math.max(0, necesario)));
 }
 

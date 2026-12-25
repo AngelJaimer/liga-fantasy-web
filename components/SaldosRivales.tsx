@@ -4,7 +4,7 @@ import { Aviso, Explicacion, REJILLA, Segmentos, TARJETA } from "@/components/Ui
 import type { DatosVivos } from "@/lib/ligaViva";
 import { corto, fechaHora } from "@/lib/formato";
 import { abreEn, textoRestante, ventanaCerradaHasta } from "@/lib/robos";
-import { cobroSupuesto, saldoConFrecuencia, saldoProbable, type Desglose, type Habitos, type Partida, type SaldoRival } from "@/worker/src/saldos";
+import { TODO_SUBIDAS, cobroSupuesto, saldoConFrecuencia, saldoProbable, type Desglose, type Habitos, type Partida, type SaldoRival } from "@/worker/src/saldos";
 
 // El `|| 0` evita el «-0 M€».
 const millones = (n: number) =>
@@ -22,7 +22,7 @@ type Modelo = "tu" | "habitos" | "precio" | "criterio";
 const MODELOS: [Modelo, string, string][] = [
   ["tu", "Como tú", "Supone que todos subieron cláusulas en la misma proporción que tú. Con tu equipo acierta siempre, porque sale de él."],
   ["habitos", "Hábitos", "Mira cuántas cláusulas ha subido cada uno en los jugadores que tiene, y lo aplica a los que vendió."],
-  ["precio", "Precio", "Quien se vendió por menos de su valor salió por la cláusula, porque nadie acepta una oferta así; una cifra redonda parece una oferta. El resto va por hábitos."],
+  ["precio", "Precio", "Quien se vendió por menos de su valor salió por la cláusula, porque nadie acepta una oferta así; una cifra redonda parece una oferta. El resto cuenta como cláusulas subidas: nadie ofrece más de lo que cuesta una cláusula abierta."],
   ["criterio", "Mi criterio", "Eliges tú cuánto sube cláusulas cada rival. Los que no toques van por sus hábitos."],
 ];
 const CRITERIOS: [string, number][] = [["Casi siempre", 0.95], ["A menudo", 0.7], ["A veces", 0.4], ["Casi nunca", 0.1]];
@@ -105,8 +105,8 @@ export default function SaldosRivales({ datos, miEquipo, ahora }: { datos: Datos
   const mejor = (fallos.precio ?? Infinity) <= (fallos.habitos ?? Infinity) ? "precio" : "habitos";
   const modelo = guardado ?? ((fallos[mejor] ?? Infinity) <= FALLO_ADMISIBLE ? mejor : "tu");
   // Cuántas recompensas cobra cada rival no se ve: se supone que como tú.
-  const necesario = saldos?.sinPartida?.cobro?.[modelo === "precio" ? "precio" : "habitos"];
-  const cobro = cobroSupuesto(saldos, modelo === "precio");
+  const necesario = modelo === "precio" ? saldos?.sinPartida?.cobro?.precio : null;
+  const cobro = cobroSupuesto(saldos);
   const fallo = modelo === "habitos" || modelo === "precio" ? fallos[modelo] : null;
   // Sin haber visto cuánto cobras, esa parte se ajusta a tu saldo: que cuadre aún no prueba nada.
   const ajustado = saldos?.cobroVisto == null && necesario != null && necesario >= 0 && necesario <= 1;
@@ -135,8 +135,9 @@ export default function SaldosRivales({ datos, miEquipo, ahora }: { datos: Datos
   const { control, clausulas } = saldos;
   const probable = (r: SaldoRival) => {
     if (modelo === "tu") return saldos.tendencia == null ? null : saldoProbable(r, saldos.tendencia);
+    if (modelo === "precio") return saldoConFrecuencia(r, TODO_SUBIDAS, true, cobro ?? 0.5);
     const frecuencia = (modelo === "criterio" ? criterios[r.equipoId] : undefined) ?? r.habitos?.frecuencia;
-    return frecuencia == null ? null : saldoConFrecuencia(r, frecuencia, modelo === "precio", cobro ?? 0.5);
+    return frecuencia == null ? null : saldoConFrecuencia(r, frecuencia, false, cobro ?? 0.5);
   };
   const cambiarModelo = (m: Modelo) => {
     localStorage.setItem(CLAVE_MODELO, JSON.stringify(m));
@@ -171,7 +172,11 @@ export default function SaldosRivales({ datos, miEquipo, ahora }: { datos: Datos
                   Con tu equipo <span className={fallo <= FALLO_ADMISIBLE ? "text-emerald-400" : "text-amber-300"}>falla por {millones(fallo)}</span>
                   {saldos.cobroVisto != null
                     ? `, contando que cobras el ${porcentaje(saldos.cobroVisto)} de las recompensas diarias, como se te ha visto. Se supone lo mismo de los demás.`
-                    : "."}
+                    : necesario == null
+                      ? "."
+                      : necesario < 0
+                        ? " aunque no hubieras cobrado ninguna recompensa diaria. Si las cobras, falla más."
+                        : " aunque hubieras cobrado todas las recompensas diarias."}
                 </>
               )}
             </>
