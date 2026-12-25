@@ -1,5 +1,5 @@
 import type { Operaciones } from "../worker/src/saldos";
-import { TODO_SUBIDAS, diaDe, saldoConFrecuencia, type SaldoRival, type ValoresDiarios } from "../worker/src/saldos.ts";
+import { diaDe, type SaldoRival, type ValoresDiarios } from "../worker/src/saldos.ts";
 
 /**
  * Perfil de cada mánager con todos sus fichajes de la temporada.
@@ -160,8 +160,6 @@ export function crearPerfiles(p: {
   equipos: { id: string; puntos: number | null }[];
   jugadores: { id: string; equipoId: string; nombre: string; clausula: number | null; valor: number | null }[];
   saldos: SaldoRival[];
-  /** Parte de las recompensas diarias que se supone cobrada. */
-  cobro?: number | null;
   miEquipo: string;
   valores: ValoresDiarios;
   historial: Historial;
@@ -180,7 +178,7 @@ export function crearPerfiles(p: {
     const j = f.salida ? undefined : plantilla.get(`${f.equipo}/${f.jugador}`);
     const serie = v.valores[f.jugador] ?? [];
     const dia = diaDe(v, f.en);
-    const alFichar = Math.max(f.precio, 1e6, ...[dia - 1, dia, dia + 1].map((d) => (serie[d] ?? 0) * 1000));
+    const alFichar = Math.max(f.precio, 1e6, Math.round((serie[dia] ?? 0) * 1000));
     const subida = j?.clausula ? Math.max(0, j.clausula - alFichar) / 2 : 0;
     const fin = f.salida?.importe ?? j?.valor ?? (serie.at(-1) ? serie.at(-1)! * 1000 : null);
     const hasta = f.salida?.en ?? ahora;
@@ -219,7 +217,7 @@ export function crearPerfiles(p: {
       aManagersMes: suyos.filter((f) => f.de && ahora - f.en < MES_MS).length,
       aMi: suyos.filter((f) => f.de && f.de === p.miEquipo).length,
       diasMediana: dias.length ? cuantil(dias, 0.5) : null,
-      dinero: !s ? null : saldoConFrecuencia(s, TODO_SUBIDAS, true, p.cobro ?? 0.5),
+      dinero: !s ? null : (s.probable?.medio ?? (s.min + s.max) / 2),
     };
   });
   // El equipo propio no se puntúa: aquí importa cuál de los rivales es más peligroso.

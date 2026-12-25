@@ -32,6 +32,8 @@ type Valor = {
   salir: () => void;
   /** Vuelve a leer las ligas y los datos, tras cambiar algo en la cuenta. */
   recargar: () => void;
+  /** Cambia con cada `recargar`: las páginas con datos propios los vuelven a leer. */
+  vuelta: number;
   /** Los premios en euros son de un solo grupo; null, aún sin saber. */
   conPremios: boolean | null;
 };
@@ -135,8 +137,8 @@ export function LigaProvider({ children }: { children: ReactNode }) {
   const conPremios = !esPersonal(clave) ? ligaId === "" : ligasLeidas ? (elegida?.premios ?? false) : null;
 
   const valor = useMemo(
-    () => ({ clave, ligaId, ligas, elegirLiga, datos, proy, sinProyecciones, error, ahora, guardarClave, salir, recargar, conPremios }),
-    [clave, ligaId, ligas, elegirLiga, datos, proy, sinProyecciones, error, ahora, guardarClave, salir, recargar, conPremios]
+    () => ({ clave, ligaId, ligas, elegirLiga, datos, proy, sinProyecciones, error, ahora, guardarClave, salir, recargar, vuelta, conPremios }),
+    [clave, ligaId, ligas, elegirLiga, datos, proy, sinProyecciones, error, ahora, guardarClave, salir, recargar, vuelta, conPremios]
   );
   return <Contexto.Provider value={valor}>{children}</Contexto.Provider>;
 }

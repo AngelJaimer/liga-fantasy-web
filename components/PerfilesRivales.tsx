@@ -1,6 +1,5 @@
 "use client";
 
-import { cobroSupuesto } from "@/worker/src/saldos";
 import { useEffect, useMemo, useState } from "react";
 import Dato from "@/components/Dato";
 import type { Partidos } from "@/lib/inteligencia";
@@ -135,10 +134,13 @@ export default function PerfilesRivales({
 
   useEffect(() => {
     Promise.all([cargarOperaciones(clave, ligaId), cargarValores()]).then(
-      ([operaciones, valores]) => setCargado({ operaciones, valores }),
+      ([operaciones, valores]) => {
+        setCargado({ operaciones, valores });
+        setError(null);
+      },
       (e) => setError(e instanceof Error ? e.message : "Error desconocido")
     );
-  }, [clave, ligaId]);
+  }, [clave, ligaId, datos.actualizadoEn]);
 
   // Los perfiles cambian poco: se recalculan con datos nuevos, no con cada tic del reloj.
   const hora = Math.floor(ahora / 3_600_000) * 3_600_000;
@@ -146,7 +148,7 @@ export default function PerfilesRivales({
     () =>
       cargado?.operaciones.completo && partidos?.historial && miEquipo
         ? crearPerfiles({
-            ...cargado, equipos: datos.equipos, jugadores: datos.jugadores, saldos: datos.saldos?.equipos ?? [], cobro: cobroSupuesto(datos.saldos),
+            ...cargado, equipos: datos.equipos, jugadores: datos.jugadores, saldos: datos.saldos?.equipos ?? [],
             miEquipo, historial: partidos.historial, inicios: partidos.inicios ?? {}, ahora: hora + 3_600_000,
           })
         : null,

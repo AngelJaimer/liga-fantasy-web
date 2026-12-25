@@ -58,8 +58,8 @@ function rutas(ruta) {
       players: [{ buyoutClause: 160, buyoutClauseLockedEndTime: bloqueo, playerMaster: { id: "10", marketValue: 100 } }],
     },
     [`${C}/leagues/L1/standing`]: [
-      { id: "T1", manager: "Ana", points: 40, position: 1, team: { id: "T1", manager: { id: "u1" } } },
-      { position: 2, team: { id: "T2", teamPoints: 35, manager: { id: "u2", managerName: "Beto" } } },
+      { id: "T1", manager: "Ana", points: 40, position: 1, teamValue: 90_000_000, team: { id: "T1", manager: { id: "u1" } } },
+      { position: 2, team: { id: "T2", teamPoints: 35, teamValue: 486_567_267, manager: { id: "u2", managerName: "Beto" } } },
     ],
     ...Object.fromEntries(
       Array.from({ length: 17 }, (_, i) => [
@@ -112,7 +112,7 @@ const servidor = http.createServer(async (req, res) => {
   }
   if (pathname === "/valores.json") {
     // El jugador 50 valía 4 M al ficharlo por 3: empezó con 4 M de cláusula.
-    return enviar(200, { desde: hace(20).slice(0, 10), valores: { 50: Array(21).fill(4000), 10: Array(21).fill(1) } });
+    return enviar(200, { desde: hace(20).slice(0, 10), exacto: true, valores: { 50: Array(21).fill(4000), 10: Array(21).fill(1) } });
   }
   if (pathname === "/proyecciones.json") {
     // Todo se duplica en 7 días: 100 → 200, por encima de la cláusula de 150.
@@ -213,7 +213,7 @@ test("elige liga, renueva el token y publica los datos", async () => {
   const texto = await res.text();
   assert.ok(!texto.includes(falso.valido) && !texto.includes("refresh"));
   const d = JSON.parse(texto);
-  assert.deepEqual(d.equipos.map((e) => [e.id, e.nombre, e.puntos]), [["T1", "Ana", 40], ["T2", "Beto", 35]]);
+  assert.deepEqual(d.equipos.map((e) => [e.id, e.nombre, e.puntos, e.valor]), [["T1", "Ana", 40, 90_000_000], ["T2", "Beto", 35, 486_567_267]]);
   assert.deepEqual(d.jugadores.map((j) => j.id), ["10", "11"]); // sin el entrenador
   assert.deepEqual(d.miEquipo, { id: "T2", saldo: 5000, disponible: 3800 });
   assert.equal(d.jugadores[0].club, "FC Barcelona");
@@ -254,6 +254,9 @@ test("el tablón se baja a trozos, y con él completo salen los saldos", async (
   assert.deepEqual(s.equipos.map((e) => [e.equipoId, e.min, e.max]), [["T1", 107e6, 111.4e6]]);
   assert.deepEqual([s.equipos[0].desglose.premios, s.equipos[0].desglose.compras], [8e6, 3e6]);
   assert.equal(s.control.real, 5000);
+  // Lo más probable cae entre no cobrar ninguna recompensa y cobrarlas todas.
+  const { bajo, medio, alto } = s.equipos[0].probable;
+  assert.ok(107e6 <= bajo && bajo <= medio && medio <= alto && alto <= 111.4e6);
 
   // Página nueva entera y fallo en la siguiente: queda un hueco y no se estima.
   tablon = [[evento("n", 6, 0.1, { user1Id: "u1", amount: 5_000_000 })], ...tablon];
@@ -277,11 +280,26 @@ test("las compras y ventas de la liga se leen con clave y por equipo", async () 
   assert.deepEqual(Object.keys(o.jornadas[1]).sort(), ["T1", "T2"]);
 });
 
+test("los datos para revisar los saldos piden clave y no llevan nombres de mánagers ni claves", async () => {
+  assert.equal((await fetch(`${base}/analisis`)).status, 401);
+  const res = await fetch(`${base}/analisis`, { headers: { Authorization: `Bearer ${READ}`, Origin: ORIGEN } });
+  assert.equal(res.headers.get("access-control-allow-origin"), ORIGEN);
+  const texto = await res.text();
+  for (const x of ["Ana", "Beto", "Los amigos", READ, ADMIN, falso.valido]) {
+    assert.ok(!texto.includes(x), `sale «${x}»: ${texto.slice(Math.max(0, texto.indexOf(x) - 60), texto.indexOf(x) + 20)}`);
+  }
+  assert.doesNotMatch(texto, /token|refresh/i);
+  const a = JSON.parse(texto);
+  assert.ok(a.movimientos.length > 0 && a.jugadores.length > 0);
+  assert.equal(a.miEquipo.id, "T2");
+});
+
 test("un saldo real apuntado sustituye a la estimación, y el propio se apunta solo", async () => {
   const saldos = async () => (await (await liga()).json()).saldos;
   const { control } = await saldos();
   assert.equal(control.partida.saldo, 5000);
-  assert.ok((await saldos()).sinPartida.max > 5000);
+  const { sinPartida } = await saldos();
+  assert.ok(sinPartida.max > 5000 && sinPartida.probable.medio > 5000); // sin mirar el saldo real
   assert.ok(control.min <= 5000 && control.max - control.min <= 400_000);
 
   assert.deepEqual((await admin("rivales")).datos.map((r) => [r.id, r.partida]), [["T1", null]]);
@@ -496,6 +514,18 @@ test("amigos: invitación de un uso, cuenta propia y nada en común con la princ
   const antes = falso.peticiones;
   assert.equal((await cuenta("cuenta/actualizar", clave, { liga: "L2" })).status, 200);
   assert.equal(falso.peticiones, antes);
+
+  // Desde la web, cada uno actualiza solo lo suyo y con la clave con la que lo ve.
+  const pedido = await cuenta("actualizar", clave, { liga: "L1" });
+  assert.deepEqual([pedido.status, pedido.origen], [200, ORIGEN]);
+  assert.ok(falso.peticiones > antes);
+  assert.equal(pedido.actualizadoEn, (await (await leer("/liga?liga=L1", clave)).json()).actualizadoEn);
+  const trasPedir = falso.peticiones;
+  assert.equal((await cuenta("actualizar", clave, { liga: "L1" })).actualizadoEn, pedido.actualizadoEn);
+  assert.equal((await cuenta("actualizar", READ)).actualizadoEn, (await (await liga()).json()).actualizadoEn);
+  for (const mala of [ADMIN, "", "x"]) assert.equal((await cuenta("actualizar", mala)).status, 401);
+  assert.equal((await cuenta("actualizar", clave, { liga: "L9" })).status, 409);
+  assert.equal(falso.peticiones, trasPedir);
 
   // Avisos con el bot compartido, a su propio chat.
   const { url } = (await cuenta("cuenta/avisos/iniciar", clave)).datos;

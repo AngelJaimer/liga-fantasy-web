@@ -46,8 +46,26 @@ export const cargarOperaciones = (clave: string, id: string) =>
     throw e instanceof TypeError ? new Error("puede que falte actualizar el Worker.") : e;
   });
 
+/** Lo que hace falta para probar fuera la estimación de saldos; sin nombres de mánagers. */
+export const cargarAnalisis = (clave: string, id: string) => leerConClave<object>(deLiga("/analisis", id), clave);
+
+/** Pide al Worker que baje los datos de LaLiga; si son de hace menos de 2 minutos, los deja. */
+export async function pedirActualizacion(clave: string, id: string): Promise<string | null> {
+  const res = await fetch(`${LIGA_API_URL}/actualizar`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${clave}` },
+    body: JSON.stringify({ liga: id }),
+  }).catch(() => {
+    throw new Error("no se pudo conectar. Prueba en un rato.");
+  });
+  const r = (await res.json().catch(() => null)) as { actualizadoEn?: string | null; error?: string } | null;
+  if (!res.ok || !r) throw new Error(r?.error ?? `HTTP ${res.status}`);
+  return r.actualizadoEn ?? null;
+}
+
 async function leerPublico<T>(ruta: string): Promise<T> {
-  const res = await fetch(`${LIGA_API_URL}${ruta}`);
+  // Sin la caché del navegador: tras actualizar enseñaría lo de antes.
+  const res = await fetch(`${LIGA_API_URL}${ruta}`, { cache: "no-store" });
   const cuerpo = await res.json().catch(() => null);
   if (!res.ok || !cuerpo) throw new Error(cuerpo?.error ?? `HTTP ${res.status}`);
   return cuerpo as T;

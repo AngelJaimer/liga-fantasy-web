@@ -130,7 +130,7 @@ function JornadasGanadas({ datos, clave, ligaId, conEuros }: { datos: DatosVivos
 }
 
 export default function PremiosPage() {
-  const { ligaId, ligas, clave, datos, ahora, conPremios } = useLiga();
+  const { ligaId, ligas, clave, datos, ahora, conPremios, vuelta } = useLiga();
   const [premios, setPremios] = useState<PremiosVivos | null>(null);
   const [pagos, setPagos] = useState<Map<string, boolean> | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -140,10 +140,14 @@ export default function PremiosPage() {
     if (!conPremios) return;
     leerPagos().then(setPagos, () => setErrorPagos(true));
     if (!LIGA_API_URL) return;
-    cargarPremios().then(setPremios, (e) =>
-      setError(e instanceof Error ? e.message : "Error desconocido")
+    cargarPremios().then(
+      (p) => {
+        setPremios(p);
+        setError(null);
+      },
+      (e) => setError(e instanceof Error ? e.message : "Error desconocido")
     );
-  }, [conPremios]);
+  }, [conPremios, vuelta]);
 
   const avisos = [
     premios && premios.faltan.length > 0 && `Falta el resultado de ${js(premios.faltan)}: los premios pueden cambiar.`,

@@ -4,12 +4,14 @@ import { useEffect, useMemo, useState } from "react";
 import Campo, { CONTROL } from "@/components/Campo";
 import Dato from "@/components/Dato";
 import EstadoLiga from "@/components/EstadoLiga";
+import MiDinero from "@/components/MiDinero";
 import PerfilesRivales from "@/components/PerfilesRivales";
 import { Aviso, Explicacion, Importe, Jugador, REJILLA, Segmentos, TARJETA, Titulo } from "@/components/Ui";
 import { useLiga } from "@/lib/LigaProvider";
-import { corto, pct } from "@/lib/formato";
+import { pct } from "@/lib/formato";
 import { analizar, type Consejo, type Contexto, type Partidos } from "@/lib/inteligencia";
 import { cargarPartidos } from "@/lib/ligaViva";
+import { margenDeuda } from "@/lib/pagadores";
 import { textoRestante, ventanaCerradaHasta } from "@/lib/robos";
 import { usePestana } from "@/lib/usePestana";
 
@@ -115,13 +117,15 @@ export default function InteligenciaPage() {
 
   // El saldo solo se conoce para el equipo de la cuenta conectada.
   const disponible = datos?.miEquipo?.id === miEquipo ? (datos?.miEquipo?.disponible ?? null) : null;
+  const deudaMaxima = margenDeuda(datos?.equipos.find((e) => e.id === miEquipo)?.valor) ?? 0;
   const ideas = useMemo(
-    () => (datos && miEquipo ? analizar(datos, miEquipo, disponible, proy, partidos, ahora) : null),
-    [datos, miEquipo, disponible, proy, partidos, ahora]
+    () => (datos && miEquipo ? analizar(datos, miEquipo, disponible, proy, partidos, ahora, deudaMaxima) : null),
+    [datos, miEquipo, disponible, proy, partidos, ahora, deudaMaxima]
   );
   const cerrada = datos ? ventanaCerradaHasta(datos.semana, ahora) : null;
   const avisos = [
-    disponible !== null && disponible < 0 &&
+    // Con el valor del equipo ya lo dice el recuadro del dinero.
+    disponible !== null && disponible < 0 && !deudaMaxima &&
       "Tienes el saldo en negativo: si sigue así al empezar la jornada, no puntúas.",
     cerrada && `No se pueden pagar cláusulas hasta que empiece la jornada: faltan ${textoRestante(cerrada - ahora)}.`,
     datos && miEquipo && disponible === null &&
@@ -151,12 +155,8 @@ export default function InteligenciaPage() {
                 ))}
               </select>
             </Campo>
-            <Dato titulo="Saldo disponible">
-              <span className={`font-cifra text-2xl font-semibold tabular-nums ${disponible !== null && disponible < 0 ? "text-red-400" : ""}`}>
-                {corto(disponible)}
-              </span>
-            </Dato>
           </div>
+          {pestana === "hacer" && miEquipo === datos.miEquipo?.id && <MiDinero datos={datos} />}
         </>
       )}
 
