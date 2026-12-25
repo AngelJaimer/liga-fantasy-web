@@ -4,6 +4,7 @@ import { ESTILOS, comparar, type Balance, type Estilo } from "./estilos.ts";
 import { fechaHora } from "./formato.ts";
 import { quienPuedePagar } from "./pagadores.ts";
 import {
+  GANANCIA_MINIMA,
   NO_JUEGA,
   abreEn,
   evaluarMercado,
@@ -133,8 +134,6 @@ const AVISO_CLAUSULA_MS = DIA_MS;
 const DIAS_FICHAR = 7;
 const DIAS_AGENDA = 7;
 const MAX_PLANES = 3;
-/** Por menos de esto no compensa mover la plantilla. */
-const GANANCIA_MINIMA = 0.03;
 /** Ofertas de LaLiga que se puede esperar: una al día. */
 const OFERTAS_POR_VER = 3;
 /** Lo que se suele pagar de más para ganar una puja: 4,3 % en Forbes. */
@@ -249,7 +248,7 @@ export function analizar(
     // Si baja de valor, que un rival pague la cláusula es buena noticia.
     if (!robo || p14 == null || p14 < j.valor || (robo.prob14 ?? 0) < estilo.protege || abreEn(j, ahora) > ahora + AVISO_CLAUSULA_MS || objetivoDe(j) === null) return false;
     // Y si a nadie le llega el dinero, no hay de qué protegerse.
-    const pagadores = quienPuedePagar(datos.saldos, robo.clausula);
+    const pagadores = quienPuedePagar(datos.saldos, robo.clausula, miEquipo);
     return !pagadores || pagadores.seguro.length + pagadores.quiza.length > 0;
   };
   // En negativo no se puede subir la cláusula: si sobra un blindaje, también vale para un riesgo menor.
@@ -259,7 +258,7 @@ export function analizar(
         .flatMap((j) => {
           const robo = evaluarRobo(j, proy, ahora);
           return robo?.proyeccion
-            ? [{ robo, desde: robableEn(j, datos.semana, ahora), perdida: robo.proyeccion[14] - robo.pagaras, pagadores: quienPuedePagar(datos.saldos, robo.pagaras) }]
+            ? [{ robo, desde: robableEn(j, datos.semana, ahora), perdida: robo.proyeccion[14] - robo.pagaras, pagadores: quienPuedePagar(datos.saldos, robo.pagaras, miEquipo) }]
             : [];
         })
         .filter((e) => e.desde < vuelven)
@@ -352,7 +351,7 @@ export function analizar(
           motivos: [
             abre ? `Se desbloquea en ${textoRestante(abre - ahora)}` : "Ya la puede pagar cualquiera",
             `Un rival la recuperaría en 14 días con un ${porciento(robo.prob14!)} de probabilidad`,
-            ...pueden(quienPuedePagar(datos.saldos, robo.clausula)),
+            ...pueden(quienPuedePagar(datos.saldos, robo.clausula, miEquipo)),
             ...(paraBlindar.length
               ? [`Los blindajes hacen más falta para ${paraBlindar.map((e) => e.robo.jugador.nombre).join(" y ")}`]
               : libres === 0 ? ["No te quedan blindajes esta jornada"] : []),

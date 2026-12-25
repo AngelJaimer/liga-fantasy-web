@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  riesgoDePerder, abreEn, buscarRobos, cuentaAtras, evaluarMercado, evaluarRobo, margen, textoRestante, ventanaCerradaHasta } from "../lib/robos.ts";
+  riesgoDePerder, abreEn, buscarRobos, cuentaAtras, evaluarMercado, evaluarRobo, margen, precioDe, textoRestante, ventanaCerradaHasta } from "../lib/robos.ts";
 import type { Filtros, Proyecciones } from "../lib/robos.ts";
 import type { DatosLiga, EnMercado, JugadorLiga } from "../worker/src/laliga.ts";
 
@@ -122,4 +122,15 @@ test("a quien sigue bloqueado y sube se le calcula lo que costará al abrirse", 
   assert.equal(abre(7, { clausula: 90e6 }).pagaras, 90e6);
   assert.equal(abre(-1).pagaras, 10e6); // ya abierta: se paga lo de hoy
   assert.equal(margen(abre(7)), proyeccion![14] - abre(7).pagaras);
+});
+
+test("buen precio: gana un 3 % o más, un chollo desde el 10 %, y el valor tiene que llegar", () => {
+  const robo = (futuro: number, x = {}) => ({ clausula: 10e6, pagaras: 10e6, prob14: 0.8, proyeccion: { 7: futuro, 14: futuro, 30: futuro }, ...x }) as never;
+  assert.equal(precioDe(robo(11e6)), "chollo");
+  assert.equal(precioDe(robo(10.3e6)), "bueno");
+  assert.equal(precioDe(robo(10.2e6)), null);
+  assert.equal(precioDe(robo(11e6, { prob14: 0.4 })), null);
+  assert.equal(precioDe(robo(11e6, { pagaras: 10.8e6 })), null); // al abrirse costará más que hoy
+  assert.equal(precioDe(robo(550_000, { pagaras: 500_000 })), null); // un 10 %, pero son 50.000 €
+  assert.equal(precioDe(robo(0, { proyeccion: null })), null);
 });

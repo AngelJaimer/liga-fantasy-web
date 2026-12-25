@@ -6,6 +6,8 @@ const MAX_AMIGOS = 10;
 const INVITACION_TTL = 14 * 86_400_000;
 
 type Ficha = { nombre: string; hash: string; creadaEn: number };
+/** Un enlace de liga: enseña una sola liga de una cuenta, sin nada privado de su dueño. */
+type Grupo = { secreto: string; cuenta: string; ligaId: string; creadoEn: number };
 export type Amigo = { id: string; nombre: string; creadaEn: number; aceptada: boolean };
 
 const aleatorio = (bytes: number) =>
@@ -16,15 +18,16 @@ async function resumir(secreto: string): Promise<string> {
   return Array.from(new Uint8Array(d), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-/** «amigo.<id>.<secreto>» o «invitacion.<id>.<secreto>»; null si no tiene esa forma. */
-export function partir(texto: string, tipo: "amigo" | "invitacion"): { id: string; secreto: string } | null {
-  const m = texto.match(/^(amigo|invitacion)\.([0-9a-f]{16})\.([0-9a-f]{48})$/);
+/** «amigo.<id>.<secreto>», «invitacion.…» o «grupo.…»; null si no tiene esa forma. */
+export function partir(texto: string, tipo: "amigo" | "invitacion" | "grupo"): { id: string; secreto: string } | null {
+  const m = texto.match(/^(amigo|invitacion|grupo)\.([0-9a-f]{16})\.([0-9a-f]{48})$/);
   return m && m[1] === tipo ? { id: m[2], secreto: m[3] } : null;
 }
 
 /**
- * Quién puede entrar. Solo guarda resúmenes: ni las invitaciones ni las claves se pueden
+ * Quién puede entrar. De las invitaciones y las claves solo guarda resúmenes, que no se pueden
  * volver a leer. La clave la crea el amigo al aceptar, así que quien invita no la conoce.
+ * Los enlaces de liga sí se guardan enteros: son para repartirlos y hay que poder copiarlos otra vez.
  */
 export class Registro extends DurableObject<Env> {
   private leer(tipo: "invitaciones" | "amigos"): Record<string, Ficha> {
@@ -80,7 +83,42 @@ export class Registro extends DurableObject<Env> {
     return [...de(this.leer("amigos"), true), ...de(this.invitacionesVivas(), false)];
   }
 
+  private grupos(): Record<string, Grupo> {
+    return this.ctx.storage.kv.get<Record<string, Grupo>>("grupos") ?? {};
+  }
+
+  /** La clave del enlace de esa liga. Con `nuevo`, la anterior deja de valer. */
+  compartir(cuenta: string, ligaId: string, nuevo: boolean): string {
+    const previa = this.compartidas(cuenta)[ligaId];
+    if (previa && !nuevo) return previa;
+    this.dejarDeCompartir(cuenta, ligaId);
+    const id = aleatorio(8);
+    const secreto = aleatorio(24);
+    this.ctx.storage.kv.put("grupos", { ...this.grupos(), [id]: { secreto, cuenta, ligaId, creadoEn: Date.now() } });
+    return `grupo.${id}.${secreto}`;
+  }
+
+  /** La clave de cada liga que comparte una cuenta. */
+  compartidas(cuenta: string): Record<string, string> {
+    return Object.fromEntries(
+      Object.entries(this.grupos()).filter(([, g]) => g.cuenta === cuenta).map(([id, g]) => [g.ligaId, `grupo.${id}.${g.secreto}`])
+    );
+  }
+
+  /** Sin liga, todas las de la cuenta. */
+  dejarDeCompartir(cuenta: string, ligaId?: string): void {
+    const quedan = Object.entries(this.grupos()).filter(([, g]) => g.cuenta !== cuenta || (ligaId && g.ligaId !== ligaId));
+    this.ctx.storage.kv.put("grupos", Object.fromEntries(quedan));
+  }
+
+  async validarGrupo(id: string, secreto: string): Promise<{ cuenta: string; ligaId: string } | null> {
+    const g = this.grupos()[id];
+    // Con resúmenes, lo que tarda en comparar no dice cuánto se ha acertado.
+    return g && (await resumir(g.secreto)) === (await resumir(secreto)) ? { cuenta: g.cuenta, ligaId: g.ligaId } : null;
+  }
+
   quitar(id: string): void {
+    this.dejarDeCompartir(`amigo:${id}`);
     for (const tipo of ["invitaciones", "amigos"] as const) {
       const fichas = this.leer(tipo);
       delete fichas[id];

@@ -7,12 +7,8 @@ import { useLiga } from "@/lib/LigaProvider";
 
 const PAGINAS: { href: string; nombre: string; corto: string; beta?: boolean; icono: ReactNode }[] = [
   {
-    href: "/", nombre: "Premios", corto: "Premios",
+    href: "/", nombre: "Mi liga", corto: "Mi liga",
     icono: <path d="M8 4h8v5a4 4 0 0 1-8 0V4Zm0 2H5v1a3 3 0 0 0 3 3m8-4h3v1a3 3 0 0 1-3 3m-4 3v4m-4 3h8" />,
-  },
-  {
-    href: "/liga", nombre: "Mi liga", corto: "Mi liga",
-    icono: <path d="M12 3.5 5 6v5.5c0 4.2 2.9 7.3 7 9 4.1-1.7 7-4.8 7-9V6l-7-2.5Z" />,
   },
   {
     href: "/mercado", nombre: "Mercado", corto: "Mercado",
@@ -23,6 +19,8 @@ const PAGINAS: { href: string; nombre: string; corto: string; beta?: boolean; ic
     icono: <path d="M9 18h6m-5 3h4M12 3a6 6 0 0 0-3.6 10.8c.7.6 1.1 1.3 1.1 2.2h5c0-.9.4-1.6 1.1-2.2A6 6 0 0 0 12 3Z" />,
   },
 ];
+
+const ICONO_CUENTA = <path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-7.5 8a7.5 7.5 0 0 1 15 0" />;
 
 const Beta = () => <span className="ml-0.5 text-[11px] text-amber-300">*beta</span>;
 
@@ -81,10 +79,10 @@ export function Cabecera() {
           aria-label="Cuenta"
           title="Cuenta"
           aria-current={ruta === "/cuenta" ? "page" : undefined}
-          className="ml-auto grid size-10 shrink-0 place-items-center rounded-lg text-neutral-400 hover:text-neutral-100 aria-[current]:bg-neutral-800 aria-[current]:text-neutral-50 md:ml-0"
+          className="hidden size-10 shrink-0 place-items-center rounded-lg text-neutral-400 hover:text-neutral-100 aria-[current]:bg-neutral-800 aria-[current]:text-neutral-50 md:grid"
         >
           <svg viewBox="0 0 24 24" aria-hidden className="size-6 fill-none stroke-current [stroke-linecap:round] [stroke-width:1.75]">
-            <path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-7.5 8a7.5 7.5 0 0 1 15 0" />
+            {ICONO_CUENTA}
           </svg>
         </Link>
       </div>
@@ -100,7 +98,7 @@ export function BarraInferior() {
       aria-label="Páginas"
       className="fixed inset-x-0 bottom-0 z-20 grid grid-cols-4 border-t border-neutral-800 bg-neutral-950 pb-[env(safe-area-inset-bottom)] md:hidden"
     >
-      {PAGINAS.map((p) => (
+      {[...PAGINAS, { href: "/cuenta", corto: "Cuenta", icono: ICONO_CUENTA }].map((p) => (
         <Link
           key={p.href}
           href={p.href}

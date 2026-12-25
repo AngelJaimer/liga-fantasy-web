@@ -1,48 +1,20 @@
 "use client";
 
 import Link from "next/link";
-import { useState, type FormEvent } from "react";
-import Campo, { CONTROL } from "@/components/Campo";
-import { Aviso, BOTON, Cargando } from "@/components/Ui";
+import ElegirEquipo from "@/components/ElegirEquipo";
+import PedirClave from "@/components/PedirClave";
+import { Aviso, Cargando } from "@/components/Ui";
 import { esPersonal } from "@/lib/cuenta";
 import { LIGA_API_URL } from "@/lib/ligaViva";
 import { useLiga } from "@/lib/LigaProvider";
 
 const DATOS_VIEJOS_MS = 2 * 3_600_000;
 
-function PedirClave({ error, onClave }: { error: string | null; onClave: (c: string) => void }) {
-  const [valor, setValor] = useState("");
-  const enviar = (e: FormEvent) => {
-    e.preventDefault();
-    if (valor.trim()) onClave(valor.trim());
-  };
-  return (
-    <form
-      onSubmit={enviar}
-      className="max-w-sm space-y-3 rounded-xl border border-neutral-800 bg-neutral-900/60 p-4"
-    >
-      <Campo titulo="Clave de lectura (distinta de la contraseña de la web)">
-        <input
-          type="password"
-          value={valor}
-          onChange={(e) => setValor(e.target.value)}
-          autoComplete="off"
-          className={CONTROL}
-        />
-      </Campo>
-      {error && <p className="text-sm text-red-400">{error}</p>}
-      <button className={`w-full ${BOTON}`}>
-        Ver datos
-      </button>
-    </form>
-  );
-}
-
-/** Lo que falta para ver los datos: conexión, clave, errores o datos viejos. */
+/** Lo que falta para ver los datos: conexión, clave, equipo, errores o datos viejos. */
 export default function EstadoLiga() {
-  const { clave, datos, error, ahora, guardarClave } = useLiga();
+  const { clave, datos, error, ahora, invitado } = useLiga();
   if (!LIGA_API_URL) return <Aviso>Falta conectar esta página con LaLiga Fantasy.</Aviso>;
-  if (!clave) return <PedirClave error={error} onClave={guardarClave} />;
+  if (!clave) return <PedirClave />;
   return (
     <>
       {error && <Aviso tono="error">No se pudieron leer los datos: {error}</Aviso>}
@@ -56,6 +28,7 @@ export default function EstadoLiga() {
         <Aviso>Estos datos llevan más de 2 horas sin actualizarse.{datos.aviso && ` ${datos.aviso}`}</Aviso>
       )}
       {!datos && !error && <Cargando que="la liga" />}
+      {invitado && datos && !datos.miEquipo && <ElegirEquipo />}
     </>
   );
 }

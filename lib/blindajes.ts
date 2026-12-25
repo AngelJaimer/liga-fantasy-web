@@ -42,7 +42,7 @@ export function enPeligro(datos: DatosLiga, equipoId: string, proy: Proyecciones
       const robo = evaluarRobo(j, proy, ahora);
       const p14 = robo?.proyeccion?.[14];
       if (!robo || p14 == null || p14 < j.valor || (evaluarRobo(j, proy)?.prob14 ?? 0) < minimo) return [];
-      const pagadores = quienPuedePagar(datos.saldos, robo.pagaras);
+      const pagadores = quienPuedePagar(datos.saldos, robo.pagaras, equipoId);
       if (p14 - robo.pagaras < PERDIDA_MINIMA || (pagadores && pagadores.seguro.length + pagadores.quiza.length === 0)) return [];
       return [{ robo, desde: robableEn(j, datos.semana, ahora), perdida: p14 - robo.pagaras, pagadores }];
     })

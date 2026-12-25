@@ -53,7 +53,6 @@ jobs:
       - name: Build estático
         run: npm run build
         env:
-          NEXT_PUBLIC_GOOGLE_SHEET_ID: ${{ vars.GOOGLE_SHEET_ID }}
           NEXT_PUBLIC_LIGA_API_URL: ${{ vars.LIGA_API_URL }}
 
       - uses: actions/configure-pages@v5

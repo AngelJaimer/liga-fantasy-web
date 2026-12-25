@@ -160,6 +160,22 @@ export function margen(r: Robo): number | null {
   return r.proyeccion === null ? null : r.proyeccion[14] - r.pagaras;
 }
 
+/** Lo que tiene que ganar, sobre lo que cuesta, para que compense. */
+export const GANANCIA_MINIMA = 0.03;
+const GANANCIA_CHOLLO = 0.1;
+/** Con menos, aunque el porcentaje sea alto, no cambia nada. */
+const GANANCIA_SUELO = 100_000;
+
+export type Precio = "chollo" | "bueno";
+
+/** Si sale a cuenta pagar su cláusula cuando se abra, contando con que el valor llegue al menos la mitad de las veces. */
+export function precioDe(r: Robo): Precio | null {
+  const gana = margen(r);
+  if (gana === null || gana < GANANCIA_SUELO || (r.prob14 ?? 0) < 0.5) return null;
+  const parte = gana / r.pagaras;
+  return parte >= GANANCIA_CHOLLO ? "chollo" : parte >= GANANCIA_MINIMA ? "bueno" : null;
+}
+
 export function buscarRobos(
   datos: DatosLiga,
   p: Proyecciones | null,

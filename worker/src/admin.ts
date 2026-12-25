@@ -44,8 +44,11 @@ button.sec{background:#333}a{color:#34d399}#msg{min-height:1.5rem;color:#fcd34d}
 <li>Abre tu bot nuevo y pulsa <b>Iniciar</b>.</li>
 <li>Pega aquí el token: <input id="token" type="password" autocomplete="off" aria-label="Token de Telegram"></li></ol>
 <button id="avisos">Activar avisos</button><button id="sinavisos" class="sec">Quitar avisos</button></section>
-<section><h2>5. Amigos (beta)</h2>
-<p>Cada amigo conecta su propia cuenta de LaLiga y solo ve sus ligas. El enlace vale una vez y caduca en 14 días. Tus avisos de Telegram tienen que estar activados para que ellos puedan usar tu bot.</p>
+<section><h2>5. Compartir una liga con un enlace</h2>
+<p>Quien juega en tu liga la ve desde el móvil sin conectar su cuenta: solo abre el enlace y elige su equipo. No ve tu saldo real, tus pujas ni tus ofertas, pero sí los mismos consejos que tú. El enlace vale para todos y se puede reenviar: si se escapa, cámbialo y el anterior deja de funcionar.</p>
+<ul id="compartidas"></ul></section>
+<section><h2>6. Amigos con su propia cuenta (beta)</h2>
+<p>Para quien quiera su saldo exacto, sus ofertas, los avisos o sus otras ligas. Cada amigo conecta su propia cuenta de LaLiga y solo ve sus ligas. El enlace vale una vez y caduca en 14 días. Tus avisos de Telegram tienen que estar activados para que ellos puedan usar tu bot.</p>
 <ul id="amigos"></ul>
 <input id="nombre" autocomplete="off" maxlength="40" placeholder="Nombre" aria-label="Nombre del amigo">
 <button id="invitar">Crear invitación</button>
@@ -70,7 +73,17 @@ async function pintar(){const e=await api("estado");$("estado").textContent=
     li.append(l.nombre+(i?"":" (principal)")+" · datos: "+cuando(l.ultimaActualizacion)+(l.ultimoError?" · error: "+l.ultimoError:"")+" ");
     if(i||seguidas.length===1){const b=document.createElement("button");b.className="sec";b.textContent="Quitar";
       b.onclick=async()=>{if(!confirm("¿Dejar de seguir "+l.nombre+" y borrar sus datos guardados?"))return;b.disabled=true;
-        try{await api("liga/quitar",{id:l.id});decir("Liga quitada.")}catch(e){decir(e.message)}pintar().catch(()=>{})};li.append(b)}
+        try{await api("liga/quitar",{id:l.id});decir("Liga quitada.")}catch(e){decir(e.message)}pintar().then(pintarEnlaces).catch(()=>{})};li.append(b)}
+    return li}))}
+async function pintarEnlaces(){const enlaces=await api("enlaces");
+  $("compartidas").replaceChildren(...seguidas.map(l=>{const li=document.createElement("li");const url=enlaces[l.id];
+    li.append(l.nombre+" · "+(url?"compartida ":"sin compartir "));
+    const boton=(texto,hecho,fn)=>{const b=document.createElement("button");b.className="sec";b.textContent=texto;
+      b.onclick=async()=>{b.disabled=true;try{await fn();decir(hecho)}catch(e){decir(e.message)}pintarEnlaces().catch(()=>{})};li.append(b)};
+    if(!url)boton("Crear enlace","Enlace creado. Cópialo y pásalo a tu liga.",()=>api("compartir",{liga:l.id}));
+    else{boton("Copiar","Enlace copiado.",()=>navigator.clipboard.writeText(url));
+      boton("Cambiar","Enlace nuevo: el anterior ya no vale.",async()=>{if(!confirm("¿Crear otro enlace? Quien use el actual dejará de entrar."))throw new Error("Sin cambios.");await api("compartir",{liga:l.id,nuevo:"si"})});
+      boton("Dejar de compartir","Ya no se comparte.",()=>api("compartir/quitar",{liga:l.id}))}
     return li}))}
 async function pintarAmigos(){const l=await api("amigos");
   $("amigos").replaceChildren(...l.map(a=>{const li=document.createElement("li");
@@ -81,9 +94,9 @@ async function pintarAmigos(){const l=await api("amigos");
 async function actualizarTodas(){const fallos=[];for(const l of seguidas){try{await api("actualizar",{liga:l.id})}catch(e){fallos.push(l.nombre+": "+e.message)}}
   if(!seguidas.length)throw new Error("Falta elegir una liga.");if(fallos.length)throw new Error(fallos.join(" · "))}
 const accion=(id,fn)=>$(id).addEventListener("click",async()=>{$(id).disabled=true;decir("Un momento…");
-  try{decir(await fn()||"")}catch(e){decir(e.message)}finally{$(id).disabled=false;pintar().catch(()=>{})}});
+  try{decir(await fn()||"")}catch(e){decir(e.message)}finally{$(id).disabled=false;pintar().then(pintarEnlaces).catch(()=>{})}});
 $("f").addEventListener("submit",async ev=>{ev.preventDefault();clave=$("clave").value;
-  try{await pintar();$("entrar").hidden=true;$("panel").hidden=false;decir("");pintarAmigos().catch(e=>decir(e.message))}catch(e){decir(e.message)}});
+  try{await pintar();$("entrar").hidden=true;$("panel").hidden=false;decir("");pintarEnlaces().catch(e=>decir(e.message));pintarAmigos().catch(e=>decir(e.message))}catch(e){decir(e.message)}});
 accion("iniciar",async()=>{$("url").value=(await api("login/iniciar")).url;$("pasos").hidden=false});
 async function verLigas(){const l=(await api("ligas")).filter(x=>!seguidas.some(s=>s.id===x.id));$("lista").replaceChildren(...l.map(x=>new Option(x.nombre,x.id)));$("elegir").hidden=!l.length;return l.length?"Elige la liga.":seguidas.length?"Ya sigues todas tus ligas.":"Esta cuenta no tiene ligas."}
 accion("terminar",async()=>{await api("login/terminar",{direccion:$("direccion").value});$("direccion").value="";$("pasos").hidden=true;return verLigas()});

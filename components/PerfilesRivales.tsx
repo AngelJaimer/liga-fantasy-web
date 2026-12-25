@@ -31,7 +31,7 @@ function claves(p: Perfil, saldo: SaldoRival | undefined): string[] {
     p.pujaAlta !== null &&
       `Para ganarle una puja, ofrece más de un ${pct(Math.max(0, p.pujaAlta), 1).replace("+", "")} sobre el valor: cubre 8 de cada 10 de las que ganó en 60 días.`,
     subidas !== null && subidas >= 0.7 && "Suele subir las cláusulas: si quieres a uno suyo, no esperes a que siga abierto.",
-    subidas !== null && subidas <= 0.3 && "Sube pocas cláusulas: vigila sus desbloqueos en «Cuenta atrás».",
+    subidas !== null && subidas <= 0.3 && "Sube pocas cláusulas: vigila sus desbloqueos en Mercado, «Cuenta atrás».",
     p.diasMediana !== null && p.diasMediana < 7 && "Compra y vende rápido: la mitad de sus fichajes le duran menos de una semana.",
   ].filter((t): t is string => !!t);
 }

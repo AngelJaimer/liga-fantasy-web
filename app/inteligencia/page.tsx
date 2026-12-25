@@ -1,12 +1,14 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import Bloqueado from "@/components/Bloqueado";
 import Campo, { CONTROL } from "@/components/Campo";
 import Dato from "@/components/Dato";
 import EstadoLiga from "@/components/EstadoLiga";
 import EstiloRiesgo from "@/components/EstiloRiesgo";
 import MiDinero from "@/components/MiDinero";
 import PerfilesRivales from "@/components/PerfilesRivales";
+import SaldosRivales from "@/components/SaldosRivales";
 import { Aviso, Explicacion, Importe, Jugador, REJILLA, Segmentos, TARJETA, Titulo } from "@/components/Ui";
 import { useLiga } from "@/lib/LigaProvider";
 import { ESTILOS, type Estilo } from "@/lib/estilos";
@@ -158,7 +160,7 @@ function Desbloqueos({ lista }: { lista: Desbloqueo[] }) {
 }
 
 const IDS_ESTILO = Object.keys(ESTILOS) as Estilo[];
-const PESTANAS = [["hacer", "Qué hacer"], ["rivales", "Rivales"]] as const;
+const PESTANAS = [["hacer", "Qué hacer"], ["rivales", "Rivales"], ["saldos", "Saldos"]] as const;
 const IDS = PESTANAS.map(([id]) => id);
 
 type Lista = "blindar" | "clausulas" | "vender" | "pujar" | "robar" | "fichar" | "bajas";
@@ -203,7 +205,8 @@ const SECCIONES: { id: Lista; corto: string; titulo: string; explicacion: string
 
 export default function InteligenciaPage() {
   const liga = useLiga();
-  const { datos, proy, sinProyecciones, ahora, miEquipo } = liga;
+  const { datos, proy, sinProyecciones, ahora, miEquipo, invitado } = liga;
+  const propio = datos?.miEquipo?.id ?? "";
   const [partidos, setPartidos] = useState<Partidos | null>(null);
   const [pestana, setPestana] = usePestana(IDS, "hacer");
   const [sinPartidos, setSinPartidos] = useState(false);
@@ -217,7 +220,7 @@ export default function InteligenciaPage() {
   }, []);
 
   // El saldo solo se conoce para el equipo de la cuenta conectada.
-  const disponible = datos?.miEquipo?.id === miEquipo ? (datos?.miEquipo?.disponible ?? null) : null;
+  const disponible = propio === miEquipo ? (datos?.miEquipo?.disponible ?? null) : null;
   const deudaMaxima = margenDeuda(datos?.equipos.find((e) => e.id === miEquipo)?.valor) ?? 0;
   const alineaciones = useMemo(() => alineacionesDe(onces, partidos, ahora), [onces, partidos, ahora]);
   const ideas = useMemo(
@@ -228,7 +231,7 @@ export default function InteligenciaPage() {
     [datos, miEquipo, disponible, proy, partidos, ahora, deudaMaxima, alineaciones, estilo]
   );
   const cerrada = datos ? ventanaCerradaHasta(datos.semana, ahora) : null;
-  const enNegativo = datos?.miEquipo?.id === miEquipo && (datos?.miEquipo?.saldo ?? 0) < 0;
+  const enNegativo = propio === miEquipo && (datos?.miEquipo?.saldo ?? 0) < 0;
   const avisos = [
     // Con el valor del equipo ya lo dice el recuadro del dinero.
     disponible !== null && disponible < 0 && !deudaMaxima &&
@@ -236,7 +239,8 @@ export default function InteligenciaPage() {
     enNegativo && !!ideas?.sinBlindaje.length &&
       `En negativo no puedes subir cláusulas, y los blindajes que te quedan (${ideas.blindajesLibres ?? "2 como mucho"}) no llegan para ${ideas.sinBlindaje.slice(0, 3).join(", ")}${ideas.sinBlindaje.length > 3 ? ` y ${ideas.sinBlindaje.length - 3} más` : ""}. Si quieres protegerlos, vende y vuelve a cero antes de que se abran.`,
     cerrada && `No se pueden pagar cláusulas hasta que empiece la jornada: faltan ${textoRestante(cerrada - ahora)}.`,
-    datos && miEquipo && disponible === null &&
+    // Quien entra con el enlace ya lo lee donde puede escribirlo.
+    datos && miEquipo && disponible === null && !(invitado && miEquipo === propio) &&
       "No se conoce el saldo de este equipo: las recomendaciones no tienen en cuenta si te llega.",
     datos && !datos.mercado && "No se pudo leer el mercado: faltan las pujas y las ventas.",
     sinProyecciones && "No se pudieron cargar las proyecciones de valor.",
@@ -254,17 +258,20 @@ export default function InteligenciaPage() {
       {datos && (
         <>
           <Segmentos opciones={PESTANAS} valor={pestana} onCambio={setPestana} etiqueta="Vista" />
-          <div className="grid grid-cols-2 items-end gap-4 sm:max-w-md">
-            <Campo titulo="Para el equipo">
-              <select className={CONTROL} value={miEquipo} onChange={(e) => liga.elegirEquipo(e.target.value)}>
-                <option value="">Elige el tuyo</option>
-                {datos.equipos.map((e) => (
-                  <option key={e.id} value={e.id}>{e.nombre}</option>
-                ))}
-              </select>
-            </Campo>
-          </div>
-          {pestana === "hacer" && miEquipo === datos.miEquipo?.id && <MiDinero datos={datos} />}
+          {/* Los saldos son siempre los que ve tu equipo: no dependen del que se elija para mirar. */}
+          {pestana !== "saldos" && (!invitado || propio) && (
+            <div className="grid grid-cols-2 items-end gap-4 sm:max-w-md">
+              <Campo titulo="Para el equipo">
+                <select className={CONTROL} value={miEquipo} onChange={(e) => liga.elegirEquipo(e.target.value)}>
+                  <option value="">Elige el tuyo</option>
+                  {datos.equipos.map((e) => (
+                    <option key={e.id} value={e.id}>{e.nombre}</option>
+                  ))}
+                </select>
+              </Campo>
+            </div>
+          )}
+          {(pestana === "saldos" || (pestana === "hacer" && miEquipo === propio)) && <MiDinero datos={datos} pedirSaldo />}
           {pestana === "hacer" && ideas && <EstiloRiesgo estilo={estilo} onCambio={setEstilo} balance={ideas.balance} />}
         </>
       )}
@@ -272,6 +279,8 @@ export default function InteligenciaPage() {
       {pestana === "rivales" && datos && liga.clave && (
         <PerfilesRivales key={liga.ligaId} datos={datos} clave={liga.clave} ligaId={liga.ligaId ?? ""} partidos={partidos} miEquipo={miEquipo} ahora={ahora} />
       )}
+
+      {pestana === "saldos" && datos && <SaldosRivales datos={datos} miEquipo={propio} ahora={ahora} />}
 
       {pestana === "hacer" && avisos.map((t) => <Aviso key={t}>{t}</Aviso>)}
       {pestana === "hacer" && ideas && (
@@ -323,6 +332,17 @@ export default function InteligenciaPage() {
             </section>
           )}
           {ideas.desbloqueos.length > 0 && <Desbloqueos lista={ideas.desbloqueos} />}
+          {invitado && miEquipo === propio && (
+            <div className={REJILLA}>
+              <Bloqueado titulo="Ofertas que recibes">
+                Con tu cuenta conectada, verás cuáles te conviene aceptar y cuáles esperar, de LaLiga y de otros mánagers.
+              </Bloqueado>
+              <Bloqueado titulo="Avisos en el móvil">
+                Un mensaje 5 minutos antes de que se abra un robo que puedes pagar, y otro antes de que te puedan quitar a
+                alguien importante.
+              </Bloqueado>
+            </div>
+          )}
           {sinIdeas.length > 0 && (
             <section className="pt-2 text-sm text-neutral-400">
               <h2 className="font-medium text-neutral-200">Sin nada que hacer</h2>

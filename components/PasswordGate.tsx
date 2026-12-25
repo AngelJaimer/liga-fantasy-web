@@ -1,8 +1,9 @@
 "use client";
 
+import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
-import { CLAVE_GUARDADA, esPersonal } from "@/lib/cuenta";
+import { CLAVE_GUARDADA, esInvitado, esPersonal } from "@/lib/cuenta";
 import { CONTROL } from "@/components/Campo";
 import { BOTON } from "@/components/Ui";
 
@@ -34,9 +35,10 @@ export default function PasswordGate({ children }: { children: React.ReactNode }
     // sessionStorage no existe durante el build estático (Node, sin
     // window) — hay que leerlo tras el montaje en el cliente para no
     // desincronizar el HTML exportado del primer render en el navegador.
-    // Quien tiene cuenta propia no necesita la contraseña del grupo.
+    // Con cuenta propia o con el enlace de una liga no hace falta la contraseña del grupo.
+    const clave = localStorage.getItem(CLAVE_GUARDADA);
     // eslint-disable-next-line react-hooks/set-state-in-effect
-    setDesbloqueado(sessionStorage.getItem(STORAGE_KEY) === "1" || esPersonal(localStorage.getItem(CLAVE_GUARDADA)));
+    setDesbloqueado(sessionStorage.getItem(STORAGE_KEY) === "1" || esPersonal(clave) || esInvitado(clave));
     setComprobando(false);
   }, [ruta]);
 
@@ -89,6 +91,9 @@ export default function PasswordGate({ children }: { children: React.ReactNode }
           >
             Entrar
           </button>
+          <Link href="/cuenta" className="block py-1 text-center text-sm text-neutral-300 underline underline-offset-4">
+            Tengo el enlace de mi liga
+          </Link>
         </form>
       </div>
     );

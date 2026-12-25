@@ -12,39 +12,48 @@ contraseña del grupo).
 Es un sitio estático (Next.js con `output: "export"`, publicado en GitHub
 Pages) más un Worker de Cloudflare que lee LaLiga Fantasy.
 
-- **`/`**: el Worker calcula los premios con los resultados de cada jornada y
-  las reglas de la hoja «Reglas» (los importes están en
-  `worker/src/premios.ts`). Del Google Sheet solo se lee quién ha pagado, vía
-  su export CSV público (`gviz`), así que tiene que seguir compartido como
-  "cualquiera con el enlace: lector".
+- **`/`** (Mi liga): los premios y la clasificación. El Worker calcula los premios con los
+  resultados de cada jornada y las reglas del grupo (los importes están en
+  `worker/src/premios.ts`). No tiene en cuenta la entrada ni quién la ha pagado.
 - **La liga se elige en la cabecera** y vale para todas las páginas
   (`lib/LigaProvider.tsx`). Los premios en euros son solo de la principal: en las
   demás, `/` enseña las jornadas ganadas.
-- **`/mercado`**: los jugadores que hay ahora en el mercado de la liga, con una
-  estimación de puja rentable. Lo ve todo el grupo, sin clave: el Worker solo
-  publica jugador, precio y cierre, sin nombres de mánagers ni pujas.
-- **`/liga`**: buscador de robos, cuenta atrás de cláusulas, saldo estimado de los
-  rivales (`worker/src/saldos.ts` y `worker/src/estimacion.ts`), valor del equipo con
-  la deuda que permite (20 %) y clasificación.
-  Pide la clave de lectura del Worker.
-- **`/inteligencia`** (Liga Intelligence, beta): qué hacer ahora con tu equipo.
-  Cláusulas que conviene subir, a quién vender, por quién pujar (solo a LaLiga),
-  a quién robar y a quién fichar, y el riesgo de perder dinero si no vendes, según valor, rendimiento, próximo rival y saldo. Las reglas están en
-  `lib/inteligencia.ts`. Pide la clave de lectura, porque enseña tu saldo.
+- **`/mercado`**: cómo fichar. «En venta» son los jugadores que hay ahora en el mercado, con una
+  estimación de puja rentable. Lo ve todo el grupo, sin clave: el Worker solo publica jugador,
+  precio y cierre, sin nombres de mánagers ni pujas. «Robos» y «Cuenta atrás» son las cláusulas
+  de los rivales y cuándo se abren, con las que saldrán a buen precio marcadas (`precioDe`, en
+  `lib/robos.ts`).
+- **`/inteligencia`** (Liga Intelligence, beta): lo que calculamos nosotros. «Qué hacer» con tu
+  equipo (cláusulas que conviene subir, a quién vender, por quién pujar, a quién robar y a quién
+  fichar, con las reglas de `lib/inteligencia.ts`), los perfiles de los «Rivales» y sus «Saldos»
+  estimados (`worker/src/saldos.ts` y `worker/src/estimacion.ts`).
+- **`/liga`** ya solo lleva a donde está ahora cada pestaña de la antigua «Mi liga».
+
+Salvo los premios y lo que está en venta, todo pide una clave. Hay tres, y se comprueban en el servidor:
+
+| Clave | Quién la tiene | Qué ve |
+| --- | --- | --- |
+| De lectura | Quien administra el Worker | Todo lo de la cuenta principal |
+| Personal (`amigo.…`) | Quien conecta su cuenta con una invitación | Todo lo de la suya |
+| Enlace de una liga (`grupo.…`) | Cualquiera de esa liga, sin cuenta | Esa liga y los consejos, sin el saldo real, las pujas ni las ofertas de quien la conectó |
+
+Quien entra con el enlace elige su equipo y puede escribir su saldo: las dos cosas se quedan en su
+navegador (`lib/invitado.ts`). Lo que solo da una cuenta conectada se enseña apagado, con la
+explicación de cómo conseguirlo (`components/Bloqueado.tsx`).
+
 - **Un gate de contraseña** (`components/PasswordGate.tsx`) protege todo el
   sitio — no es seguridad real (el sitio es estático y público, cualquiera
   con paciencia podría sacar el hash del JS servido), solo un filtro para
   que no entre cualquiera que se tropiece con el enlace.
 
-## Conexión con la API de LaLiga Fantasy (`/liga`)
+## Conexión con la API de LaLiga Fantasy
 
-`/liga` muestra la liga real: qué jugadores de los rivales compensa robar, la
-cuenta atrás de las cláusulas bloqueadas y la clasificación. Tiene dos piezas:
+La web enseña la liga real: plantillas, cláusulas, mercado y clasificación. Tiene dos piezas:
 
 - **Un Worker de Cloudflare** (`worker/`, con su propio
   [README](worker/README.md)) que guarda la sesión de LaLiga, la renueva solo y
   descarga plantillas y mercado cada 30 minutos. Es de solo lectura: no puede pujar ni
-  pagar cláusulas. Los datos de `/liga` se piden con una clave de lectura que se comprueba
+  pagar cláusulas. Los datos se piden con una clave que se comprueba
   en el servidor, no con la contraseña de la web.
 - **`scripts/calcular-proyecciones.mjs`**, que corre en el workflow diario, baja
   de la API pública (sin login) el histórico de valor de cada jugador y genera
@@ -103,7 +112,7 @@ La API no está documentada y puede cambiar sin aviso. El host
 
 ```bash
 npm install
-cp .env.local.example .env.local   # y rellena NEXT_PUBLIC_GOOGLE_SHEET_ID
+echo "NEXT_PUBLIC_LIGA_API_URL=https://…workers.dev" > .env.local
 node scripts/calcular-proyecciones.mjs   # genera public/proyecciones.json (un par de minutos)
 npm run dev
 ```
@@ -120,12 +129,7 @@ npm run build   # genera out/
 
 | Variable                      | Qué es                                                                    |
 | ------------------------------ | -------------------------------------------------------------------------- |
-| `NEXT_PUBLIC_GOOGLE_SHEET_ID` | ID del Google Sheet de la liga (la parte de la URL entre `/d/` y `/edit`). Es pública a propósito: el sitio es estático y la lee desde el navegador, y el Sheet ya es visible por enlace de todas formas. |
-| `NEXT_PUBLIC_LIGA_API_URL`    | URL del Worker, sin barra final. En CI viene de la variable de repo `LIGA_API_URL`. Sin ella, `/liga` avisa de que falta la conexión. |
-
-En CI (GitHub Actions) el ID del Sheet viene de la variable de repo `GOOGLE_SHEET_ID`
-(`gh variable set GOOGLE_SHEET_ID --body "..."`), no de un secret — mismo
-motivo, no es un dato sensible.
+| `NEXT_PUBLIC_LIGA_API_URL`    | URL del Worker, sin barra final. En CI viene de la variable de repo `LIGA_API_URL`. Sin ella, la web avisa de que falta la conexión. |
 
 ## Cambiar la contraseña de acceso
 
