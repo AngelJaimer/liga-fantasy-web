@@ -46,5 +46,8 @@ test("ventas: primero los que bajan, sin tocar el once si llega y sin vender de 
   assert.deepEqual(vende(11), ["mini", "cae"]);
   assert.deepEqual(vende(12), ["cae", "sube"]); // «mini» sobra
   assert.equal(vende(25)!.length, 3); // no llega con el banquillo: entran los del once
+  // Muchos muy baratos también sumarían: mejor uno que lo cubra.
+  const calderilla = Array.from({ length: 25 }, (_, i) => v(`c${i}`, "Defensa", 0.4, -0.1, 1));
+  assert.deepEqual(vende(9, [...once, ...calderilla, v("uno", "Defensa", 10, 0.5, 1)]), ["uno"]);
   assert.equal(vende(8, once), null); // con once justos no se puede vender a nadie
 });

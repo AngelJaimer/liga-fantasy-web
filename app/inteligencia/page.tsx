@@ -4,15 +4,18 @@ import { useEffect, useMemo, useState } from "react";
 import Campo, { CONTROL } from "@/components/Campo";
 import Dato from "@/components/Dato";
 import EstadoLiga from "@/components/EstadoLiga";
+import EstiloRiesgo from "@/components/EstiloRiesgo";
 import MiDinero from "@/components/MiDinero";
 import PerfilesRivales from "@/components/PerfilesRivales";
 import { Aviso, Explicacion, Importe, Jugador, REJILLA, Segmentos, TARJETA, Titulo } from "@/components/Ui";
 import { useLiga } from "@/lib/LigaProvider";
-import { fechaHora, pct } from "@/lib/formato";
-import { analizar, type Consejo, type Contexto, type Desbloqueo, type Inteligencia, type Partidos, type Plan } from "@/lib/inteligencia";
-import { cargarPartidos } from "@/lib/ligaViva";
+import { ESTILOS, type Estilo } from "@/lib/estilos";
+import { fechaHora, hace, pct } from "@/lib/formato";
+import { alineacionesDe, analizar, type Consejo, type Contexto, type Desbloqueo, type Inteligencia, type Partidos, type Plan } from "@/lib/inteligencia";
+import { cargarAlineaciones, cargarPartidos, type FicheroAlineaciones } from "@/lib/ligaViva";
 import { margenDeuda } from "@/lib/pagadores";
 import { textoRestante, ventanaCerradaHasta } from "@/lib/robos";
+import { useGuardado } from "@/lib/useGuardado";
 import { usePestana } from "@/lib/usePestana";
 
 const COLOR = { favorable: "text-emerald-400", normal: "text-neutral-300", "difícil": "text-red-400" };
@@ -26,6 +29,11 @@ function ProximoPartido({ c, ahora }: { c: Contexto; ahora: number }) {
       {c.dificultad && <span className={COLOR[c.dificultad]}> · {c.dificultad}</span>}
       {c.puntos !== null && (
         <> · {c.puntos.toLocaleString("es-ES", { maximumFractionDigits: 1 })} puntos esperados si juega</>
+      )}
+      {c.titular !== null && (
+        <span className={c.titular >= 0.7 ? "text-emerald-400" : c.titular < 0.4 ? "text-red-400" : "text-neutral-300"}>
+          {" "}· {pct(c.titular).replace("+", "")} de ser titular
+        </span>
       )}
     </p>
   );
@@ -149,6 +157,7 @@ function Desbloqueos({ lista }: { lista: Desbloqueo[] }) {
   );
 }
 
+const IDS_ESTILO = Object.keys(ESTILOS) as Estilo[];
 const PESTANAS = [["hacer", "Qué hacer"], ["rivales", "Rivales"]] as const;
 const IDS = PESTANAS.map(([id]) => id);
 
@@ -198,17 +207,25 @@ export default function InteligenciaPage() {
   const [partidos, setPartidos] = useState<Partidos | null>(null);
   const [pestana, setPestana] = usePestana(IDS, "hacer");
   const [sinPartidos, setSinPartidos] = useState(false);
+  const [estilo, setEstilo] = useGuardado("liga-fantasy-estilo", IDS_ESTILO, "equilibrado");
+  const [onces, setOnces] = useState<FicheroAlineaciones | null>(null);
+  const [sinOnces, setSinOnces] = useState(false);
 
   useEffect(() => {
     cargarPartidos().then(setPartidos, () => setSinPartidos(true));
+    cargarAlineaciones().then(setOnces, () => setSinOnces(true));
   }, []);
 
   // El saldo solo se conoce para el equipo de la cuenta conectada.
   const disponible = datos?.miEquipo?.id === miEquipo ? (datos?.miEquipo?.disponible ?? null) : null;
   const deudaMaxima = margenDeuda(datos?.equipos.find((e) => e.id === miEquipo)?.valor) ?? 0;
+  const alineaciones = useMemo(() => alineacionesDe(onces, partidos, ahora), [onces, partidos, ahora]);
   const ideas = useMemo(
-    () => (datos && miEquipo ? analizar(datos, miEquipo, disponible, proy, partidos, ahora, deudaMaxima) : null),
-    [datos, miEquipo, disponible, proy, partidos, ahora, deudaMaxima]
+    () =>
+      datos && miEquipo
+        ? analizar(datos, miEquipo, disponible, proy, partidos, ahora, deudaMaxima, alineaciones, estilo)
+        : null,
+    [datos, miEquipo, disponible, proy, partidos, ahora, deudaMaxima, alineaciones, estilo]
   );
   const cerrada = datos ? ventanaCerradaHasta(datos.semana, ahora) : null;
   const enNegativo = datos?.miEquipo?.id === miEquipo && (datos?.miEquipo?.saldo ?? 0) < 0;
@@ -248,6 +265,7 @@ export default function InteligenciaPage() {
             </Campo>
           </div>
           {pestana === "hacer" && miEquipo === datos.miEquipo?.id && <MiDinero datos={datos} />}
+          {pestana === "hacer" && ideas && <EstiloRiesgo estilo={estilo} onCambio={setEstilo} balance={ideas.balance} />}
         </>
       )}
 
@@ -294,7 +312,7 @@ export default function InteligenciaPage() {
                 <h2 className="font-cifra text-2xl font-semibold">Vende para comprar mejor</h2>
                 <p className="max-w-prose text-sm text-neutral-400">
                   Las cláusulas se pagan con saldo, sin deuda. Estos robos no te llegan hoy, pero sí vendiendo a los que
-                  menos echarías de menos. Tu mejor once solo se toca si no hay otra forma.
+                  menos echarías de menos. Tu mejor once solo se toca si no basta con unos pocos suplentes.
                 </p>
               </div>
               <ul className={REJILLA}>
@@ -317,8 +335,18 @@ export default function InteligenciaPage() {
           )}
           <Explicacion titulo="Qué tiene en cuenta">
             <p>
-              Son estimaciones propias según valor, rendimiento, próximo rival y saldo. No conocen las alineaciones ni
-              las noticias de última hora.
+              Son estimaciones propias según valor, rendimiento, próximo rival y saldo. No conocen las noticias de
+              última hora.
+            </p>
+            <p>
+              {onces
+                ? `Alineaciones probables de FútbolFantasy, leídas ${hace(ahora - Date.parse(onces.actualizadoEn))}. Se revisan cada media hora cuando se acerca el partido.`
+                : sinOnces ? "Ahora mismo no se pudieron leer las alineaciones probables." : "Cargando las alineaciones probables."}
+            </p>
+            <p>
+              «Ahora te conviene» compara lo que ganarías comprando con toda la deuda y vendiendo antes de la jornada con
+              lo que perderías si te quitan a los que se quedan sin blindaje. Quien suele robar en la primera hora cuenta
+              el doble que los demás. Es orientativo.
             </p>
             <p>
               Tienes 2 blindajes por jornada, que vuelven al cerrarse, de madrugada

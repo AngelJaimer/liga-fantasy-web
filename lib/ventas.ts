@@ -49,11 +49,16 @@ export type Vendible = {
   /** Puntos esperados en el próximo partido; null si no se sabe. */
   puntos: number | null;
 };
+/** Parte de lo que falta que tiene que cubrir una venta para contar con ella. */
+const APORTES = [0, 0.05, 0.2];
+const MAX_SUPLENTES = 5;
+/** Lo que se penaliza cada venta, como parte de lo que falta. */
+const POR_VENTA = 0.03;
 export type Venta = { ventas: Vendible[]; reunes: number; coste: number };
 
 /**
  * Las ventas que menos se echarían de menos para reunir `falta`. Los once que más puntos
- * se espera que den solo se tocan si no llega con los demás. null si ni así llega.
+ * se espera que den solo se tocan si no basta con vender a unos pocos de los demás. null si ni así llega.
  */
 export function ventasPara(falta: number, plantilla: Vendible[]): Venta | null {
   if (falta <= 0) return { ventas: [], reunes: 0, coste: 0 };
@@ -72,11 +77,16 @@ export function ventasPara(falta: number, plantilla: Vendible[]): Venta | null {
     }
     return { ventas: elegidas, reunes: suma(elegidas), coste: elegidas.reduce((n, v) => n + v.coste, 0) };
   };
-  // Por lo que cuesta cada euro; si así se agotan los que se pueden vender, por los más caros.
+  // Por lo que cuesta cada euro o por los más caros, contando o no con los que aportan poco.
+  // Cada venta de más también cuesta: vender a diez baratos para llegar no es un plan.
   const mejor = (candidatos: Vendible[]) =>
-    [
-      probar(candidatos, (a, b) => a.coste / a.cobro - b.coste / b.cobro),
-      probar(candidatos, (a, b) => b.cobro - a.cobro),
-    ].filter((v) => v !== null).sort((a, b) => a.coste - b.coste)[0] ?? null;
-  return mejor(plantilla.filter((v) => !titulares.has(v))) ?? mejor(plantilla);
+    APORTES.flatMap((parte) => {
+      const ayudan = candidatos.filter((v) => v.cobro >= falta * parte);
+      return [probar(ayudan, (a, b) => a.coste / a.cobro - b.coste / b.cobro), probar(ayudan, (a, b) => b.cobro - a.cobro)];
+    })
+      .filter((v) => v !== null)
+      .map((v) => ({ v, total: v.coste + v.ventas.length * falta * POR_VENTA }))
+      .sort((a, b) => a.total - b.total)[0]?.v ?? null;
+  const suplentes = mejor(plantilla.filter((v) => !titulares.has(v)));
+  return suplentes && suplentes.ventas.length <= MAX_SUPLENTES ? suplentes : (mejor(plantilla) ?? suplentes);
 }

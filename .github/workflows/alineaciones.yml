@@ -1,0 +1,44 @@
+name: Actualizar alineaciones probables
+
+# En su propia rama, «datos»: la web la lee directamente y no hay que volver a publicarla.
+on:
+  schedule:
+    # El script decide a qué clubes les toca: casi siempre no hay nada que leer.
+    - cron: "12,42 * * * *"
+  workflow_dispatch: {}
+  push:
+    branches: [main]
+    paths: ["scripts/*alineaciones.mjs", ".github/workflows/alineaciones.yml"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: alineaciones
+
+jobs:
+  actualizar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Preparar la rama de datos
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          if git fetch origin datos; then
+            git worktree add -B datos ../datos FETCH_HEAD
+          else
+            git worktree add --detach ../datos
+            cd ../datos && git checkout --orphan datos && git rm -rfq .
+          fi
+      - run: node scripts/calcular-alineaciones.mjs ../datos/alineaciones.json
+      - name: Guardar si cambió
+        working-directory: ../datos
+        run: |
+          git add -A
+          git diff --cached --quiet && echo "Sin cambios" && exit 0
+          git commit -qm "chore: alineaciones $(date -u +%FT%H:%M)"
+          git push origin datos

@@ -4,6 +4,8 @@ import { quienPuedePagar, type Pagadores } from "./pagadores.ts";
 import { abreEn, evaluarRobo, ventanaCerradaHasta, type Proyecciones, type Robo } from "./robos.ts";
 
 const HORA_MS = 3_600_000;
+/** Por menos no merece la pena gastar un blindaje. */
+const PERDIDA_MINIMA = 100_000;
 /** Las cláusulas dejan de poder pagarse este tiempo antes de cada jornada. */
 const CIERRE_MS = 24 * HORA_MS;
 /** Por jornada; vuelven al cerrarse, de madrugada, poco antes de los premios. */
@@ -33,15 +35,15 @@ export type EnPeligro = {
  * Jugadores de un equipo que a un rival le saldría rentable llevarse y podría pagar, el que más
  * se perdería delante. Si baja de valor, que paguen la cláusula es buena noticia.
  */
-export function enPeligro(datos: DatosLiga, equipoId: string, proy: Proyecciones | null, ahora: number): EnPeligro[] {
+export function enPeligro(datos: DatosLiga, equipoId: string, proy: Proyecciones | null, ahora: number, minimo = 0.5): EnPeligro[] {
   return datos.jugadores
     .filter((j) => j.equipoId === equipoId)
     .flatMap((j) => {
       const robo = evaluarRobo(j, proy, ahora);
       const p14 = robo?.proyeccion?.[14];
-      if (!robo || p14 == null || p14 < j.valor || (evaluarRobo(j, proy)?.prob14 ?? 0) < 0.5) return [];
+      if (!robo || p14 == null || p14 < j.valor || (evaluarRobo(j, proy)?.prob14 ?? 0) < minimo) return [];
       const pagadores = quienPuedePagar(datos.saldos, robo.pagaras);
-      if (p14 <= robo.pagaras || (pagadores && pagadores.seguro.length + pagadores.quiza.length === 0)) return [];
+      if (p14 - robo.pagaras < PERDIDA_MINIMA || (pagadores && pagadores.seguro.length + pagadores.quiza.length === 0)) return [];
       return [{ robo, desde: robableEn(j, datos.semana, ahora), perdida: p14 - robo.pagaras, pagadores }];
     })
     .sort((a, b) => b.perdida - a.perdida);

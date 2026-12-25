@@ -139,7 +139,7 @@ test("pujar: solo lo que sube, cabe en el saldo, no es mío y puede jugar", () =
 
 test("la deuda permitida sirve para pujar, con aviso, pero no para cláusulas", () => {
   const d = datos([jugador("sube", "X")], [venta("sube", { deManager: true }), venta("sube2")]);
-  const con = (disponible: number, deuda: number) => analizar(d, "Y", disponible, proy, partidos, AHORA, deuda);
+  const con = (disponible: number, deuda: number) => analizar(d, "Y", disponible, proy, partidos, AHORA, deuda, null, "agresivo");
   assert.deepEqual([con(-5e6, 0).pujar, con(-5e6, 14e6).pujar], [[], []]); // cuesta 10 M
   const r = con(-5e6, 16e6);
   assert.deepEqual([ids(r.pujar), ids(r.robar)], [["sube2"], []]);
@@ -225,4 +225,18 @@ test("alineaciones: quien no va a ser titular no se recomienda", () => {
   const con = (p: number | null) => analizar(d, "Y", 50e6, proy, partidos, AHORA, 0, p === null ? null : { actualizadoEn: "", jugadores: { crack: p } }).fichar;
   assert.deepEqual([ids(con(null)), ids(con(0.2))], [["crack"], []]);
   assert.match(con(0.9)[0].motivos.join(), /Titular probable: 90%/);
+});
+
+test("estilos: el prudente no se endeuda, el equilibrado hasta lo que cubren los suplentes", () => {
+  const once = ["Portero", "Defensa", "Defensa", "Defensa", "Centrocampista", "Centrocampista", "Centrocampista", "Centrocampista", "Delantero", "Delantero", "Delantero"]
+    .map((posicion, i) => jugador(`t${i}`, "Y", { posicion, clausula: null }));
+  const con = (estilo: "prudente" | "equilibrado" | "agresivo", suplente: number, empieza = 8) => {
+    const d = datos([...once, jugador("suplente", "Y", { valor: suplente, clausula: null })], [venta("sube2", { cierra: enDias(0.3) })]);
+    d.semana = { numero: 18, enJuego: false, empieza: enDias(empieza), cierra: enDias(empieza + 3) };
+    return ids(analizar(d, "Y", 0, proy, partidos, AHORA, 50e6, null, estilo).pujar);
+  };
+  assert.deepEqual([con("prudente", 20e6), con("equilibrado", 20e6), con("agresivo", 20e6)], [[], ["sube2"], ["sube2"]]);
+  assert.deepEqual([con("equilibrado", 2e6), con("agresivo", 2e6)], [[], ["sube2"]]);
+  // Lo comprado hoy ya no se podría vender antes de la jornada.
+  assert.deepEqual(con("agresivo", 20e6, 1), []);
 });
