@@ -8,7 +8,14 @@ export const CLAVE_GUARDADA = "liga-fantasy-clave-lectura";
 /** La clave de un amigo con su propia cuenta; la de lectura no tiene esta forma. */
 export const esPersonal = (clave: string | null) => !!clave?.startsWith("amigo.");
 
-export type Cuenta = Estado & { nombre: string };
+/** La clave del enlace de una liga: la enseña entera, pero sin nada privado de quien la conectó. */
+export const esInvitado = (clave: string | null) => !!clave?.startsWith("grupo.");
+
+export type Cuenta = Estado & {
+  nombre: string;
+  /** El enlace de cada liga que se comparte. Los Workers anteriores no lo dicen. */
+  enlaces?: Record<string, string>;
+};
 
 async function pedir<T>(ruta: string, clave: string, cuerpo: Record<string, string> = {}): Promise<T> {
   const res = await fetch(`${LIGA_API_URL}/${ruta}`, {
@@ -37,6 +44,8 @@ export const cuentaDe = (clave: string) => {
     seguir: (id: string) => mia<null>("liga", { id }),
     quitar: (id: string) => mia<null>("liga/quitar", { id }),
     actualizar: (liga: string) => mia<null>("actualizar", { liga }),
+    compartir: (liga: string) => mia<{ url: string }>("compartir", { liga }),
+    dejarDeCompartir: (liga: string) => mia<null>("compartir/quitar", { liga }),
     iniciarAvisos: () => mia<{ url: string }>("avisos/iniciar"),
     terminarAvisos: () => mia<{ nombre: string }>("avisos/terminar"),
     quitarAvisos: () => mia<null>("avisos/quitar"),

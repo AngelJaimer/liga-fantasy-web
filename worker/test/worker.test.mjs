@@ -568,3 +568,102 @@ test("amigos: invitación de un uso, cuenta propia y nada en común con la princ
   assert.equal((await admin("amigos/quitar", { id: otra.split(".")[1] })).status, 200);
   assert.equal((await cuenta("cuenta/estado", otra)).status, 401);
 });
+
+test("enlace de una liga: solo esa liga, y nada privado de quien la conectó", async () => {
+  const pedir = async (ruta, clave, cuerpo) => {
+    const res = await fetch(`${base}${ruta}`, {
+      method: cuerpo ? "POST" : "GET",
+      headers: { Authorization: `Bearer ${clave}`, Origin: ORIGEN, ...(cuerpo && { "Content-Type": "application/json" }) },
+      body: cuerpo && JSON.stringify(cuerpo),
+    });
+    return { status: res.status, texto: await res.text() };
+  };
+  const claveDe = (url) => {
+    assert.match(url, /\/cuenta#liga=grupo\.[0-9a-f]{16}\.[0-9a-f]{48}$/);
+    return url.split("#liga=")[1];
+  };
+  // Cifras que no salen en ningún otro sitio: si aparecen, se han escapado.
+  dinero = 43_219_876;
+  assert.equal((await admin("liga", { id: "L2" })).status, 200);
+  assert.equal((await admin("saldo", { id: "T1", saldo: "98765432" })).status, 200);
+  const leerLiga = async () => (await liga()).json();
+  for (let i = 0; i < 8 && !(await leerLiga()).saldos?.completo; i++) assert.equal((await admin("actualizar")).status, 200);
+  assert.equal((await admin("actualizar")).status, 200);
+  const mia = await leerLiga();
+  assert.equal(mia.miEquipo.saldo, dinero);
+  assert.ok(JSON.stringify(mia).includes("98765432"));
+
+  assert.equal((await admin("compartir", { liga: "L1" }, READ)).status, 401);
+  assert.equal((await admin("compartir", { liga: "L9" })).status, 400);
+  const { url } = (await admin("compartir", { liga: "L1" })).datos;
+  const clave = claveDe(url);
+  // Pedirlo otra vez da el mismo: el que ya se repartió sigue valiendo.
+  assert.equal((await admin("compartir", { liga: "L1" })).datos.url, url);
+  assert.deepEqual((await admin("enlaces")).datos, { L1: url });
+
+  const r = await pedir("/liga", clave);
+  assert.equal(r.status, 200);
+  const suya = JSON.parse(r.texto);
+  assert.equal(suya.liga, "Los amigos");
+  assert.equal(suya.miEquipo, null);
+  assert.deepEqual([suya.saldos.control, suya.saldos.sinPartida, suya.saldos.cobroVisto], [null, undefined, undefined]);
+  // El de quien la conectó sale estimado, como el de cualquiera.
+  assert.deepEqual(suya.saldos.equipos.map((e) => [e.equipoId, e.partida, typeof e.probable.medio]).sort(), [["T1", null, "number"], ["T2", null, "number"]]);
+  assert.deepEqual(suya.jugadores, mia.jugadores);
+  for (const ruta of ["/liga", "/operaciones", "/mercado", "/ligas"]) {
+    const { status, texto } = await pedir(ruta, clave);
+    assert.equal(status, 200, ruta);
+    for (const privado of ["43219876", "98765432", "43218676", "ofertas", "disponible", "777"]) assert.ok(!texto.includes(privado), `${ruta} enseña ${privado}`);
+  }
+
+  // Solo esa liga, y nada de la cuenta.
+  assert.deepEqual(JSON.parse((await pedir("/ligas", clave)).texto), [{ id: "L1", nombre: "Los amigos", premios: true }]);
+  for (const ruta of ["/liga?liga=L2", "/mercado?liga=L2", "/operaciones?liga=L2"]) assert.equal((await pedir(ruta, clave)).status, 404);
+  assert.equal((await pedir("/analisis", clave)).status, 403);
+  for (const ruta of ["estado", "ligas", "compartir", "borrar"]) assert.equal((await pedir(`/cuenta/${ruta}`, clave, { liga: "L1" })).status, 401);
+  assert.equal((await admin("estado", {}, clave)).status, 401);
+  assert.equal((await pedir("/liga", clave.replace(/.$/, (c) => (c === "0" ? "1" : "0")))).status, 401);
+
+  // Actualizar vale, pero ni toca otras ligas ni repite lo de hace un momento.
+  const antes = falso.peticiones;
+  assert.equal((await pedir("/actualizar", clave, { liga: "L2" })).status, 200);
+  assert.equal(falso.peticiones, antes);
+
+  // Cambiarlo anula el anterior, y quitarlo, el nuevo.
+  const nueva = claveDe((await admin("compartir", { liga: "L1", nuevo: "si" })).datos.url);
+  assert.equal((await pedir("/liga", clave)).status, 401);
+  assert.equal((await pedir("/liga", nueva)).status, 200);
+  const otra = claveDe((await admin("compartir", { liga: "L2" })).datos.url);
+  assert.equal((await admin("compartir/quitar", { liga: "" })).status, 200);
+  assert.equal((await pedir("/liga", nueva)).status, 200);
+  assert.equal((await admin("compartir/quitar", { liga: "L1" })).status, 200);
+  assert.equal((await pedir("/liga", nueva)).status, 401);
+  // Al dejar de seguir la liga, su enlace tampoco vale.
+  assert.notEqual((await pedir("/liga", otra)).status, 401);
+  assert.equal((await admin("liga/quitar", { id: "L2" })).status, 200);
+  assert.equal((await pedir("/liga", otra)).status, 401);
+});
+
+test("un amigo también comparte sus ligas, y al borrarse se acaba", async () => {
+  const cuenta = async (ruta, clave, cuerpo = {}) => {
+    const res = await fetch(`${base}/${ruta}`, { method: "POST", headers: { Authorization: `Bearer ${clave}`, Origin: ORIGEN }, body: JSON.stringify(cuerpo) });
+    return { status: res.status, ...(await res.json()) };
+  };
+  const leer = (clave) => fetch(`${base}/liga`, { headers: { Authorization: `Bearer ${clave}`, Origin: ORIGEN } });
+  const invitacion = (await admin("amigos/invitar", { nombre: "Eva" })).datos.url.split("#invitacion=")[1];
+  const { clave } = (await cuenta("alta", "", { invitacion })).datos;
+  falso.otras.add(falso.valido);
+  const state = new URL((await cuenta("cuenta/login/iniciar", clave)).datos.url).searchParams.get("state");
+  assert.equal((await cuenta("cuenta/login/terminar", clave, { direccion: `authredirect://com.lfp.laligafantasy/?state=${state}&code=bueno` })).status, 200);
+  assert.equal((await cuenta("cuenta/compartir", clave, { liga: "L2" })).status, 400); // aún no la sigue
+  assert.equal((await cuenta("cuenta/liga", clave, { id: "L2" })).status, 200);
+  assert.equal((await cuenta("cuenta/actualizar", clave, { liga: "L2" })).status, 200);
+  const { url } = (await cuenta("cuenta/compartir", clave, { liga: "L2" })).datos;
+  assert.deepEqual((await cuenta("cuenta/estado", clave)).datos.enlaces, { L2: url });
+  assert.deepEqual((await admin("enlaces")).datos, {}); // los suyos no salen en /admin
+  const grupo = url.split("#liga=")[1];
+  const vista = await (await leer(grupo)).json();
+  assert.deepEqual([vista.liga, vista.miEquipo], ["La oficina", null]);
+  assert.equal((await cuenta("cuenta/borrar", clave)).status, 200);
+  assert.equal((await leer(grupo)).status, 401);
+});

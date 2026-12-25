@@ -77,7 +77,7 @@ export const cargarMercado = (clave: string | null, id: string) =>
 
 export type PremiosVivos = Premios & { actualizadoEn: string };
 
-/** Tampoco necesita clave: es lo mismo que enseña el Google Sheet del grupo. */
+/** Tampoco necesita clave. */
 export const cargarPremios = () => leerPublico<PremiosVivos>("/premios");
 
 async function leerEstatico<T>(fichero: string): Promise<T> {

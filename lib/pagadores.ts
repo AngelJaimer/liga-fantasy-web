@@ -12,10 +12,10 @@ export function puedePagar(e: Pick<SaldoRival, "min" | "max" | "probable">, clau
   return Math.max(e.max, e.probable?.alto ?? e.max) >= clausula ? "quiza" : "no";
 }
 
-/** Ids de los equipos rivales a los que les llega para una cláusula. null si no se sabe. */
-export function quienPuedePagar(saldos: Saldos | null | undefined, clausula: number): Pagadores | null {
+/** Ids de los equipos a los que les llega para una cláusula de `dueno`, sin contarlo. null si no se sabe. */
+export function quienPuedePagar(saldos: Saldos | null | undefined, clausula: number, dueno: string): Pagadores | null {
   if (!saldos?.completo || saldos.equipos.length === 0) return null;
   const de = (nivel: ReturnType<typeof puedePagar>) =>
-    saldos.equipos.filter((e) => puedePagar(e, clausula) === nivel).map((e) => e.equipoId);
+    saldos.equipos.filter((e) => e.equipoId !== dueno && puedePagar(e, clausula) === nivel).map((e) => e.equipoId);
   return { seguro: de("seguro"), quiza: de("quiza") };
 }

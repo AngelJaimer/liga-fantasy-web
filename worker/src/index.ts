@@ -95,11 +95,13 @@ const MAX_LIGAS = 5;
 const MAX_LIGAS_AMIGO = 2;
 /** Desde la web no se pueden pedir datos nuevos sin parar. */
 const DESCANSO_WEB = 2 * MINUTO;
+/** Con el enlace de una liga lo puede pedir mucha gente, y todo sale de la misma cuenta. */
+const DESCANSO_GRUPO = 10 * MINUTO;
 /** Cuentas que se actualizan a la vez en cada repaso. */
 const CUENTAS_A_LA_VEZ = 3;
 /** Lo que se guarda de cada liga; lo demás (sesión, avisos, fichas) es común. */
 const CLAVES_LIGA = [
-  "datos", "jornadas", "tablon", "usuarios", "subidas", "subidasPagadas", "partidas", "premium", "aperturasEn", "iniciales", "revisadoHasta", "ultimoError",
+  "datos", "saldosGrupo", "jornadas", "tablon", "usuarios", "subidas", "subidasPagadas", "partidas", "premium", "aperturasEn", "iniciales", "revisadoHasta", "ultimoError",
 ] as const;
 type ClaveLiga = (typeof CLAVES_LIGA)[number];
 type Resultado<T> = { ok: true; datos: T } | { ok: false; status: number; error: string };
@@ -197,6 +199,18 @@ export class Liga extends DurableObject<Env> {
     const datos = liga && this.de(liga.id).get<DatosLiga>("datos");
     if (!datos) return null;
     return { datos, aviso: this.de(liga.id).get<string>("ultimoError") ?? this.kv.get<string>("ultimoError") ?? null };
+  }
+
+  /**
+   * Lo que ve quien entra con el enlace de la liga: ni el saldo real, ni las pujas, ni las ofertas
+   * de esta cuenta. Se eligen los campos uno a uno para que lo que se añada no salga sin querer.
+   */
+  datosGrupo(id: string): { datos: DatosLiga; aviso: string | null } | null {
+    const r = this.datos(id);
+    if (!r) return null;
+    const { liga, actualizadoEn, semana, equipos, jugadores, mercado, blindajes, rapidez } = r.datos;
+    const saldos = this.de(id).get<Saldos>("saldosGrupo") ?? null;
+    return { datos: { liga, actualizadoEn, semana, equipos, jugadores, mercado, miEquipo: null, saldos, blindajes, rapidez }, aviso: r.aviso };
   }
 
   operaciones(id: string): Operaciones | null {
@@ -304,10 +318,10 @@ export class Liga extends DurableObject<Env> {
     if (amigo) this.invitar();
   }
 
-  /** Lo que piden a mano los amigos: con datos de hace un momento no se repite. */
-  async actualizarSiToca(id: string): Promise<Resultado<null>> {
+  /** Lo que se pide a mano desde la web: con datos de hace un momento no se repite. */
+  async actualizarSiToca(id: string, descanso = DESCANSO_WEB): Promise<Resultado<null>> {
     const datos = this.datos(id)?.datos;
-    if (datos && Date.now() - Date.parse(datos.actualizadoEn) < DESCANSO_WEB) return { ok: true, datos: null };
+    if (datos && Date.now() - Date.parse(datos.actualizadoEn) < descanso) return { ok: true, datos: null };
     return this.actualizar(id);
   }
 
@@ -378,6 +392,8 @@ export class Liga extends DurableObject<Env> {
       vigilada: miEquipo ? partidas[miEquipo.id]?.en : undefined,
       ahora,
     };
+    const { saldos, paraGrupo } = this.saldos(base, partidas);
+    const conSaldos = Object.keys(usuarios).length === equipos.length;
     const datos: DatosLiga = {
       liga: liga.nombre,
       actualizadoEn: new Date().toISOString(),
@@ -386,14 +402,12 @@ export class Liga extends DurableObject<Env> {
       jugadores,
       mercado,
       miEquipo,
-      saldos:
-        Object.keys(usuarios).length < equipos.length
-          ? null
-          : this.saldos(base, partidas),
+      saldos: conSaldos ? saldos : null,
       blindajes: blindajesDe(base),
       rapidez: rapidezDe(base),
     };
     kv.put("datos", datos);
+    kv.put("saldosGrupo", conSaldos ? paraGrupo : null);
     kv.put("tablon", tablon);
     kv.put("usuarios", usuarios);
     kv.put("subidasPagadas", subidas);
@@ -436,7 +450,7 @@ export class Liga extends DurableObject<Env> {
   }
 
   private tokenCompartido() {
-    return this.env.LIGA.getByName("principal").tokenBot();
+    return this.env.LIGA.getByName(PRINCIPAL).tokenBot();
   }
 
   /** Para los amigos: un enlace que abre el bot compartido con un código suyo. */
@@ -655,7 +669,7 @@ export class Liga extends DurableObject<Env> {
     return hasta(false, pagina);
   }
 
-  private saldos(base: Parameters<typeof estimarSaldos>[0], partidas: Record<string, Partida>): Saldos {
+  private saldos(base: Parameters<typeof estimarSaldos>[0], partidas: Record<string, Partida>): { saldos: Saldos; paraGrupo: Saldos } {
     const { saldos: libre, evidencias, niveles, abiertas } = analizar(base);
     const seguido = estimarSaldos({ ...base, partidas });
     // Desde un saldo conocido se ve cada gasto: lo que sobra es lo cobrado por los anuncios.
@@ -667,12 +681,19 @@ export class Liga extends DurableObject<Env> {
     const { equipos, aCiegas } = libre.completo
       ? estimarProbables({ evidencias, niveles, abiertas, propio: base.propio, cobroVisto })
       : { equipos: {}, aCiegas: null };
-    return {
+    const { control: propio, ...comun } = libre;
+    // Para el enlace de la liga, un cálculo aparte sin ningún saldo real: con el propio se afinan
+    // los de los demás, y de ahí se podría sacar una pista.
+    const sinSaber = libre.completo ? estimarProbables({ evidencias, niveles, abiertas, propio: null }).equipos : {};
+    const todos = propio && base.propio ? [...libre.equipos, { ...sinReal(propio), equipoId: base.propio.equipoId }] : libre.equipos;
+    const paraGrupo: Saldos = { ...comun, equipos: todos.map((e) => ({ ...e, probable: sinSaber[e.equipoId] })), control: null };
+    const saldos: Saldos = {
       ...seguido,
       equipos: seguido.equipos.map((e) => (e.partida || !equipos[e.equipoId] ? e : { ...e, probable: equipos[e.equipoId] })),
       cobroVisto,
       sinPartida: libre.control && { min: libre.control.min, max: libre.control.max, probable: aCiegas },
     };
+    return { saldos, paraGrupo };
   }
 
   /** Se apunta cada cambio: LaLiga ya la ha subido otras veces y no guarda lo anterior. */
@@ -909,6 +930,7 @@ async function leerCampos(request: Request): Promise<(nombre: string) => string>
 }
 
 const registroDe = (env: Env) => env.REGISTRO.getByName("registro");
+const PRINCIPAL = "principal";
 const ligaDeAmigo = (env: Env, id: string) => env.LIGA.getByName(`amigo:${id}`);
 
 /** El amigo al que pertenece la clave recibida, o null. */
@@ -919,12 +941,63 @@ async function amigoDe(request: Request, env: Env): Promise<{ id: string; nombre
   return ficha ? { id: p.id, nombre: ficha.nombre } : null;
 }
 
+const sinReal = (propio: NonNullable<Saldos["control"]>) => {
+  const { real, ...resto } = propio;
+  void real;
+  return resto;
+};
+
+type Acceso = {
+  liga: DurableObjectStub<Liga>;
+  /** Con el enlace de una liga, la única que se ve, y sin lo privado de la cuenta. */
+  soloLiga: string | null;
+};
+
+/** A qué da derecho la clave recibida: la de lectura, la de un amigo o la del enlace de una liga. */
+async function accesoDe(request: Request, env: Env): Promise<Acceso | null> {
+  if (await claveCorrecta(request, env.READ_KEY)) return { liga: env.LIGA.getByName(PRINCIPAL), soloLiga: null };
+  const p = partir(portador(request), "grupo");
+  if (p) {
+    const grupo = await registroDe(env).validarGrupo(p.id, p.secreto);
+    return grupo && { liga: env.LIGA.getByName(grupo.cuenta), soloLiga: grupo.ligaId };
+  }
+  const amigo = await amigoDe(request, env);
+  return amigo && { liga: ligaDeAmigo(env, amigo.id), soloLiga: null };
+}
+
+/** El enlace para repartir. Detrás de #, para que no llegue a ningún servidor ni a sus registros. */
+const enlaceDe = (env: Env, clave: string) => `${new URL("cuenta", env.VALORES_URL)}#liga=${clave}`;
+
+async function enlacesDe(env: Env, cuenta: string): Promise<Record<string, string>> {
+  const claves = await registroDe(env).compartidas(cuenta);
+  return Object.fromEntries(Object.entries(claves).map(([id, clave]) => [id, enlaceDe(env, clave)]));
+}
+
+async function compartirLiga(env: Env, cuenta: string, ligaId: string, nuevo: boolean): Promise<Response> {
+  const ligas = await env.LIGA.getByName(cuenta).seguidas();
+  if (!ligas.some((l) => l.id === ligaId)) return json({ error: "Esa liga no se está siguiendo." }, 400);
+  return json({ datos: { url: enlaceDe(env, await registroDe(env).compartir(cuenta, ligaId, nuevo)) } });
+}
+
+/** Al dejar de seguir una liga, su enlace tampoco vale. */
+async function quitarLiga(env: Env, cuenta: string, ligaId: string): Promise<Response> {
+  const r = await env.LIGA.getByName(cuenta).quitarLiga(ligaId);
+  if (r.ok) await registroDe(env).dejarDeCompartir(cuenta, ligaId);
+  return respuesta(r);
+}
+
 /** Lo que cada amigo puede hacer con su propia cuenta, y solo con ella. */
 async function gestionarCuenta(accion: string, amigo: { id: string; nombre: string }, env: Env, campo: (n: string) => string) {
   const liga = ligaDeAmigo(env, amigo.id);
+  const cuenta = `amigo:${amigo.id}`;
   switch (accion) {
     case "estado":
-      return json({ datos: { nombre: amigo.nombre, ...(await liga.estado()) } });
+      return json({ datos: { nombre: amigo.nombre, ...(await liga.estado()), enlaces: await enlacesDe(env, cuenta) } });
+    case "compartir":
+      return compartirLiga(env, cuenta, campo("liga"), campo("nuevo") === "si");
+    case "compartir/quitar":
+      await registroDe(env).dejarDeCompartir(cuenta, campo("liga") || "-");
+      return json({ datos: null });
     case "login/iniciar":
       return respuesta(await liga.iniciarLogin());
     case "login/terminar":
@@ -934,7 +1007,7 @@ async function gestionarCuenta(accion: string, amigo: { id: string; nombre: stri
     case "liga":
       return respuesta(await liga.anadirLiga(campo("id")));
     case "liga/quitar":
-      return respuesta(await liga.quitarLiga(campo("id")));
+      return quitarLiga(env, cuenta, campo("id"));
     case "actualizar":
       return respuesta(await liga.actualizarSiToca(campo("liga")));
     case "avisos/iniciar":
@@ -944,6 +1017,7 @@ async function gestionarCuenta(accion: string, amigo: { id: string; nombre: stri
     case "avisos/quitar":
       return respuesta(await liga.activarAvisos(""));
     case "desconectar":
+      await registroDe(env).dejarDeCompartir(cuenta);
       await liga.desconectar();
       return json({ datos: null });
     case "borrar":
@@ -984,7 +1058,7 @@ async function repasar(liga: DurableObjectStub<Liga>, quien: string): Promise<bo
 export default {
   async fetch(request, env): Promise<Response> {
     const { pathname, searchParams } = new URL(request.url);
-    const principal = env.LIGA.getByName("principal");
+    const principal = env.LIGA.getByName(PRINCIPAL);
 
     if (pathname === "/alta" || pathname.startsWith("/cuenta/")) {
       const cabeceras = cors(request, env);
@@ -1011,33 +1085,28 @@ export default {
       const cabeceras = cors(request, env);
       if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cabeceras });
       if (request.method !== "POST") return json({ error: "Método no permitido" }, 405, cabeceras);
-      let liga = principal;
-      if (!(await claveCorrecta(request, env.READ_KEY))) {
-        const amigo = await amigoDe(request, env);
-        if (!amigo) return json({ error: "Clave incorrecta" }, 401, cabeceras);
-        liga = ligaDeAmigo(env, amigo.id);
-      }
-      const id = (await leerCampos(request))("liga");
-      const r = await liga.actualizarSiToca(id);
+      const acceso = await accesoDe(request, env);
+      if (!acceso) return json({ error: "Clave incorrecta" }, 401, cabeceras);
+      const { liga, soloLiga } = acceso;
+      const id = soloLiga ?? (await leerCampos(request))("liga");
+      const r = await liga.actualizarSiToca(id, soloLiga ? DESCANSO_GRUPO : DESCANSO_WEB);
       if (!r.ok) return json({ error: r.error }, r.status === 401 || r.status === 403 ? 502 : r.status, cabeceras);
       return json({ actualizadoEn: (await liga.datos(id))?.datos.actualizadoEn ?? null }, 200, cabeceras);
     }
 
     if (["/ligas", "/liga", "/operaciones", "/analisis", "/mercado"].includes(pathname)) {
       const cabeceras = cors(request, env);
-      const id = searchParams.get("liga") ?? "";
+      const pedida = searchParams.get("liga") ?? "";
       if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cabeceras });
       if (request.method !== "GET") return json({ error: "Método no permitido" }, 405, cabeceras);
       // Sin clave, solo el mercado de la liga principal: lo ve todo el grupo y no lleva
       // nombres de mánagers ni pujas.
-      const publico = pathname === "/mercado" && !id && !portador(request);
-      let liga = principal;
-      if (!publico && !(await claveCorrecta(request, env.READ_KEY))) {
-        const amigo = await amigoDe(request, env);
-        if (!amigo) return json({ error: "Clave incorrecta" }, 401, cabeceras);
-        liga = ligaDeAmigo(env, amigo.id);
-      }
-      const ligas = await liga.seguidas();
+      const publico = pathname === "/mercado" && !pedida && !portador(request);
+      const acceso = publico ? { liga: principal, soloLiga: null } : await accesoDe(request, env);
+      if (!acceso) return json({ error: "Clave incorrecta" }, 401, cabeceras);
+      const { liga, soloLiga } = acceso;
+      const id = pedida || (soloLiga ?? "");
+      const ligas = (await liga.seguidas()).filter((l) => !soloLiga || l.id === soloLiga);
       if (pathname === "/ligas") {
         // Los premios en euros son los del grupo de la principal.
         const [conPremios] = await principal.seguidas();
@@ -1055,16 +1124,18 @@ export default {
         return json(operaciones, 200, cabeceras);
       }
       if (pathname === "/analisis") {
+        // Lleva el saldo real de la cuenta.
+        if (soloLiga) return json({ error: "Hace falta una cuenta conectada." }, 403, cabeceras);
         const analisis = await liga.analisis(id);
         if (!analisis) return json({ error: "Todavía no hay datos de la liga." }, 503, cabeceras);
         return json(analisis, 200, cabeceras);
       }
-      const r = await liga.datos(id);
+      const r = await (soloLiga ? liga.datosGrupo(soloLiga) : liga.datos(id));
       if (!r) return json({ error: "Todavía no hay datos de la liga." }, 503, cabeceras);
       return json({ ...r.datos, aviso: r.aviso }, 200, cabeceras);
     }
 
-    // Sin clave: es lo mismo que ya enseña el Google Sheet compartido del grupo.
+    // Sin clave: son los premios de un grupo de amigos, sin nada de la cuenta.
     if (pathname === "/premios" && request.method === "GET") {
       const cabeceras = cors(request, env);
       const premios = await principal.premios();
@@ -1107,7 +1178,14 @@ export default {
         case "/admin/liga":
           return respuesta(await liga.anadirLiga(campo("id")));
         case "/admin/liga/quitar":
-          return respuesta(await liga.quitarLiga(campo("id")));
+          return quitarLiga(env, PRINCIPAL, campo("id"));
+        case "/admin/enlaces":
+          return json({ datos: await enlacesDe(env, PRINCIPAL) });
+        case "/admin/compartir":
+          return compartirLiga(env, PRINCIPAL, campo("liga"), campo("nuevo") === "si");
+        case "/admin/compartir/quitar":
+          await registroDe(env).dejarDeCompartir(PRINCIPAL, campo("liga") || "-");
+          return json({ datos: null });
         case "/admin/actualizar":
           return respuesta(await liga.actualizar(campo("liga")));
         case "/admin/rivales":
@@ -1117,6 +1195,7 @@ export default {
         case "/admin/avisos":
           return respuesta(await liga.activarAvisos(campo("token").trim()));
         case "/admin/desconectar":
+          await registroDe(env).dejarDeCompartir(PRINCIPAL);
           await liga.desconectar();
           return json({ datos: null });
       }
@@ -1125,7 +1204,7 @@ export default {
   },
 
   async scheduled(_evento, env): Promise<void> {
-    if (!(await repasar(env.LIGA.getByName("principal"), "la cuenta principal"))) return;
+    if (!(await repasar(env.LIGA.getByName(PRINCIPAL), "la cuenta principal"))) return;
     const amigos = (await registroDe(env).lista()).filter((a) => a.aceptada);
     // Pocas a la vez, para no juntar peticiones a LaLiga; si una falla, las demás siguen.
     for (let i = 0; i < amigos.length; i += CUENTAS_A_LA_VEZ) {

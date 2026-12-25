@@ -1,8 +1,7 @@
 import type { Equipo, PuntosJornada } from "./laliga.ts";
 
-/** Importes de la hoja «Reglas» del Google Sheet de la liga. */
+/** Importes de las reglas del grupo. */
 export const REGLAS = {
-  entrada: 20,
   jornada: 2,
   mejorPuntuacion: 10,
   reto77: 5,

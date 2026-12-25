@@ -3,8 +3,10 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { CONTROL } from "@/components/Campo";
+import CuentaInvitado from "@/components/CuentaInvitado";
+import PedirClave from "@/components/PedirClave";
 import { Aviso, BOTON, BOTON_SUAVE, Cargando, TARJETA, Titulo } from "@/components/Ui";
-import { aceptarInvitacion, cuentaDe, esPersonal, type Cuenta } from "@/lib/cuenta";
+import { aceptarInvitacion, cuentaDe, esInvitado, esPersonal, type Cuenta } from "@/lib/cuenta";
 import { useLiga } from "@/lib/LigaProvider";
 import { ClaveIncorrecta, LIGA_API_URL, type LigaSeguida } from "@/lib/ligaViva";
 import { hace } from "@/lib/formato";
@@ -12,14 +14,15 @@ import { hace } from "@/lib/formato";
 const EXTENSION = `${process.env.NEXT_PUBLIC_BASE_PATH ?? ""}/extension-liga-fantasy.zip`;
 
 /** Lo que llega detrás de # en la dirección. Se quita enseguida: son datos de un solo uso o privados. */
-type Entrada = { tipo: "invitacion" | "login" | "clave"; valor: string } | null;
+type Tipo = "invitacion" | "login" | "clave" | "liga";
+type Entrada = { tipo: Tipo; valor: string } | null;
 
 function leerEntrada(): Entrada {
-  const m = location.hash.match(/^#(invitacion|login|clave)=(.+)$/);
+  const m = location.hash.match(/^#(invitacion|login|clave|liga)=(.+)$/);
   if (!m) return null;
   history.replaceState(null, "", location.pathname);
   try {
-    return { tipo: m[1] as "invitacion" | "login" | "clave", valor: decodeURIComponent(m[2]) };
+    return { tipo: m[1] as Tipo, valor: decodeURIComponent(m[2]) };
   } catch {
     return null;
   }
@@ -83,7 +86,7 @@ function Extension({ puesta }: { puesta: boolean }) {
 }
 
 export default function CuentaPage() {
-  const { clave, ahora, guardarClave, salir, recargar } = useLiga();
+  const { clave, ligaId, ahora, invitado, guardarClave, salir, recargar } = useLiga();
   const [entrada, setEntrada] = useState<Entrada>(null);
   const [cuenta, setCuenta] = useState<Cuenta | null>(null);
   const [disponibles, setDisponibles] = useState<LigaSeguida[] | null>(null);
@@ -172,6 +175,15 @@ export default function CuentaPage() {
     terminar(entrada.valor);
   }, [entrada, personal, terminar]);
 
+  // El enlace de una liga entra directo, salvo que aquí ya haya una cuenta: se perdería su clave.
+  // `ligaId` es null hasta que se ha leído el navegador.
+  useEffect(() => {
+    if (entrada?.tipo !== "liga" || ligaId === null || (clave && !esInvitado(clave)) || !esInvitado(entrada.valor)) return;
+    if (entrada.valor !== clave) guardarClave(entrada.valor);
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setEntrada(null);
+  }, [entrada, clave, ligaId, guardarClave]);
+
   const avisos = (
     <div role="status" className="space-y-3 empty:hidden">
       {ocupado && <p className="text-sm text-neutral-300">{ocupado}</p>}
@@ -203,6 +215,22 @@ export default function CuentaPage() {
         </section>
         {avisos}
         <button type="button" disabled={!!ocupado} onClick={aceptar} className={BOTON}>Aceptar la invitación</button>
+      </div>
+    );
+  }
+
+  if (entrada?.tipo === "liga") {
+    if (!clave) return null;
+    return (
+      <div className="max-w-xl space-y-5">
+        <Titulo ahora={ahora}>Ya tienes acceso aquí</Titulo>
+        <p className="text-neutral-300">
+          Este enlace enseña una liga sin cuenta, y este navegador ya tiene una, que ve más cosas. No hace falta que lo uses.
+        </p>
+        <Link href="/inteligencia" onClick={() => setEntrada(null)} className={`${BOTON} inline-block`}>Seguir con mi cuenta</Link>
+        <p className="text-sm text-neutral-400">
+          Si aun así quieres usarlo, sal primero de tu cuenta en esta misma página y vuelve a abrirlo.
+        </p>
       </div>
     );
   }
@@ -249,6 +277,8 @@ export default function CuentaPage() {
     );
   }
 
+  if (invitado) return <CuentaInvitado />;
+
   if (!personal) {
     return (
       <div className="max-w-xl space-y-5">
@@ -257,15 +287,20 @@ export default function CuentaPage() {
         {clave ? (
           <>
             <p className="text-neutral-300">
-              Estás usando una clave de lectura. Esa cuenta se gestiona en la página de administración del servidor.
+              Estás usando una clave de lectura. Esa cuenta se gestiona en la{" "}
+              <a href={`${LIGA_API_URL}/admin`} className="text-neutral-50 underline underline-offset-4">página de administración</a>, y
+              desde ahí también puedes compartir tu liga con un enlace.
             </p>
             <button type="button" onClick={salir} className={BOTON_SUAVE}>Quitar la clave de este navegador</button>
           </>
         ) : (
-          <p className="text-neutral-300">
-            Para conectar tu propia cuenta de LaLiga Fantasy necesitas una invitación. Si ya tienes una, abre su enlace en
-            este navegador.
-          </p>
+          <>
+            <PedirClave />
+            <p className="text-sm text-neutral-400">
+              Si te han mandado una invitación personal, para conectar tu cuenta de LaLiga Fantasy, ábrela en un ordenador
+              con Chrome.
+            </p>
+          </>
         )}
       </div>
     );
@@ -433,6 +468,55 @@ export default function CuentaPage() {
               </li>
             </ol>
           )}
+        </Paso>
+      )}
+
+      {cuenta.enlaces && cuenta.ligas.length > 0 && (
+        <Paso titulo="Comparte tu liga">
+          <p className="text-sm text-neutral-300">
+            Los demás mánagers pueden verla desde el móvil, sin conectar nada: abren el enlace y eligen su equipo. No ven tu
+            saldo, tus pujas ni tus ofertas. Sí ven los mismos consejos que tú, incluido a quién robarte.
+          </p>
+          <ul className="divide-y divide-neutral-800">
+            {cuenta.ligas.map((l) => {
+              const url = cuenta.enlaces?.[l.id];
+              const copiar = (texto: string) => navigator.clipboard.writeText(texto);
+              return (
+                <li key={l.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                  <span className="min-w-0 truncate">{l.nombre}</span>
+                  <span className="flex flex-wrap gap-2">
+                    {!url ? (
+                      <button
+                        type="button"
+                        disabled={!!ocupado}
+                        onClick={() => hacer("Creando el enlace…", async () => { await mia.compartir(l.id); await leerCuenta(); return "Enlace creado. Cópialo y pásalo a tu liga."; })}
+                        className={BOTON_SUAVE}
+                      >
+                        Crear enlace
+                      </button>
+                    ) : (
+                      <>
+                        <button type="button" onClick={() => hacer("", async () => { await copiar(url); return "Enlace copiado."; })} className={BOTON_SUAVE}>
+                          Copiar enlace
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!!ocupado}
+                          onClick={() => {
+                            if (!confirm("¿Dejar de compartir? Quien use el enlace dejará de entrar.")) return;
+                            hacer("Quitando…", async () => { await mia.dejarDeCompartir(l.id); await leerCuenta(); return "El enlace ya no funciona."; });
+                          }}
+                          className={BOTON_SUAVE}
+                        >
+                          Dejar de compartir
+                        </button>
+                      </>
+                    )}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
         </Paso>
       )}
 

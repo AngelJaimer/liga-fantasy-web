@@ -10,10 +10,13 @@ import {
   type DatosVivos,
   type LigaSeguida,
 } from "./ligaViva";
-import { CLAVE_GUARDADA, esPersonal } from "./cuenta";
+import { CLAVE_GUARDADA, esInvitado, esPersonal } from "./cuenta";
+import { comoInvitado, type Yo } from "./invitado";
 import type { Proyecciones } from "./robos";
 
 const ELEGIDA = "liga-fantasy-liga";
+const YO = "liga-fantasy-yo";
+const NADIE: Yo = { equipo: "" };
 const REFRESCO_MS = 5 * 60_000;
 
 type Valor = {
@@ -34,6 +37,11 @@ type Valor = {
   recargar: () => void;
   /** Cambia con cada `recargar`: las páginas con datos propios los vuelven a leer. */
   vuelta: number;
+  /** Si entró con el enlace de una liga, sin cuenta: no hay saldo real, ofertas ni avisos. */
+  invitado: boolean;
+  yo: Yo;
+  elegirYo: (equipo: string) => void;
+  apuntarSaldo: (saldo: number | null) => void;
   /** Los premios en euros son de un solo grupo; null, aún sin saber. */
   conPremios: boolean | null;
 };
@@ -52,12 +60,18 @@ export function LigaProvider({ children }: { children: ReactNode }) {
   const [ahora, setAhora] = useState(0);
   const [vuelta, setVuelta] = useState(0);
   const [ligasLeidas, setLigasLeidas] = useState(false);
+  const [yo, setYo] = useState<Yo>(NADIE);
 
   useEffect(() => {
     // localStorage no existe durante el build estático: se lee ya montado.
     const guardada = localStorage.getItem(CLAVE_GUARDADA);
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setClave(guardada);
+    try {
+      setYo(JSON.parse(localStorage.getItem(YO) ?? "null") ?? NADIE);
+    } catch {
+      // Sin elección guardada, se vuelve a preguntar.
+    }
     // Las demás ligas necesitan la clave: sin ella solo se ve la principal.
     setLigaId(guardada ? (localStorage.getItem(ELEGIDA) ?? "") : "");
     setAhora(Date.now());
@@ -73,11 +87,27 @@ export function LigaProvider({ children }: { children: ReactNode }) {
     setLigaId(id);
   }, []);
 
+  const guardarYo = useCallback((nuevo: Yo) => {
+    localStorage.setItem(YO, JSON.stringify(nuevo));
+    setYo(nuevo);
+  }, []);
+  // El saldo escrito era de otro equipo: no vale para el nuevo.
+  const elegirYo = useCallback((equipo: string) => guardarYo({ equipo }), [guardarYo]);
+  const apuntarSaldo = useCallback(
+    (saldo: number | null) => guardarYo({ equipo: yo.equipo, ...(saldo !== null && { saldo, saldoEn: Date.now() }) }),
+    [guardarYo, yo.equipo]
+  );
+
   // Con otra clave cambian las ligas: no puede quedar nada de la anterior.
   const cambiarClave = useCallback((c: string | null) => {
     if (c) localStorage.setItem(CLAVE_GUARDADA, c);
     else localStorage.removeItem(CLAVE_GUARDADA);
     localStorage.removeItem(ELEGIDA);
+    // Si solo ha cambiado el enlace de la liga, sigue siendo el mismo equipo.
+    if (!esInvitado(c)) {
+      localStorage.removeItem(YO);
+      setYo(NADIE);
+    }
     setError(null);
     setDatos(null);
     setLigas([]);
@@ -122,7 +152,11 @@ export function LigaProvider({ children }: { children: ReactNode }) {
       } catch (e) {
         if (!vigente) return;
         if (e instanceof ClaveIncorrecta) cambiarClave(null);
-        setError(e instanceof Error ? e.message : "Error desconocido");
+        setError(
+          e instanceof ClaveIncorrecta && esInvitado(clave)
+            ? "El enlace de tu liga ya no vale. Pide el nuevo a quien te lo pasó."
+            : e instanceof Error ? e.message : "Error desconocido"
+        );
       }
     };
     cargar();
@@ -134,11 +168,14 @@ export function LigaProvider({ children }: { children: ReactNode }) {
   }, [clave, ligaId, vuelta, cambiarClave]);
 
   const elegida = ligas.find((l, i) => (ligaId ? l.id === ligaId : i === 0));
-  const conPremios = !esPersonal(clave) ? ligaId === "" : ligasLeidas ? (elegida?.premios ?? false) : null;
+  const invitado = esInvitado(clave);
+  const conPremios = !esPersonal(clave) && !invitado ? ligaId === "" : ligasLeidas ? (elegida?.premios ?? false) : null;
+
+  const vistos = useMemo(() => (invitado && datos ? comoInvitado(datos, yo) : datos), [invitado, datos, yo]);
 
   const valor = useMemo(
-    () => ({ clave, ligaId, ligas, elegirLiga, datos, proy, sinProyecciones, error, ahora, guardarClave, salir, recargar, vuelta, conPremios }),
-    [clave, ligaId, ligas, elegirLiga, datos, proy, sinProyecciones, error, ahora, guardarClave, salir, recargar, vuelta, conPremios]
+    () => ({ clave, ligaId, ligas, elegirLiga, datos: vistos, proy, sinProyecciones, error, ahora, guardarClave, salir, recargar, vuelta, conPremios, invitado, yo, elegirYo, apuntarSaldo }),
+    [clave, ligaId, ligas, elegirLiga, vistos, proy, sinProyecciones, error, ahora, guardarClave, salir, recargar, vuelta, conPremios, invitado, yo, elegirYo, apuntarSaldo]
   );
   return <Contexto.Provider value={valor}>{children}</Contexto.Provider>;
 }
@@ -151,7 +188,7 @@ export function useLiga() {
   const { datos, ligaId } = comun;
   return {
     ...comun,
-    /** El de la cuenta conectada, salvo que en esta página se elija otro. No se guarda. */
+    /** El de la cuenta conectada (o el que dijo ser), salvo que en esta página se elija otro. No se guarda. */
     miEquipo: (elegido.ligaId === ligaId && elegido.equipo) || (datos?.miEquipo?.id ?? ""),
     elegirEquipo: (equipo: string) => setElegido({ ligaId: ligaId ?? "", equipo }),
   };

@@ -2,6 +2,7 @@ import { useState } from "react";
 import DescargarAnalisis from "@/components/DescargarAnalisis";
 import { CONTROL } from "@/components/Campo";
 import { Aviso, Explicacion, REJILLA, Segmentos, TARJETA } from "@/components/Ui";
+import { useLiga } from "@/lib/LigaProvider";
 import type { DatosVivos } from "@/lib/ligaViva";
 import { corto, fechaHora } from "@/lib/formato";
 import { puedePagar } from "@/lib/pagadores";
@@ -17,7 +18,7 @@ const RANGO_FIABLE = 30e6;
 
 type Modelo = "auto" | "criterio";
 const MODELOS: [Modelo, string, string][] = [
-  ["auto", "Estimación", "Prueba miles de historias posibles con lo que se sabe de cada mánager y se queda con las que cuadran, también con tu saldo real. El margen es donde cae 8 de cada 10 veces."],
+  ["auto", "Estimación", "Prueba miles de historias posibles con lo que se sabe de cada mánager y se queda con las que cuadran. El margen es donde cae 8 de cada 10 veces."],
   ["criterio", "Mi criterio", "Eliges tú cuánto sube cláusulas cada rival. Los que no toques se quedan con la estimación."],
 ];
 const CRITERIOS: [string, number][] = [["Casi siempre", 0.95], ["A menudo", 0.7], ["A veces", 0.4], ["Casi nunca", 0.1]];
@@ -92,6 +93,7 @@ function Lista({ titulo, color, nombres }: { titulo: string; color: string; nomb
 
 export default function SaldosRivales({ datos, miEquipo, ahora }: { datos: DatosVivos; miEquipo: string; ahora: number }) {
   const { saldos } = datos;
+  const { invitado } = useLiga();
   // Los modelos de antes («tu», «habitos», «precio») pasan a la estimación.
   const [modelo, setModelo] = useState<Modelo>(() => (leerGuardado<string>(CLAVE_MODELO) === "criterio" ? "criterio" : "auto"));
   const [criterios, setCriterios] = useState(() => leerGuardado<Record<string, number>>(CLAVE_CRITERIOS) ?? {});
@@ -183,7 +185,7 @@ export default function SaldosRivales({ datos, miEquipo, ahora }: { datos: Datos
               )}
             </p>
           ) : (
-            <p>No se pudo leer tu saldo real para compararlo.</p>
+            <p>{invitado ? "Con tu cuenta conectada, aquí se compara con tu saldo real." : "No se pudo leer tu saldo real para compararlo."}</p>
           )}
           <p>
             {clausulas.pagadas === 0
@@ -220,14 +222,13 @@ export default function SaldosRivales({ datos, miEquipo, ahora }: { datos: Datos
               con una plantilla floja.
             </p>
           </Explicacion>
-          <DescargarAnalisis />
+          {!invitado && <DescargarAnalisis />}
         </div>
       </details>
 
       {!!saldos.sinContar?.length && (
         <Aviso>Hay movimientos de dinero que no se están contando (tipos {saldos.sinContar.join(", ")}).</Aviso>
       )}
-      {!miEquipo && <Aviso>Elige tu equipo en «Robos» para ver quién puede robarte jugadores.</Aviso>}
       {miEquipo && mios.length === 0 && (
         <p className="text-sm text-emerald-400">
           {cerrada

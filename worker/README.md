@@ -129,13 +129,24 @@ npm test
 
 Arranca el Worker en local contra una LaLiga falsa. No toca la cuenta real.
 
+## Compartir una liga con un enlace
+
+Para los demás mánagers de una liga ya conectada: entran desde el móvil, sin cuenta de LaLiga, y
+eligen su equipo. Se crea en `/admin`, sección 5, o en la página **Cuenta** de cada amigo para las
+suyas. El mismo enlace vale para todos; «Cambiar» crea otro y anula el anterior.
+
+La clave va detrás de `#`, así que no llega a los registros de ningún servidor, y solo sirve para
+leer esa liga. `datosGrupo` elige los campos uno a uno: no salen el saldo real, las pujas ni las
+ofertas de la cuenta, y los saldos estimados se calculan aparte, sin usar ninguno real. Puede pedir datos
+nuevos como mucho cada 10 minutos.
+
 ## Amigos (beta)
 
 Cada amigo conecta su propia cuenta de LaLiga y tiene su propio Durable Object
 (`amigo:<id>`), separado del principal. Las invitaciones y las claves están en otro
-(`Registro`), que solo guarda resúmenes SHA-256.
+(`Registro`), que de ellas solo guarda resúmenes SHA-256.
 
-1. En `/admin`, sección 5, crea una invitación. El enlace vale una vez y caduca en 14 días.
+1. En `/admin`, sección 6, crea una invitación. El enlace vale una vez y caduca en 14 días.
 2. El amigo la abre en Chrome de ordenador, acepta y su navegador recibe una clave personal
    que quien invita no ve.
 3. En la página **Cuenta** de la web conecta LaLiga, elige hasta 2 ligas y, si quiere,
