@@ -73,7 +73,9 @@ function TarjetaRobo({ r, dueno, ahora }: { r: Robo; dueno: string; ahora: numbe
         <Dato titulo="Cláusula">
           <Importe n={r.clausula} />
           <span className="block text-xs text-neutral-400">
-            {r.sobrecoste > 0.005 ? `${Math.round(r.sobrecoste * 100)}% sobre valor` : "igual que su valor"}
+            {r.pagaras > r.clausula * 1.01
+              ? `al abrirse, unos ${corto(r.pagaras)}`
+              : r.sobrecoste > 0.005 ? `${Math.round(r.sobrecoste * 100)}% sobre valor` : "igual que su valor"}
           </span>
         </Dato>
         <Dato titulo="Valor hoy">

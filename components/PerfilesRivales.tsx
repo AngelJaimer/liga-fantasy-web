@@ -22,7 +22,7 @@ const fecha = (ms: number) => new Date(ms).toLocaleDateString("es-ES", { day: "n
 
 function claves(p: Perfil, saldo: SaldoRival | undefined): string[] {
   const h = saldo?.habitos;
-  const subidas = h && h.conMotivo >= 4 ? h.subidos / h.conMotivo : null;
+  const subidas = h && h.desbloqueados >= 4 ? h.subidos / h.desbloqueados : null;
   return [
     p.aMi > 0 && `Te ha fichado ${p.aMi} ${p.aMi === 1 ? "jugador" : "jugadores"} esta temporada.`,
     p.pujaAlta !== null &&

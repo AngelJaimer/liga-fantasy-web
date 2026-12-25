@@ -17,7 +17,14 @@ export type Duda = {
 };
 
 /** Vendido a LaLiga cuando ya se lo podían llevar: quizá antes le subieron la cláusula. */
-export type Oculta = { motivo: boolean; inicial: number; valor: number };
+export type Oculta = {
+  /** De quién era. */
+  equipoId: string;
+  /** Lo que valía al acabársele el bloqueo. */
+  valor: number;
+  /** Los que pasó desde entonces sin que nadie se lo llevara. */
+  dias: number;
+};
 
 /** Lo que se sabe de un equipo en un momento, con las dudas que ya habían ocurrido. */
 type Momento = { diarias: number; dudas: number; ocultas: number };
@@ -39,8 +46,20 @@ export type Evidencia = {
   topes: (Momento & { saldo: number; despues: number; diariasDespues: number })[];
 };
 
-/** De quien ya no estaba bloqueado y se le conoce la cláusula: cuánto la subieron, en partes de su valor. */
-export type Nivel = { motivo: boolean; subida: number };
+/** Uno del que se sabe lo que había costado subir su cláusula (0 si no se subió). */
+export type Nivel = Oculta & {
+  coste: number;
+  /** Se lo llevó otro mánager y pudo ser una oferta. */
+  dudoso?: boolean;
+  /** Vendido a LaLiga después de haber visto su cláusula: es justo lo que se busca. */
+  vendido?: boolean;
+};
+
+/**
+ * Traspasos con la cláusula abierta. Cuando costaba más que el valor se podía ofrecer menos:
+ * cuántas veces se hizo dice cuántas ofertas puede haber entre las ventas dudosas.
+ */
+export type Abiertas = { total: number; podian: number; ofertas: number };
 
 /** Ocho de cada diez historias caen entre `bajo` y `alto`; la mitad, por debajo de `medio`. */
 export type Probable = { bajo: number; medio: number; alto: number; cobro: number };
@@ -51,9 +70,21 @@ const RUIDO = 4e6;
 /** Dinero inicial de más por una plantilla floja: cuanto más haga falta, menos creíble. */
 const EXTRA = 5e6;
 
-/** Cuánto pudo gastarse en quien acabó en LaLiga no lo dice nadie: se admite desde muy poco hasta el doble o más. */
-const CENTRO = 0.3;
-const ANCHO = 0.6;
+const PARECIDOS = 25;
+/** Haber aguantado parecido sin que se lo llevaran importa más que valer parecido. */
+const PESO_DIAS = 3;
+/** Cada mánager tiene sus costumbres: antes que en los demás, se mira en lo que hizo él. */
+const PESO_DUENO = 1.5;
+/** Lo que pesa cada venta a LaLiga con la cláusula vista frente a uno que se llevó otro. */
+const PESO_VENDIDO = 3;
+/** Como si se hubieran visto ya estas ocasiones de ofrecer menos y nadie lo hubiera hecho. */
+const SUPUESTAS = 5;
+/**
+ * Cuánto se gastó en quien acabó en LaLiga, frente a otros parecidos. Se parte de algo menos,
+ * porque no se suele vender a quien se acaba de proteger, y se admite de la cuarta parte al triple.
+ */
+const CENTRO = -0.5;
+const ANCHO = 0.9;
 const DISTINTOS = 0.5;
 
 /** Cada rival enseña algo de la liga, pero ninguno es la liga: su prueba cuenta a medias. */
@@ -82,7 +113,7 @@ type Liga = {
 
 const campana = (azar: () => number) => Math.sqrt(-2 * Math.log(1 - azar())) * Math.cos(2 * Math.PI * azar());
 
-function contar(e: Evidencia, liga: Liga, cobro: number, niveles: { si: number[]; no: number[] }, azar: () => number) {
+function contar(e: Evidencia, liga: Liga, cobro: number, parecidos: Map<Oculta, number[]>, azar: () => number) {
   // Cada mánager es distinto: su costumbre se aleja algo de la de la liga.
   const razon = (liga.subidas / (1 - liga.subidas)) * Math.exp(0.7 * campana(azar));
   const escala = liga.ocultas * Math.exp(DISTINTOS * campana(azar));
@@ -93,22 +124,29 @@ function contar(e: Evidencia, liga: Liga, cobro: number, niveles: { si: number[]
   }
   const ocultas = [0];
   for (const o of e.ocultas) {
-    const lista = o.motivo ? niveles.si : niveles.no;
     // Se copia lo que se hizo con otro parecido que sí se ve.
-    const nivel = azar() < escala ? lista[Math.floor(azar() * lista.length)] : 0;
-    ocultas.push(ocultas.at(-1)! + (nivel * Math.max(1, escala) * o.valor) / 2);
+    const lista = parecidos.get(o)!;
+    const coste = azar() < escala ? lista[Math.floor(azar() * lista.length)] : 0;
+    ocultas.push(ocultas.at(-1)! + coste * Math.max(1, escala));
   }
   const gastado = (m: Momento) => dudas[m.dudas] + ocultas[m.ocultas];
   const total = gastado({ diarias: 0, dudas: e.dudas.length, ocultas: e.ocultas.length });
+  // Nadie sube cláusulas con un dinero que no tiene: si no llega, esa parte de lo que no se ve
+  // no se gastó. Una venta dudosa, en cambio, fue subida o no: si no cabe, la historia pesa menos.
   let falta = 0;
-  for (const m of e.minimos) falta = Math.max(falta, m.minimo - (m.saldo + cobro * m.diarias - gastado(m)));
+  let sinExplicar = 0;
+  for (const m of e.minimos) {
+    const hueco = m.minimo - (m.saldo + cobro * m.diarias);
+    falta = Math.max(falta, hueco + gastado(m));
+    sinExplicar = Math.max(sinExplicar, hueco + dudas[m.dudas]);
+  }
   let saldo = e.saldo - azar() * e.margen + cobro * e.diarias - total + falta;
   let sobra = 0;
   for (const t of e.topes) {
     sobra = Math.max(sobra, t.saldo + cobro * t.diarias - gastado(t) + falta);
     saldo = Math.min(saldo, t.despues + cobro * t.diariasDespues - (total - gastado(t)));
   }
-  return { saldo, peso: Math.exp(-(falta + sobra) / EXTRA) };
+  return { saldo, peso: Math.exp(-(sinExplicar + sobra) / EXTRA) };
 }
 
 function resumir(historias: { saldo: number; peso: number; cobro: number }[]): Probable {
@@ -129,18 +167,38 @@ function resumir(historias: { saldo: number; peso: number; cobro: number }[]): P
 export function estimarProbables(p: {
   evidencias: Evidencia[];
   niveles: Nivel[];
+  abiertas: Abiertas;
   propio: { equipoId: string; saldo: number } | null;
   /** Parte de las recompensas que se ha visto cobrar al equipo propio. */
   cobroVisto?: number | null;
 }): { equipos: Record<string, Probable>; /** El propio sin mirar su saldo real: la prueba. */ aCiegas: Probable | null } {
   const azar = crearAzar(20260804);
-  // Unos pocos casos supuestos, por si la liga aún no ha enseñado ninguno.
-  const niveles = {
-    si: [0, 0.2, 0.4, ...p.niveles.filter((n) => n.motivo).map((n) => n.subida)],
-    no: [0, 0, 0.1, ...p.niveles.filter((n) => !n.motivo).map((n) => n.subida)],
-  };
+  const dudosas = p.evidencias.reduce((n, e) => n + e.dudas.length, 0);
+  /** Si de cada traspaso con la cláusula abierta fue oferta esa parte, qué parte de las dudosas lo fue. */
+  const ofertasEntreDudosas = (parte: number) => Math.min(0.999, (parte * p.abiertas.total) / Math.max(1, dudosas));
+  const haciaCero = p.abiertas.podian - p.abiertas.ofertas + SUPUESTAS;
+  const fueSubida = 1 - ofertasEntreDudosas((p.abiertas.ofertas + 1) / (p.abiertas.ofertas + 1 + haciaCero));
+  const parecidos = new Map<Oculta, number[]>(
+    p.evidencias.flatMap((e) => e.ocultas).map((o) => {
+      // A quien nadie protegió se lo llevan antes: quien aguantó días sin que se lo llevaran
+      // solo se parece a otros que aguantaron tanto.
+      const distancia = (n: Nivel) => Math.abs(Math.log(n.valor / o.valor)) + PESO_DIAS * Math.max(0, Math.log((o.dias + 1) / (n.dias + 1))) + (n.equipoId === o.equipoId ? 0 : PESO_DUENO);
+      const costes = p.niveles
+        .sort((a, b) => distancia(a) - distancia(b))
+        .slice(0, PARECIDOS)
+        .flatMap((n) => Array<number>(n.vendido ? PESO_VENDIDO : 1).fill(((n.dudoso ? fueSubida : 1) * n.coste * o.valor) / n.valor));
+      // Unos pocos casos supuestos, por si la liga aún no ha enseñado ninguno.
+      return [o, [0, 0, 0.1 * o.valor, ...costes]] as [Oculta, number[]];
+    })
+  );
   /** Más cerca de 1 cuanto mayor es `n`: la media es n / (n + 1). */
   const cercaDeUno = (n: number) => Math.min(0.999, azar() ** (1 / n));
+  /** Suma de `n` esperas: con dos se sortea una proporción a partir de los casos vistos. */
+  const esperas = (n: number) => {
+    let suma = 0;
+    for (let i = 0; i < n; i++) suma -= Math.log(1 - azar());
+    return suma;
+  };
   const cobroDe = (e: Evidencia, liga: Liga, resto: number) => {
     const activa = e.diarias ? e.activas / e.diarias : 0;
     return liga.cobro * activa + resto * (1 - activa);
@@ -153,18 +211,20 @@ export function estimarProbables(p: {
   const comunes: (Liga & { peso: number })[] = [];
   const propias: { saldo: number; peso: number; cobro: number }[] = [];
   for (let i = 0; i < HISTORIAS; i++) {
-    const liga = { subidas: Math.max(0.001, cercaDeUno(5)), ocultas: Math.exp(CENTRO + ANCHO * campana(azar)), cobro: cercaDeUno(4) };
+    const si = esperas(p.abiertas.ofertas + 1);
+    const parte = si / (si + esperas(haciaCero));
+    const liga = { subidas: 1 - Math.max(0.001, ofertasEntreDudosas(parte)), ocultas: Math.exp(CENTRO + ANCHO * campana(azar)), cobro: cercaDeUno(4) };
     let peso = 1;
     if (mio) {
       const visto = p.cobroVisto;
       const cobro = visto == null ? cobroDe(mio, liga, cercaDeUno(3)) : Math.min(1, Math.max(0, visto + 0.1 * (azar() - 0.5)));
-      const h = contar(mio, liga, cobro, niveles, azar);
+      const h = contar(mio, liga, cobro, parecidos, azar);
       propias.push({ ...h, cobro });
       // Con colas anchas: un fallo grande resta crédito, pero no manda él solo.
       const z = (h.saldo - p.propio!.saldo) / RUIDO;
       peso = h.peso * (1 + (z * z) / 3) ** -2;
     }
-    for (const e of conPistas) peso *= contar(e, liga, cobroDe(e, liga, azar()), niveles, azar).peso ** PISTA;
+    for (const e of conPistas) peso *= contar(e, liga, cobroDe(e, liga, azar()), parecidos, azar).peso ** PISTA;
     comunes.push({ ...liga, peso });
   }
   // Se repiten las que mejor explican el saldo propio, en proporción a su peso.
@@ -182,7 +242,7 @@ export function estimarProbables(p: {
     equipos[e.equipoId] = resumir(
       elegidas.map((liga) => {
         const cobro = cobroDe(e, liga, azar());
-        return { ...contar(e, liga, cobro, niveles, azar), cobro };
+        return { ...contar(e, liga, cobro, parecidos, azar), cobro };
       })
     );
   }

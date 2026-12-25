@@ -11,17 +11,18 @@
  *    aceptada. Desde que se vigila la liga se sabe por la última cláusula vista; en los
  *    anteriores, lo que pagaron de más puede ser una subida o no serlo.
  * Con un saldo real conocido (`partidas`) se cuenta desde él y casi no hay rango.
- * Para que el rango no sea enorme hace falta el valor del día de cada fichaje (`valor`).
  *
  * Otras reglas estrechan el rango: quien puntuó en una jornada no estaba en negativo al
  * empezarla, quien no puntuó «debido a saldo negativo» sí lo estaba (lo publica el tablón), y en las 24 horas anteriores no se pueden pagar cláusulas.
  *
- * Reglas medidas por PlatanosVerdes/laliga-fantasy (docs/clauses.md): al fichar, la
- * cláusula es el mayor de precio y valor, con un mínimo de 1 M; después solo cambia
- * si el dueño paga.
+ * Cómo va la cláusula, medido con 253 jugadores ya desbloqueados que cambiaron de mánager
+ * en una liga real (ninguno se pagó por debajo, 125 al euro): es lo mayor de su base y lo que
+ * vale el jugador ese día, y baja con él. La base es el precio pagado, con un mínimo de 1 M; en
+ * la plantilla inicial, 5/3 de su valor. Subirla cuesta la mitad de lo que sube, desde la que
+ * tenga ese día. Así que lo que sube sola siguiendo al valor no lo paga nadie.
  */
 
-import type { Evidencia, Nivel, Probable } from "./estimacion";
+import type { Abiertas, Evidencia, Nivel, Probable } from "./estimacion";
 
 const INICIAL = 100_000_000;
 const CLAUSULA_MINIMA = 1_000_000;
@@ -34,8 +35,6 @@ const BLINDAJE_MS = DIA_MS;
 export const DEUDA_MAXIMA = 0.2;
 /** Holgura por lo que cambia el valor entre la puja y el fichaje. */
 const HOLGURA_DEUDA = 1.05;
-/** Entre pujar y fichar cambia el valor: hasta aquí no se da por segura una subida. */
-const MARGEN_VALOR = 1.05;
 
 const TRASPASO = 1;
 const CESION = 2;
@@ -59,16 +58,14 @@ export type Movimiento = {
   usuario2: string | null;
   jugador: string | null;
   importe: number;
-  /** Menor y mayor valor que pudo tener el jugador al ficharlo: con valores exactos, el mismo. */
+  /** Valor del jugador al ficharlo; de madrugada, cuando cambia, el de antes y el de después. */
   valor?: [number, number];
-  /** `valor` está al euro, no redondeado a miles. */
-  exacto?: boolean;
-  /** Mayor valor en torno al día en que se le acabó el bloqueo tras este fichaje. */
-  valorLibre?: number;
-  /** Menor valor en los días en que se pudo hacer la oferta: caducan a los 3 días. */
-  valorOferta?: number;
+  /** Lo que valió cada día, desde 3 antes de acabársele el bloqueo hasta 4 después. */
+  apertura?: number[];
   /** En una salida, la última cláusula vista antes: solo si ya se vigilaba la liga. */
   clausulaVista?: number;
+  /** Lo que valía el jugador en esa lectura. */
+  valorVisto?: number;
   /** En una compra a LaLiga, lo que valía entonces la plantilla de quien compra. */
   plantilla?: number;
 };
@@ -152,12 +149,10 @@ export type SaldoRival = {
 
 /** Cómo juega cada mánager, medido con lo que se ve de él. */
 export type Habitos = {
-  /** De los que tiene, ya sin bloqueo y que al acabarlo valían más que su cláusula inicial. */
-  conMotivo: number;
+  /** Los que tiene desde hace más de 14 días. */
+  desbloqueados: number;
   /** Cuántos de esos tienen la cláusula subida. */
   subidos: number;
-  /** Parte de las ventas dudosas que se cuentan como subida: lo suyo, acercado a la media de la liga. */
-  frecuencia: number | null;
   /** Lo que paga a LaLiga sobre el valor de ese día: 0,05 es un 5 % más. */
   sobreprecio: number | null;
 };
@@ -191,7 +186,14 @@ export type Saldos = {
   premium?: number | null;
 };
 
-type Fichado = Pick<Movimiento, "valor" | "exacto" | "valorLibre"> & { jugador: string; equipo: string; en: number; precio: number; deLaLiga: boolean; /** Inicial sin confirmar con qué cláusula empezó: se supone que con su valor. */ supuesta?: boolean };
+type Fichado = {
+  jugador: string;
+  equipo: string;
+  en: number;
+  /** Con lo que empezó su cláusula: por debajo no baja. */
+  base: number;
+  apertura: number[];
+};
 type Cuenta = {
   inicial: number;
   neto: number;
@@ -203,7 +205,7 @@ type Cuenta = {
   subidasPosibles: number;
   /** Lo que no se sabe de él, para estimar lo más probable. */
   margen: number;
-  dudas: { coste: number; huella: Huella; alAbrir: boolean; barata: boolean }[];
+  dudas: { coste: number; huella: Huella; alAbrir: boolean }[];
   ocultas: Evidencia["ocultas"];
   minimos: Evidencia["minimos"];
   /** Días en los que se le vio hacer algo. */
@@ -223,41 +225,34 @@ const enMadrid = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Madrid" })
 export const diaDe = (v: ValoresDiarios, en: number) =>
   Math.round((Date.parse(enMadrid.format(en)) - Date.parse(v.desde)) / DIA_MS);
 
-/** Con pocos jugadores a la vista, pesa más la media de la liga: como si hubiera estos de más. */
-const PESO_LIGA = 4;
-
-/** Saldo si esa parte de las ventas dudosas fueron subidas y se cobró esa parte de las recompensas. */
-export const saldoConFrecuencia = (
-  e: { min: number; max: number; sinTope?: number; desglose: Pick<Desglose, "subidas" | "diarias"> },
-  frecuencia: number,
-  cobro: number
-) => {
-  const [seguras, posibles] = e.desglose.subidas;
-  const saldo = (e.sinTope ?? e.max) - e.desglose.diarias * (1 - cobro) - frecuencia * (posibles - seguras);
-  return Math.round(Math.max(e.min, Math.min(e.max, saldo)));
-};
-
 /** El valor cambia de madrugada, sobre las 00:30: hasta la 1 no se sabe cuál de los dos valía. */
 const CAMBIO_DE_VALOR_MS = 3_600_000;
+const ANTES_DE_ABRIR = 3;
+const DIAS_APERTURA = 8;
 
-/** Añade el valor de aquel día a los fichajes que aún no lo tienen, o que lo tienen redondeado. */
+const euros = (miles: number | null | undefined) => Math.round((miles ?? 0) * 1000);
+
+/** Los valores en torno al día en que se acaba el bloqueo de quien se fichó el día `n`. */
+const aperturaDe = (serie: (number | null)[], n: number) => {
+  const desde = n + BLOQUEO_MS / DIA_MS - ANTES_DE_ABRIR;
+  return serie.slice(desde, desde + DIAS_APERTURA).map(euros);
+};
+
+/** Añade a los fichajes lo que valía el jugador ese día y al desbloquearse. */
 export function ponerValores(movimientos: Movimiento[], v: ValoresDiarios): Movimiento[] {
-  const euros = (miles: number) => Math.round(miles * 1000);
+  // Con valores redondeados a miles no se distingue una subida pagada de otra que no lo fue.
+  if (!v.exacto) return movimientos;
   return movimientos.map((m) => {
-    const alDia = m.valor && (m.exacto || !v.exacto);
-    if ((alDia && m.valorLibre && (m.valorOferta || m.tipo !== TRASPASO)) || !m.jugador || ![COMPRA, TRASPASO].includes(m.tipo)) return m;
+    const serie = m.jugador && [COMPRA, TRASPASO].includes(m.tipo) ? v.valores[m.jugador] : undefined;
+    if (!serie || m.apertura?.length === DIAS_APERTURA) return m;
     const n = diaDe(v, m.en);
-    const serie = v.valores[m.jugador];
-    if (!serie) return m;
-    const entre = (a: number, b: number) => serie.slice(Math.max(0, a), b + 1).flatMap((x) => (x ? [euros(x)] : []));
-    // Con valores redondeados a miles tampoco se afina el día.
-    const delDia = v.exacto ? entre(diaDe(v, m.en - CAMBIO_DE_VALOR_MS), n) : entre(n - 1, n + 1);
-    const libre = n + BLOQUEO_MS / DIA_MS;
+    const delDia = [diaDe(v, m.en - CAMBIO_DE_VALOR_MS), n].flatMap((d) => euros(serie[d]) || []);
+    const { id, tipo, en, usuario1, usuario2, jugador, importe, clausulaVista, valorVisto, plantilla } = m;
     return {
-      ...m,
-      ...(!alDia && serie[n] && { valor: [Math.min(...delDia), Math.max(...delDia)] as [number, number], ...(v.exacto && { exacto: true }) }),
-      ...(m.tipo === TRASPASO && serie[n] && { valorOferta: Math.min(...entre(n - 4, n + 1)) }),
-      ...(serie[libre] && { valorLibre: Math.max(...entre(libre - 1, libre + 1)) }),
+      id, tipo, en, usuario1, usuario2, jugador, importe,
+      ...(clausulaVista && { clausulaVista }), ...(valorVisto && { valorVisto }), ...(plantilla && { plantilla }),
+      ...(delDia.length > 0 && { valor: [Math.min(...delDia), Math.max(...delDia)] as [number, number] }),
+      apertura: aperturaDe(serie, n),
     };
   });
 }
@@ -303,8 +298,8 @@ export function ponerPlantillas(
   return movimientos.map((m) => (valoradas.has(m.id) ? { ...m, plantilla: valoradas.get(m.id) } : m));
 }
 
-/** Un jugador de la plantilla con la que empezó un equipo y lo que valía la víspera, ese día y el siguiente. */
-export type Inicial = { jugador: string; equipoId: string; en: number; valores: [number, number, number]; valorLibre?: number };
+/** Un jugador de la plantilla con la que empezó un equipo. */
+export type Inicial = { jugador: string; equipoId: string; en: number; clausula: number; apertura: number[] };
 
 /** Los que un equipo tenía sin haberlos fichado. */
 export function plantillasIniciales(
@@ -327,75 +322,50 @@ export function plantillasIniciales(
     const en = equipoId === undefined ? undefined : altas.get(equipoId);
     const serie = v.valores[jugador];
     if (!equipoId || en === undefined || !serie) return [];
-    const dia = diaDe(v, en);
-    const de = (n: number) => Math.round((serie[n] ?? 0) * 1000);
-    const valores: [number, number, number] = [de(dia - 1), de(dia), de(dia + 1)];
-    return valores.every(Boolean) ? [{ jugador, equipoId, en, valores, valorLibre: de(dia + BLOQUEO_MS / DIA_MS) || undefined }] : [];
+    const valor = euros(serie[diaDe(v, en)]);
+    if (!valor) return [];
+    return [{ jugador, equipoId, en, clausula: Math.max(CLAUSULA_MINIMA, Math.floor((valor * 5) / 3)), apertura: aperturaDe(serie, diaDe(v, en)) }];
   });
-}
-
-/** Con menos coincidencias podría ser casualidad: cada una tiene una probabilidad de 1 entre 1.000. */
-const COINCIDENCIAS = 3;
-
-/**
- * Nadie ha publicado con qué cláusula empieza la plantilla inicial. Si fuera el valor de ese
- * día, las cláusulas de los que no se han movido y lo pagado por los demás conservarían sus
- * últimas cifras. Devuelve con cuál de los tres días cuadra, o null si no se confirma.
- */
-export function diaDeLasIniciales(iniciales: Inicial[], importes: Map<string, number>): 0 | 1 | 2 | null {
-  const cuentas = ([0, 1, 2] as const).map((k) =>
-    iniciales.filter((i) => {
-      const c = Math.max(CLAUSULA_MINIMA, i.valores[k]);
-      const importe = importes.get(i.jugador);
-      return importe !== undefined && !esRedondo(c) && importe >= c && esRedondo(importe - c);
-    }).length
-  );
-  const mejor = Math.max(...cuentas);
-  return mejor >= COINCIDENCIAS ? (cuentas.indexOf(mejor) as 0 | 1 | 2) : null;
-}
-
-/** Con qué cláusula empezó: lo mayor de precio y valor de ese día. Un rango si el valor no se sabe bien. */
-function clausulaInicial(f: Pick<Fichado, "precio" | "valor">): [number, number] {
-  const pagado = Math.max(f.precio, CLAUSULA_MINIMA);
-  return [Math.max(pagado, f.valor?.[0] ?? 0), Math.max(pagado, f.valor?.[1] ?? 0)];
 }
 
 const esRedondo = (n: number) => n % 1000 === 0;
 
 /**
- * Qué cuentan las últimas cifras de un importe frente a la cláusula inicial. Subir una
- * cantidad redonda las conserva: 13.993.631 → 15.993.631. Que una oferta las repita es
- * casi imposible (1 entre 1.000), salvo que la inicial ya fuera redonda: entonces no
+ * Qué cuentan las últimas cifras de una cláusula frente a la que había. Subir una cantidad
+ * redonda las conserva: 13.993.631 → 15.993.631. Que una oferta las repita es casi
+ * imposible (1 entre 1.000), salvo que la de antes ya fuera redonda: entonces no
  * demuestra nada. Una oferta tecleada, en cambio, suele ser una cifra redonda.
  */
-type Huella = "conserva" | "redonda" | "otra" | "redondaDeRedonda" | "otraDeRedonda" | null;
+type Huella = "conserva" | "redonda" | "otra" | "redondaDeRedonda" | "otraDeRedonda";
 
-function huellaDe(f: Pick<Fichado, "precio" | "valor">, importe: number): Huella {
-  const [inicial, otra] = clausulaInicial(f);
-  if (esRedondo(inicial) && inicial === otra) return esRedondo(importe) ? "redondaDeRedonda" : "otraDeRedonda";
-  if ([inicial, otra].some((c) => !esRedondo(c) && importe >= c && esRedondo(importe - c))) return "conserva";
-  return inicial === otra ? (esRedondo(importe) ? "redonda" : "otra") : null;
+const diaMadrid = (en: number) => Date.parse(enMadrid.format(en)) / DIA_MS;
+
+/**
+ * Lo que costó subir hasta `clausula` la de un fichaje, sabiendo que está por encima de su
+ * base y de lo que vale. Si las últimas cifras dicen el día, es exacto. Si no, va de haberla
+ * subido el día en que más valía a haberlo hecho el que menos, en torno al desbloqueo.
+ */
+function subidaDe(f: Fichado, clausula: number, en: number, valor = 0): { min: number; max: number; huella: Huella } {
+  const hasta = diaMadrid(en) - diaMadrid(f.en) - BLOQUEO_MS / DIA_MS + ANTES_DE_ABRIR;
+  const dias = [...f.apertura.slice(0, Math.max(0, hasta + 1)), valor].filter((v) => v > 0 && v < clausula);
+  const coste = (desde: number) => (clausula - Math.max(f.base, desde)) / 2;
+  const mismas = dias.find((v) => v > f.base && !esRedondo(v) && esRedondo(clausula - v));
+  if (mismas) return { min: coste(mismas), max: coste(mismas), huella: "conserva" };
+  if (!esRedondo(f.base) && esRedondo(clausula - f.base)) return { min: coste(0), max: coste(0), huella: "conserva" };
+  const redondo = esRedondo(clausula);
+  return {
+    min: coste(Math.max(0, ...dias)),
+    // Aún bloqueado, pudo subirse cualquier día desde que se fichó.
+    max: coste(hasta >= ANTES_DE_ABRIR && dias.length ? Math.min(...dias) : 0),
+    huella: esRedondo(f.base) && dias.every((v) => v <= f.base) ? (redondo ? "redondaDeRedonda" : "otraDeRedonda") : redondo ? "redonda" : "otra",
+  };
 }
-
-/** Nadie acepta una oferta por menos de lo que vale el jugador: LaLiga da casi eso. */
-function pagadoPorDebajo(m: Movimiento): boolean {
-  return !!m.valor && m.importe < m.valor[0] * 0.97;
-}
-
-/** LaLiga no deja ofrecer menos del valor: si se pagó menos, fue la cláusula. */
-function imposibleComoOferta(m: Movimiento): boolean {
-  // El margen es por el redondeo de los valores guardados.
-  return !!m.valorOferta && m.importe < m.valorOferta - 1000;
-}
-
-/** Un precio por debajo del valor hace diez veces más creíble que fuera la cláusula. */
-const INDICIO_BARATA = 10;
 
 type Huellas = { subidas: Map<Huella, number>; ofertas: Map<Huella, number> };
 
 /** Cuánto más frecuente es esa huella en las subidas que se conocen que en las ofertas que se conocen. */
 function indicioDe(huella: Huella, { subidas, ofertas }: Huellas): number {
-  if (huella === null || huella === "conserva") return 1;
+  if (huella === "conserva") return 1;
   const de = (mapa: Map<Huella, number>, ...h: Huella[]) => h.reduce((n, x) => n + (mapa.get(x) ?? 0), 0);
   // Cada caso cuenta como si se hubiera visto una vez más: con pocos, casi no inclina.
   const redondas = de(ofertas, "redonda", "redondaDeRedonda") + 1;
@@ -415,16 +385,22 @@ function indicioHora(alAbrir: boolean, pagos: { alAbrir: number; total: number }
 /** Quien espera a que se abra una cláusula la paga enseguida; una oferta llega a cualquier hora. */
 const RECIEN_ABIERTA_MS = 3_600_000;
 
-type Plantilla = { id: string; equipoId: string; clausula: number | null };
+type Plantilla = { id: string; equipoId: string; clausula: number | null; valor?: number | null };
 
 export function detectarSubidas(antes: Plantilla[], ahora: Plantilla[], en: number): Subida[] {
   const previas = new Map(antes.map((j) => [`${j.equipoId}/${j.id}`, j.clausula]));
   return ahora.flatMap((j) => {
     const previa = previas.get(`${j.equipoId}/${j.id}`);
-    if (!previa || !j.clausula || j.clausula <= previa) return [];
-    return [{ equipoId: j.equipoId, jugadorId: j.id, en, coste: (j.clausula - previa) / 2 }];
+    if (!previa || !j.clausula) return [];
+    // Si sube con el valor del jugador, no la ha pagado nadie.
+    const sinPagar = Math.max(previa, j.valor ?? 0);
+    return j.clausula > sinPagar ? [{ equipoId: j.equipoId, jugadorId: j.id, en, coste: (j.clausula - sinPagar) / 2 }] : [];
   });
 }
+
+/** Quita las que se apuntaron por error cuando se creía que la cláusula no seguía al valor: todas a la hora en que cambia. */
+export const soloPagadas = (subidas: Subida[]) =>
+  subidas.filter((s) => enMadrid.format(s.en) === enMadrid.format(s.en - CAMBIO_DE_VALOR_MS));
 
 /** Apunta en las salidas posteriores a `antes` la cláusula que tenía el jugador. */
 export function ponerClausulas(
@@ -433,12 +409,12 @@ export function ponerClausulas(
   leidaEn: number,
   usuarios: Record<string, string>
 ): Movimiento[] {
-  const vistas = new Map(antes.map((j) => [`${j.equipoId}/${j.id}`, j.clausula]));
+  const vistas = new Map(antes.map((j) => [`${j.equipoId}/${j.id}`, j]));
   return movimientos.map((m) => {
     if (m.clausulaVista || m.en <= leidaEn || ![VENTA, TRASPASO].includes(m.tipo)) return m;
     const dueno = m.tipo === VENTA ? m.usuario1 : m.usuario2;
-    const clausula = dueno ? vistas.get(`${usuarios[dueno]}/${m.jugador}`) : null;
-    return clausula ? { ...m, clausulaVista: clausula } : m;
+    const j = dueno ? vistas.get(`${usuarios[dueno]}/${m.jugador}`) : null;
+    return j?.clausula ? { ...m, clausulaVista: j.clausula, ...(j.valor && { valorVisto: j.valor }) } : m;
   });
 }
 
@@ -461,7 +437,7 @@ type Entrada = {
 };
 
 /** Las cuentas de cada equipo y lo que dejan sin saber. */
-export function analizar(p: Entrada): { saldos: Saldos; evidencias: Evidencia[]; niveles: Nivel[] } {
+export function analizar(p: Entrada): { saldos: Saldos; evidencias: Evidencia[]; niveles: Nivel[]; abiertas: Abiertas } {
   const movs = [...p.movimientos].sort((a, b) => a.en - b.en);
   const inicio = movs[0]?.en ?? null;
   const base = {
@@ -470,7 +446,8 @@ export function analizar(p: Entrada): { saldos: Saldos; evidencias: Evidencia[];
     desde: inicio === null ? null : new Date(inicio).toISOString(),
   };
   const clausulas = { pagadas: 0, acertadas: 0 };
-  if (!base.completo || inicio === null) return { saldos: { ...base, equipos: [], clausulas, control: null }, evidencias: [], niveles: [] };
+  const abiertas: Abiertas = { total: 0, podian: 0, ofertas: 0 };
+  if (!base.completo || inicio === null) return { saldos: { ...base, equipos: [], clausulas, control: null }, evidencias: [], niveles: [], abiertas };
 
   const cuentaNueva = (inicial: number, desde: number): Cuenta => ({
     inicial, neto: 0, desde, extraMax: 0, extraMin: 0, subidasSeguras: 0, subidasPosibles: 0,
@@ -575,7 +552,7 @@ export function analizar(p: Entrada): { saldos: Saldos; evidencias: Evidencia[];
    * Apunta lo gastado en subir la cláusula de un jugador mientras fue de `equipo`. Si no es
    * cierta que esa fuera su cláusula, devuelve lo que habría costado llegar a ella.
    */
-  const cerrarEtapa = (equipo: string, jugador: string, hasta: number, clausula: number | null, cierta = true) => {
+  const cerrarEtapa = (equipo: string, jugador: string, hasta: number, clausula: number | null, valor: number, cierta = true) => {
     const c = cuentas.get(equipo);
     if (!c) return 0;
     const f = fichados.get(jugador);
@@ -585,14 +562,10 @@ export function analizar(p: Entrada): { saldos: Saldos; evidencias: Evidencia[];
     const vista = vistas(equipo, jugador, Math.max(suyo?.en ?? 0, conocido), hasta);
     let segura = vista;
     let posible = vista;
-    // De la plantilla inicial no se sabe con qué cláusula empezó.
-    if (suyo && clausula) {
-      const [minima, maxima] = clausulaInicial(suyo);
-      posible = Math.max(vista, (clausula - minima) / 2);
-      if (!cierta) segura = vista;
-      else if (suyo.valor) segura = Math.max(vista, (clausula - maxima) / 2);
-      // Sin saber el valor: a LaLiga no se le compra por debajo; por cláusula sí puede pasar.
-      else if (suyo.deLaLiga) segura = Math.max(vista, (clausula - minima * MARGEN_VALOR) / 2);
+    if (suyo && clausula && clausula > Math.max(suyo.base, valor)) {
+      const coste = subidaDe(suyo, clausula, hasta, valor);
+      posible = Math.max(vista, coste.max);
+      if (cierta) segura = Math.max(vista, coste.min);
     }
     c.subidasSeguras += segura;
     c.subidasPosibles += posible;
@@ -601,6 +574,10 @@ export function analizar(p: Entrada): { saldos: Saldos; evidencias: Evidencia[];
     for (const t of c.topes) t.subidas += suyo && suyo.en >= t.en ? segura : vistas(equipo, jugador, t.en, hasta);
     return cierta ? 0 : posible - segura;
   };
+  const alAbrirse = (f: Fichado) => f.apertura[ANTES_DE_ABRIR] ?? 0;
+  const ocultaDe = (f: Fichado, en: number) => ({
+    equipoId: f.equipo, valor: alAbrirse(f), dias: (en - f.en - BLOQUEO_MS) / DIA_MS,
+  });
   const niveles: Nivel[] = [];
   /** Cómo son las subidas y las ofertas que se conocen: con eso se juzgan las dudosas. */
   const huellas = { subidas: new Map<Huella, number>(), ofertas: new Map<Huella, number>() };
@@ -613,20 +590,11 @@ export function analizar(p: Entrada): { saldos: Saldos; evidencias: Evidencia[];
     return Math.max(libre, blindaje <= en ? blindaje : -Infinity, ...jornadas.flatMap((j) => (j.inicio <= en ? [j.inicio] : [])));
   };
 
-  // La primera cifra que se conoce de cada inicial: lo que se pagó por él o la cláusula que tiene.
-  const primeras = new Map<string, number>();
-  const vistos = new Set<string>();
-  for (const m of movs) {
-    if (!m.jugador || vistos.has(m.jugador) || ![COMPRA, VENTA, TRASPASO].includes(m.tipo)) continue;
-    vistos.add(m.jugador);
-    if (m.tipo === TRASPASO) primeras.set(m.jugador, m.importe);
-  }
-  for (const j of p.jugadores) if (!vistos.has(j.id) && j.clausula) primeras.set(j.id, j.clausula);
-  const cual = diaDeLasIniciales(p.iniciales ?? [], primeras);
   for (const i of p.iniciales ?? []) {
-    const valor = i.valores[cual ?? 1];
-    fichados.set(i.jugador, { supuesta: cual === null, jugador: i.jugador, equipo: i.equipoId, en: i.en, precio: 0, deLaLiga: true, valor: [valor, valor], exacto: true, valorLibre: i.valorLibre });
+    fichados.set(i.jugador, { jugador: i.jugador, equipo: i.equipoId, en: i.en, base: i.clausula, apertura: i.apertura });
   }
+  const fichar = (m: Movimiento, equipo: string) =>
+    fichados.set(m.jugador!, { jugador: m.jugador!, equipo, en: m.en, base: Math.max(m.importe, CLAUSULA_MINIMA), apertura: m.apertura ?? [] });
 
   for (const m of movs) {
     aplicarJornadas(m.en);
@@ -647,10 +615,14 @@ export function analizar(p: Entrada): { saldos: Saldos; evidencias: Evidencia[];
     } else if (m.tipo === VENTA) {
       if (uno && m.jugador) {
         const f = fichados.get(m.jugador);
-        cerrarEtapa(uno, m.jugador, m.en, f?.supuesta ? null : (m.clausulaVista ?? null));
-        if (f?.equipo === uno && !m.clausulaVista && f.valorLibre && m.en - f.en >= BLOQUEO_MS) {
-          const inicial = clausulaInicial(f)[1];
-          cuentas.get(uno)?.ocultas.push({ motivo: f.valorLibre > inicial, inicial, valor: f.valorLibre });
+        cerrarEtapa(uno, m.jugador, m.en, m.clausulaVista ?? null, m.valorVisto ?? 0);
+        if (f?.equipo === uno && alAbrirse(f) && m.en - f.en >= BLOQUEO_MS) {
+          const vendido = ocultaDe(f, m.en);
+          if (!m.clausulaVista) cuentas.get(uno)?.ocultas.push(vendido);
+          else {
+            const subida = m.clausulaVista > Math.max(f.base, m.valorVisto ?? 0) ? subidaDe(f, m.clausulaVista, m.en, m.valorVisto) : null;
+            niveles.push({ ...vendido, coste: subida ? (subida.min + subida.max) / 2 : 0, vendido: true });
+          }
         }
       }
       sumar(uno, m.importe, "ventas");
@@ -659,24 +631,31 @@ export function analizar(p: Entrada): { saldos: Saldos; evidencias: Evidencia[];
       sumar(uno, -m.importe, "compras");
       const c = uno && !aplicadas.has(uno) ? cuentas.get(uno) : undefined;
       if (c && m.plantilla) apuntarMinimo(c, -DEUDA_MAXIMA * HOLGURA_DEUDA * m.plantilla, m.en);
-      if (uno && m.jugador) fichados.set(m.jugador, { jugador: m.jugador, equipo: uno, en: m.en, precio: m.importe, deLaLiga: true, valor: m.valor, exacto: m.exacto, valorLibre: m.valorLibre });
+      if (uno && m.jugador) fichar(m, uno);
     } else if (m.tipo === TRASPASO) {
       // Sin haber visto la cláusula, solo pudo pagarse si pasó el bloqueo y no costó
-      // menos que la inicial. Aun así pudo ser una oferta aceptada.
+      // menos de lo que tenía sin subirla. Aun así pudo ser una oferta aceptada.
       const previo = m.jugador ? fichados.get(m.jugador) : undefined;
-      const vista = m.clausulaVista !== undefined;
       const conocido = previo?.equipo === dos ? previo : undefined;
       const protegido = !!conocido &&
         (m.en - conocido.en < BLOQUEO_MS || clausulasCerradas(m.en) || m.en - (blindados.get(m.jugador!) ?? -Infinity) < BLINDAJE_MS);
-      const pudoSer = vista ? m.importe === m.clausulaVista :
-        !!conocido && !protegido && m.importe >= clausulaInicial(conocido)[0];
-      const huella = conocido ? huellaDe(conocido, m.importe) : null;
-      const segura = pudoSer && (!conocido?.supuesta || huella === "conserva") && (vista || huella === "conserva" || m.importe === clausulaInicial(conocido!)[0] || imposibleComoOferta(m));
+      const sinSubir = conocido && [0, 1].map((i) => Math.max(conocido.base, m.valor?.[i] ?? 0));
+      const igual = !!sinSubir && !protegido && sinSubir.includes(m.importe);
+      const vista = m.clausulaVista !== undefined;
+      const pudoSer = igual || (vista ? m.importe === m.clausulaVista : !!sinSubir && !protegido && m.importe > sinSubir[0]);
+      const subida = sinSubir && m.importe > sinSubir[1] ? subidaDe(conocido, m.importe, m.en, m.valor?.[1]) : null;
+      const segura = pudoSer && (igual || vista || subida?.huella === "conserva");
       const alAbrir = !!conocido && pudoSer && m.en - abierta(conocido, m.en) < RECIEN_ABIERTA_MS;
+      if (sinSubir && !protegido) {
+        abiertas.total++;
+        // Con la cláusula por encima del valor, se podía haber ofrecido menos.
+        if (sinSubir[0] > (m.valor?.[1] ?? Infinity)) abiertas.podian++;
+        if (!pudoSer) abiertas.ofertas++;
+      }
       if (segura) {
         pagos.total++;
         if (alAbrir) pagos.alAbrir++;
-      } else if (conocido && (protegido || vista)) anotar(huellas.ofertas, huella);
+      } else if (subida && !pudoSer) anotar(huellas.ofertas, subida.huella);
       const c = uno ? cuentas.get(uno) : undefined;
       if (pudoSer && c) {
         // Una cláusula no se puede pagar a crédito: el dinero estaba ahí.
@@ -691,44 +670,38 @@ export function analizar(p: Entrada): { saldos: Saldos; evidencias: Evidencia[];
         }
       }
       if (dos && m.jugador) {
-        // Lo que se subió a quien ya se podían llevar enseña cuánto se sube a los demás.
-        // Los que seguro que se llevaron por la cláusula no: se los llevan porque era barata.
-        if (conocido?.valorLibre && !segura && (pudoSer || vista) && m.en - conocido.en >= BLOQUEO_MS) {
-          const inicial = clausulaInicial(conocido)[1];
-          niveles.push({ motivo: conocido.valorLibre > inicial, subida: Math.max(0, (m.clausulaVista ?? m.importe) - inicial) / conocido.valorLibre });
+        // Lo que se gastó en los que se llevaron por la cláusula enseña lo que se gasta en los demás.
+        if (conocido && pudoSer && alAbrirse(conocido)) {
+          niveles.push({ ...ocultaDe(conocido, m.en), coste: subida ? (subida.min + subida.max) / 2 : 0, ...(!segura && { dudoso: true }) });
         }
-        const coste = cerrarEtapa(dos, m.jugador, m.en, m.clausulaVista ?? (pudoSer ? m.importe : null), vista || segura);
-        if (coste > 0) cuentas.get(dos)?.dudas.push({ coste, huella, alAbrir, barata: pagadoPorDebajo(m) });
+        if (subida && segura) anotar(huellas.subidas, subida.huella);
+        const coste = cerrarEtapa(dos, m.jugador, m.en, pudoSer ? m.importe : (m.clausulaVista ?? null), m.valor?.[1] ?? 0, vista || segura);
+        if (coste > 0) cuentas.get(dos)?.dudas.push({ coste, huella: subida?.huella ?? "otra", alAbrir });
         // Aceptar una oferta también es entrar a jugar; que te roben, no.
         if (conocido && !pudoSer) cuentas.get(dos)?.activos.add(enMadrid.format(m.en));
       }
       sumar(uno, -m.importe, "compradoAManagers");
       sumar(dos, m.importe, "vendidoAManagers");
-      if (uno && m.jugador) fichados.set(m.jugador, { jugador: m.jugador, equipo: uno, en: m.en, precio: m.importe, deLaLiga: false, valor: m.valor, exacto: m.exacto, valorLibre: m.valorLibre });
+      if (uno && m.jugador) fichar(m, uno);
       else if (m.jugador) fichados.delete(m.jugador);
     }
   }
   aplicarJornadas(p.ahora);
   aplicarPartidas(Infinity);
-  for (const j of p.jugadores) {
-    const f = fichados.get(j.id);
-    const fiable = !f?.supuesta || (j.clausula !== null && huellaDe(f, j.clausula) === "conserva");
-    cerrarEtapa(j.equipoId, j.id, p.ahora, fiable ? j.clausula : null);
-  }
+  for (const j of p.jugadores) cerrarEtapa(j.equipoId, j.id, p.ahora, j.clausula, j.valor ?? 0);
 
-  const gestion = new Map([...cuentas.keys()].map((id) => [id, { conMotivo: 0, subidos: 0, pagado: 0, valor: 0 }]));
+  const gestion = new Map([...cuentas.keys()].map((id) => [id, { desbloqueados: 0, subidos: 0, pagado: 0, valor: 0 }]));
   for (const j of p.jugadores) {
     const f = fichados.get(j.id);
     const g = gestion.get(j.equipoId);
-    if (!g || !j.clausula || f?.equipo !== j.equipoId || !f.valor) continue;
-    const inicial = clausulaInicial(f)[1];
-    if (j.clausula > inicial) anotar(huellas.subidas, huellaDe(f, j.clausula));
-    if (p.ahora - f.en < BLOQUEO_MS || !f.valorLibre) continue;
-    niveles.push({ motivo: f.valorLibre > inicial, subida: Math.max(0, j.clausula - inicial) / f.valorLibre });
-    // Si valía menos que la cláusula no corría peligro, y no subirla no dice nada.
-    if (f.valorLibre <= inicial) continue;
-    g.conMotivo++;
-    if (j.clausula > inicial) g.subidos++;
+    if (!g || !j.clausula || f?.equipo !== j.equipoId) continue;
+    const subida = j.clausula > Math.max(f.base, j.valor ?? 0);
+    const coste = subida ? subidaDe(f, j.clausula, p.ahora, j.valor ?? 0) : null;
+    if (coste) anotar(huellas.subidas, coste.huella);
+    if (p.ahora - f.en < BLOQUEO_MS) continue;
+    if (alAbrirse(f)) niveles.push({ ...ocultaDe(f, p.ahora), coste: coste ? (coste.min + coste.max) / 2 : 0 });
+    g.desbloqueados++;
+    if (subida) g.subidos++;
   }
   for (const m of movs) {
     const g = m.tipo === COMPRA && m.valor ? gestion.get(equipoDe(m.usuario1) ?? "") : undefined;
@@ -736,15 +709,9 @@ export function analizar(p: Entrada): { saldos: Saldos; evidencias: Evidencia[];
     g.pagado += m.importe;
     g.valor += (m.valor![0] + m.valor![1]) / 2;
   }
-  const liga = [...gestion.values()].reduce((n, g) => [n[0] + g.subidos, n[1] + g.conMotivo], [0, 0]);
   const habitosDe = (id: string): Habitos => {
-    const { conMotivo, subidos, pagado, valor } = gestion.get(id)!;
-    return {
-      conMotivo,
-      subidos,
-      frecuencia: liga[1] ? (subidos + (PESO_LIGA * liga[0]) / liga[1]) / (conMotivo + PESO_LIGA) : null,
-      sobreprecio: valor ? pagado / valor - 1 : null,
-    };
+    const { desbloqueados, subidos, pagado, valor } = gestion.get(id)!;
+    return { desbloqueados, subidos, sobreprecio: valor ? pagado / valor - 1 : null };
   };
 
   const equipos = [...cuentas].map(([equipoId, c]) => ({
@@ -774,7 +741,7 @@ export function analizar(p: Entrada): { saldos: Saldos; evidencias: Evidencia[];
     activas: cobrable(c.desde, p.ahora, c.activos),
     dudas: c.dudas.map((d) => ({
       coste: d.coste,
-      indicio: indicioDe(d.huella, huellas) * indicioHora(d.alAbrir, pagos) * (d.barata ? INDICIO_BARATA : 1),
+      indicio: indicioDe(d.huella, huellas) * indicioHora(d.alAbrir, pagos),
     })),
     ocultas: c.ocultas,
     minimos: c.minimos,
@@ -791,7 +758,7 @@ export function analizar(p: Entrada): { saldos: Saldos; evidencias: Evidencia[];
     premium,
     control: mio && p.propio ? { real: p.propio.saldo, min: mio.min, max: mio.max, sinTope: mio.sinTope, negativas: mio.negativas, desglose: mio.desglose, partida: mio.partida, habitos: mio.habitos } : null,
   };
-  return { saldos, evidencias, niveles };
+  return { saldos, evidencias, niveles, abiertas };
 }
 
 export const estimarSaldos = (p: Entrada): Saldos => analizar(p).saldos;

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  riesgoDePerder, abreEn, buscarRobos, cuentaAtras, evaluarMercado, evaluarRobo, textoRestante, ventanaCerradaHasta } from "../lib/robos.ts";
+  riesgoDePerder, abreEn, buscarRobos, cuentaAtras, evaluarMercado, evaluarRobo, margen, textoRestante, ventanaCerradaHasta } from "../lib/robos.ts";
 import type { Filtros, Proyecciones } from "../lib/robos.ts";
 import type { DatosLiga, EnMercado, JugadorLiga } from "../worker/src/laliga.ts";
 
@@ -111,4 +111,15 @@ test("riesgo de no vender: por tendencia, y nada con proyecciones antiguas", () 
   assert.deepEqual([a.dias, a.prob, Math.round(a.perdida), b.dias], [7, 0.9, 2e6, 14]);
   assert.deepEqual(riesgoDePerder({ id: "x", valor: 500_000 } as never, proy), []);
   assert.deepEqual(riesgoDePerder(j, { ...(proy as object), modelos: { 7: modelo, 14: modelo, 30: modelo } } as never), []);
+});
+
+test("a quien sigue bloqueado y sube se le calcula lo que costará al abrirse", () => {
+  const abre = (dias: number, x = {}) =>
+    evaluarRobo(jugador("sube", { clausula: 10e6, bloqueadaHasta: new Date(AHORA + dias * 86_400_000).toISOString(), ...x }), p, AHORA)!;
+  const { proyeccion } = abre(7);
+  assert.ok(proyeccion![7] > 10e6);
+  assert.equal(abre(7).pagaras, Math.round(proyeccion![7])); // la cláusula sube con el valor
+  assert.equal(abre(7, { clausula: 90e6 }).pagaras, 90e6);
+  assert.equal(abre(-1).pagaras, 10e6); // ya abierta: se paga lo de hoy
+  assert.equal(margen(abre(7)), proyeccion![14] - abre(7).pagaras);
 });
