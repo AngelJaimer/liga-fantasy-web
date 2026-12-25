@@ -21,7 +21,8 @@ Pages) más un Worker de Cloudflare que lee LaLiga Fantasy.
 - **`/mercado`**: cómo fichar. «En venta» son los jugadores que hay ahora en el mercado, con una
   estimación de puja rentable. Lo ve todo el grupo, sin clave: el Worker solo publica jugador,
   precio y cierre, sin nombres de mánagers ni pujas. «Robos» y «Cuenta atrás» son las cláusulas
-  de los rivales y cuándo se abren.
+  de los rivales y cuándo se abren, con las que saldrán a buen precio marcadas (`precioDe`, en
+  `lib/robos.ts`).
 - **`/inteligencia`** (Liga Intelligence, beta): lo que calculamos nosotros. «Qué hacer» con tu
   equipo (cláusulas que conviene subir, a quién vender, por quién pujar, a quién robar y a quién
   fichar, con las reglas de `lib/inteligencia.ts`), los perfiles de los «Rivales» y sus «Saldos»

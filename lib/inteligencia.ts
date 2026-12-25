@@ -4,6 +4,7 @@ import { ESTILOS, comparar, type Balance, type Estilo } from "./estilos.ts";
 import { fechaHora } from "./formato.ts";
 import { quienPuedePagar } from "./pagadores.ts";
 import {
+  GANANCIA_MINIMA,
   NO_JUEGA,
   abreEn,
   evaluarMercado,
@@ -133,8 +134,6 @@ const AVISO_CLAUSULA_MS = DIA_MS;
 const DIAS_FICHAR = 7;
 const DIAS_AGENDA = 7;
 const MAX_PLANES = 3;
-/** Por menos de esto no compensa mover la plantilla. */
-const GANANCIA_MINIMA = 0.03;
 /** Ofertas de LaLiga que se puede esperar: una al día. */
 const OFERTAS_POR_VER = 3;
 /** Lo que se suele pagar de más para ganar una puja: 4,3 % en Forbes. */
