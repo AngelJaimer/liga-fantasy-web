@@ -153,6 +153,10 @@ export function analizar(
     club: j.club,
   });
   const llega = (precio: number) => disponible === null || precio <= disponible;
+  // En negativo solo se puede pujar por los que vende LaLiga: ni robar ni subir cláusulas.
+  const saldo = datos.miEquipo?.id === miEquipo ? datos.miEquipo.saldo : disponible;
+  const enNegativo = saldo !== null && saldo < 0;
+  const AVISO_NEGATIVO = "Con el saldo en negativo no puedes subirla: antes tienes que volver a cero";
   const nombreEquipo = (id: string) => datos.equipos.find((e) => e.id === id)?.nombre ?? id;
   const enMercado = new Set(datos.mercado?.map((m) => m.id));
   const mios = datos.jugadores.filter((j) => j.equipoId === miEquipo);
@@ -185,13 +189,31 @@ export function analizar(
             `Un rival la recuperaría en 14 días con un ${porciento(robo.prob14!)} de probabilidad`,
             ...(pagadores?.seguro.length ? [`Les llega el dinero: ${pagadores.seguro.map(nombreEquipo).join(", ")}`] : []),
             ...(pagadores?.quiza.length ? [`Quizá les llegue: ${pagadores.quiza.map(nombreEquipo).join(", ")}`] : []),
-            ...(llega(coste) ? [] : ["Ahora mismo no te llega el saldo"]),
+            ...(enNegativo ? [AVISO_NEGATIVO] : llega(coste) ? [] : ["Ahora mismo no te llega el saldo"]),
           ],
           datos: [["Cláusula", robo.clausula], ["Valor hoy", j.valor], ["Proyección 14 d", p14]],
           contexto,
           orden: abre,
         });
       }
+    }
+
+    // La cláusula que sigue al valor también baja con él; con la subida mínima se queda donde está.
+    const baja7 = riesgoDePerder(j, proy).find((r) => r.dias === 7);
+    if (j.clausula && j.clausula === j.valor && baja7 && baja7.prob >= 0.5) {
+      clausulas.push({
+        ...base(j),
+        accion: "Sube la cláusula lo mínimo: te cuesta 1 €",
+        motivos: [
+          ...(enNegativo ? [AVISO_NEGATIVO] : []),
+          "Ahora es igual que su valor y baja con él; si la subes 1 €, ya no baja",
+          `Probabilidad de que valga menos en 7 días: ${porciento(baja7.prob)}`,
+          "Hazlo antes de medianoche: los valores cambian sobre las 00:30",
+        ],
+        datos: [["Cláusula", j.clausula], ["Valor hoy", j.valor], ["Proyección 7 d", robo?.proyeccion?.[7] ?? null]],
+        contexto,
+        orden: -1,
+      });
     }
 
     // Con el mercado sin leer no se sabe quién está ya puesto a la venta.

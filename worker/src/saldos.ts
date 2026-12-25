@@ -27,6 +27,7 @@ import type { Abiertas, Evidencia, Nivel, Probable } from "./estimacion";
 const INICIAL = 100_000_000;
 const CLAUSULA_MINIMA = 1_000_000;
 const DIA_MS = 86_400_000;
+const HORA_MS = 3_600_000;
 /** Las cláusulas se cierran este tiempo antes de cada jornada. */
 const CIERRE_MS = DIA_MS;
 const BLOQUEO_MS = 14 * DIA_MS;
@@ -112,7 +113,14 @@ export function operacionesDe(movimientos: Movimiento[], usuarios: Record<string
 }
 
 /** Subida de cláusula vista al comparar dos lecturas de la misma plantilla. */
-export type Subida = { equipoId: string; jugadorId: string; en: number; coste: number };
+export type Subida = {
+  equipoId: string;
+  jugadorId: string;
+  en: number;
+  coste: number;
+  /** Lectura anterior: se pagó entre las dos. */
+  desde?: number;
+};
 
 /** Saldo real conocido en un momento: lo anterior deja de importar. */
 export type Partida = { saldo: number; en: number };
@@ -208,6 +216,8 @@ type Cuenta = {
   dudas: { coste: number; huella: Huella; alAbrir: boolean }[];
   ocultas: Evidencia["ocultas"];
   minimos: Evidencia["minimos"];
+  /** Mínimos de cuando ya se veían todas las subidas: se miran al final, con las anteriores restadas. */
+  pisos: { en: number; importe: number; neto: number; corregir: boolean }[];
   /** Días en los que se le vio hacer algo. */
   activos: Set<string>;
   /** Momentos en que se sabe que estaba en negativo: el neto de entonces y lo subido después. */
@@ -329,6 +339,7 @@ export function plantillasIniciales(
 }
 
 const esRedondo = (n: number) => n % 1000 === 0;
+const SUBIDA_MINIMA = 1000;
 
 /**
  * Qué cuentan las últimas cifras de una cláusula frente a la que había. Subir una cantidad
@@ -349,9 +360,11 @@ function subidaDe(f: Fichado, clausula: number, en: number, valor = 0): { min: n
   const hasta = diaMadrid(en) - diaMadrid(f.en) - BLOQUEO_MS / DIA_MS + ANTES_DE_ABRIR;
   const dias = [...f.apertura.slice(0, Math.max(0, hasta + 1)), valor].filter((v) => v > 0 && v < clausula);
   const coste = (desde: number) => (clausula - Math.max(f.base, desde)) / 2;
-  const mismas = dias.find((v) => v > f.base && !esRedondo(v) && esRedondo(clausula - v));
+  // Subirla lo mínimo sirve para que no baje con el valor: queda unos euros por encima.
+  const vieneDe = (v: number) => clausula - v < SUBIDA_MINIMA || (!esRedondo(v) && esRedondo(clausula - v));
+  const mismas = dias.find((v) => v > f.base && vieneDe(v));
   if (mismas) return { min: coste(mismas), max: coste(mismas), huella: "conserva" };
-  if (!esRedondo(f.base) && esRedondo(clausula - f.base)) return { min: coste(0), max: coste(0), huella: "conserva" };
+  if (vieneDe(f.base)) return { min: coste(0), max: coste(0), huella: "conserva" };
   const redondo = esRedondo(clausula);
   return {
     min: coste(Math.max(0, ...dias)),
@@ -387,14 +400,14 @@ const RECIEN_ABIERTA_MS = 3_600_000;
 
 type Plantilla = { id: string; equipoId: string; clausula: number | null; valor?: number | null };
 
-export function detectarSubidas(antes: Plantilla[], ahora: Plantilla[], en: number): Subida[] {
+export function detectarSubidas(antes: Plantilla[], ahora: Plantilla[], en: number, desde?: number): Subida[] {
   const previas = new Map(antes.map((j) => [`${j.equipoId}/${j.id}`, j.clausula]));
   return ahora.flatMap((j) => {
     const previa = previas.get(`${j.equipoId}/${j.id}`);
     if (!previa || !j.clausula) return [];
     // Si sube con el valor del jugador, no la ha pagado nadie.
     const sinPagar = Math.max(previa, j.valor ?? 0);
-    return j.clausula > sinPagar ? [{ equipoId: j.equipoId, jugadorId: j.id, en, coste: (j.clausula - sinPagar) / 2 }] : [];
+    return j.clausula > sinPagar ? [{ equipoId: j.equipoId, jugadorId: j.id, en, coste: (j.clausula - sinPagar) / 2, ...(desde && { desde }) }] : [];
   });
 }
 
@@ -433,6 +446,8 @@ type Entrada = {
   /** Si LaLiga dice que la liga es premium. */
   esPremium?: boolean;
   iniciales?: Inicial[];
+  /** Desde cuándo se leen las cláusulas: las subidas posteriores se han visto todas. */
+  vigilada?: number;
   ahora: number;
 };
 
@@ -451,7 +466,7 @@ export function analizar(p: Entrada): { saldos: Saldos; evidencias: Evidencia[];
 
   const cuentaNueva = (inicial: number, desde: number): Cuenta => ({
     inicial, neto: 0, desde, extraMax: 0, extraMin: 0, subidasSeguras: 0, subidasPosibles: 0,
-    margen: 0, dudas: [], ocultas: [], minimos: [], activos: new Set(), topes: [],
+    margen: 0, dudas: [], ocultas: [], minimos: [], pisos: [], activos: new Set(), topes: [],
     premios: 0, otrosPremios: 0, ventas: 0, compras: 0, vendidoAManagers: 0, compradoAManagers: 0,
   });
   const cuentas = new Map(Object.values(p.usuarios).map((id) => [id, cuentaNueva(INICIAL, inicio)]));
@@ -490,17 +505,29 @@ export function analizar(p: Entrada): { saldos: Saldos; evidencias: Evidencia[];
     for (const t of c.topes) t.extra += falta;
   };
   /** En ese momento había al menos `importe`: si la estimación no llega, se corrige. */
-  const apuntarMinimo = (c: Cuenta, minimo: number, en: number) => {
-    const nuevo = { saldo: c.inicial + c.neto - c.subidasSeguras, minimo, diarias: diarias(c, en), dudas: c.dudas.length, ocultas: c.ocultas.length };
+  const apuntarMinimo = (c: Cuenta, minimo: number, en: number, saldo = c.inicial + c.neto - c.subidasSeguras) => {
+    const nuevo = { saldo, minimo, diarias: diarias(c, en), dudas: c.dudas.length, ocultas: c.ocultas.length };
     const previo = c.minimos.at(-1);
     // Entre dos dudas solo importa el momento más justo.
     if (previo?.dudas !== nuevo.dudas || previo.ocultas !== nuevo.ocultas) c.minimos.push(nuevo);
     else if (nuevo.saldo - nuevo.minimo < previo.saldo - previo.minimo) c.minimos[c.minimos.length - 1] = nuevo;
   };
-  const alMenos = (c: Cuenta, importe: number, en: number) => {
+  const alMenos = (c: Cuenta, importe: number, en: number, corregir = true) => {
+    if (en >= (p.vigilada ?? Infinity)) return void c.pisos.push({ en, importe, neto: c.neto, corregir });
     apuntarMinimo(c, importe, en);
+    if (!corregir) return;
     c.extraMin += Math.max(0, importe - minimoDe(c));
     subirMaximo(c, importe - maximoDe(c, en));
+  };
+  /** Lo que no se ha visto subir desde entonces ya estaba pagado: el mínimo de aquel día vale para hoy. */
+  const aplicarPisos = (equipo: string, c: Cuenta) => {
+    for (const { en, importe, neto, corregir } of c.pisos) {
+      const despues = c.neto - neto - p.subidas.filter((s) => s.equipoId === equipo && s.en > en).reduce((n, s) => n + s.coste, 0);
+      apuntarMinimo(c, importe, en, c.inicial + c.neto - c.subidasSeguras - despues);
+      if (!corregir) continue;
+      c.extraMin += Math.max(0, importe + despues - minimoDe(c));
+      subirMaximo(c, importe + despues - maximoDe(c, p.ahora));
+    }
   };
   const jornadas = [...(p.jornadas ?? [])].sort((a, b) => a.inicio - b.inicio);
   // El aviso sale con la jornada ya empezada.
@@ -547,6 +574,11 @@ export function analizar(p: Entrada): { saldos: Saldos; evidencias: Evidencia[];
     p.subidas
       .filter((s) => s.equipoId === equipo && s.jugadorId === jugador && s.en >= desde && s.en <= hasta)
       .reduce((n, s) => n + s.coste, 0);
+  /** Lo que costó llegar a una cláusula que se conoce: lo visto, si se le vigila desde que se fichó. */
+  const subidaHasta = (f: Fichado, clausula: number, en: number, valor: number) => {
+    const visto = f.en >= (p.vigilada ?? Infinity) ? vistas(f.equipo, f.jugador, f.en, en) : 0;
+    return visto > 0 ? { min: visto, max: visto, huella: "conserva" as const } : subidaDe(f, clausula, en, valor);
+  };
 
   /**
    * Apunta lo gastado en subir la cláusula de un jugador mientras fue de `equipo`. Si no es
@@ -563,7 +595,7 @@ export function analizar(p: Entrada): { saldos: Saldos; evidencias: Evidencia[];
     let segura = vista;
     let posible = vista;
     if (suyo && clausula && clausula > Math.max(suyo.base, valor)) {
-      const coste = subidaDe(suyo, clausula, hasta, valor);
+      const coste = (cierta ? subidaHasta : subidaDe)(suyo, clausula, hasta, valor);
       posible = Math.max(vista, coste.max);
       if (cierta) segura = Math.max(vista, coste.min);
     }
@@ -596,7 +628,20 @@ export function analizar(p: Entrada): { saldos: Saldos; evidencias: Evidencia[];
   const fichar = (m: Movimiento, equipo: string) =>
     fichados.set(m.jugador!, { jugador: m.jugador!, equipo, en: m.en, base: Math.max(m.importe, CLAUSULA_MINIMA), apertura: m.apertura ?? [] });
 
+  // En negativo no se puede subir una cláusula: quien lo hizo tenía el dinero.
+  const porMirar = [...p.subidas].sort((a, b) => a.en - b.en);
+  const aplicarSubidas = (hasta: number) => {
+    while (porMirar.length > 0 && porMirar[0].en < hasta) {
+      const { equipoId, en, desde = en - HORA_MS } = porMirar.shift()!;
+      const c = cuentas.get(equipoId);
+      // Si movió dinero entre las dos lecturas, no se sabe cuánto tenía al subirla.
+      const movio = movs.some((m) => m.en >= desde && m.en <= en && [m.usuario1, m.usuario2].some((u) => equipoDe(u) === equipoId));
+      if (c && !aplicadas.has(equipoId) && !movio) alMenos(c, 0, en);
+    }
+  };
+
   for (const m of movs) {
+    aplicarSubidas(m.en);
     aplicarJornadas(m.en);
     aplicarPartidas(m.en);
     const uno = equipoDe(m.usuario1);
@@ -620,7 +665,7 @@ export function analizar(p: Entrada): { saldos: Saldos; evidencias: Evidencia[];
           const vendido = ocultaDe(f, m.en);
           if (!m.clausulaVista) cuentas.get(uno)?.ocultas.push(vendido);
           else {
-            const subida = m.clausulaVista > Math.max(f.base, m.valorVisto ?? 0) ? subidaDe(f, m.clausulaVista, m.en, m.valorVisto) : null;
+            const subida = m.clausulaVista > Math.max(f.base, m.valorVisto ?? 0) ? subidaHasta(f, m.clausulaVista, m.en, m.valorVisto ?? 0) : null;
             niveles.push({ ...vendido, coste: subida ? (subida.min + subida.max) / 2 : 0, vendido: true });
           }
         }
@@ -630,7 +675,7 @@ export function analizar(p: Entrada): { saldos: Saldos; evidencias: Evidencia[];
     } else if (m.tipo === COMPRA) {
       sumar(uno, -m.importe, "compras");
       const c = uno && !aplicadas.has(uno) ? cuentas.get(uno) : undefined;
-      if (c && m.plantilla) apuntarMinimo(c, -DEUDA_MAXIMA * HOLGURA_DEUDA * m.plantilla, m.en);
+      if (c && m.plantilla) alMenos(c, -DEUDA_MAXIMA * HOLGURA_DEUDA * m.plantilla, m.en, false);
       if (uno && m.jugador) fichar(m, uno);
     } else if (m.tipo === TRASPASO) {
       // Sin haber visto la cláusula, solo pudo pagarse si pasó el bloqueo y no costó
@@ -686,9 +731,11 @@ export function analizar(p: Entrada): { saldos: Saldos; evidencias: Evidencia[];
       else if (m.jugador) fichados.delete(m.jugador);
     }
   }
+  aplicarSubidas(Infinity);
   aplicarJornadas(p.ahora);
   aplicarPartidas(Infinity);
   for (const j of p.jugadores) cerrarEtapa(j.equipoId, j.id, p.ahora, j.clausula, j.valor ?? 0);
+  for (const [id, c] of cuentas) aplicarPisos(id, c);
 
   const gestion = new Map([...cuentas.keys()].map((id) => [id, { desbloqueados: 0, subidos: 0, pagado: 0, valor: 0 }]));
   for (const j of p.jugadores) {
@@ -696,7 +743,7 @@ export function analizar(p: Entrada): { saldos: Saldos; evidencias: Evidencia[];
     const g = gestion.get(j.equipoId);
     if (!g || !j.clausula || f?.equipo !== j.equipoId) continue;
     const subida = j.clausula > Math.max(f.base, j.valor ?? 0);
-    const coste = subida ? subidaDe(f, j.clausula, p.ahora, j.valor ?? 0) : null;
+    const coste = subida ? subidaHasta(f, j.clausula, p.ahora, j.valor ?? 0) : null;
     if (coste) anotar(huellas.subidas, coste.huella);
     if (p.ahora - f.en < BLOQUEO_MS) continue;
     if (alAbrirse(f)) niveles.push({ ...ocultaDe(f, p.ahora), coste: coste ? (coste.min + coste.max) / 2 : 0 });

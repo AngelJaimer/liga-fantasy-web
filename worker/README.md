@@ -72,14 +72,15 @@ actualización, así que puede tardar varias.
 
 Las cláusulas, medidas con 253 traspasos de una liga real: la que se ve es lo mayor de su base
 (el precio pagado, mínimo 1 M; en la plantilla inicial, 5/3 del valor) y lo que vale el jugador
-ese día, así que sube y baja sola con él. Subirla cuesta la mitad de lo que se suba. Nadie pagó
+ese día, así que sube y baja sola con él. Subirla cuesta la mitad de lo que se suba, y fija la base:
+con la subida mínima ya no baja. Nadie pagó
 nunca menos que la cláusula abierta, aunque pudiera ofrecer menos: las ofertas aceptadas llegan
 casi siempre con la cláusula cerrada.
 
 Del pasado falta información: cuántas recompensas cobró cada uno, qué ventas entre mánagers
 fueron cláusulas subidas y cuánto se subió a quien luego se vendió a LaLiga. `src/estimacion.ts`
 sortea esas dudas en 2.000 historias, da menos peso a las que contradicen los hechos (puntuó, no
-puntuó por deuda, pagó una cláusula, límite de deuda del 20 % del valor del equipo) y a las que no
+puntuó por deuda, pagó o subió una cláusula —en negativo no se puede—, límite de deuda del 20 % del valor del equipo) y a las que no
 aciertan el saldo propio, y da la cifra central y el margen donde cae 8 de cada 10 veces. Está
 probado con ligas simuladas sobre precios reales, no con saldos reales de rivales: la cifra
 central falla unos 20 M€ de media, tiende a quedarse algo alta y el saldo cae en el margen algo

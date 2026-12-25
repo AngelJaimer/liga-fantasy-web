@@ -29,7 +29,7 @@ export default function MiDinero({ datos }: { datos: DatosVivos | null }) {
       </div>
       <p className="text-sm text-neutral-400">
         {disponible < 0 && "Vuelve a cero antes de que empiece la jornada o no puntuarás. "}
-        Las cláusulas se pagan solo con saldo, sin deuda.
+        Robar y subir cláusulas se paga solo con saldo: en negativo no puedes.
       </p>
     </section>
   );

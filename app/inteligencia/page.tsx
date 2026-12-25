@@ -74,8 +74,8 @@ type Lista = "clausulas" | "vender" | "pujar" | "robar" | "fichar" | "bajas";
 const SECCIONES: { id: Lista; corto: string; titulo: string; explicacion: string; vacio: string }[] = [
   {
     id: "clausulas", corto: "Subir cláusula", titulo: "Sube estas cláusulas",
-    explicacion: "Tuyos con la cláusula abierta, o que se abre en las próximas 24 horas, que a un rival le saldría rentable y podría pagar.",
-    vacio: "Ninguna cláusula tuya corre peligro claro en las próximas 24 horas.",
+    explicacion: "Tuyos con la cláusula abierta, o que se abre en las próximas 24 horas, que a un rival le saldría rentable y podría pagar. También los que van a bajar de valor y conviene fijar por 1 €.",
+    vacio: "Ninguna cláusula tuya corre peligro claro en las próximas 24 horas ni hace falta fijarla.",
   },
   {
     id: "vender", corto: "Vender", titulo: "Ponlos en el mercado",
