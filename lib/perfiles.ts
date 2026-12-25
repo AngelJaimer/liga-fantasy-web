@@ -1,4 +1,4 @@
-import type { Operaciones } from "../worker/src/saldos";
+import type { Operaciones, Rapidez } from "../worker/src/saldos";
 import { diaDe, type SaldoRival, type ValoresDiarios } from "../worker/src/saldos.ts";
 
 /**
@@ -57,6 +57,8 @@ export type Perfil = {
   aManagersMes: number;
   aMi: number;
   diasMediana: number | null;
+  /** Lo que tarda en robar a quien se abre; null con un Worker anterior o sin robos. */
+  rapidez: Rapidez | null;
   puntos: number | null;
   dinero: number | null;
 };
@@ -160,6 +162,7 @@ export function crearPerfiles(p: {
   equipos: { id: string; puntos: number | null }[];
   jugadores: { id: string; equipoId: string; nombre: string; clausula: number | null; valor: number | null }[];
   saldos: SaldoRival[];
+  rapidez?: Record<string, Rapidez> | null;
   miEquipo: string;
   valores: ValoresDiarios;
   historial: Historial;
@@ -217,6 +220,7 @@ export function crearPerfiles(p: {
       pujaAlta: recientes.length >= 5 ? cuantil(recientes, 0.8) : null,
       aManagersMes: suyos.filter((f) => f.de && ahora - f.en < MES_MS).length,
       aMi: suyos.filter((f) => f.de && f.de === p.miEquipo).length,
+      rapidez: p.rapidez?.[id] ?? null,
       diasMediana: dias.length ? cuantil(dias, 0.5) : null,
       dinero: !s ? null : (s.probable?.medio ?? (s.min + s.max) / 2),
     };

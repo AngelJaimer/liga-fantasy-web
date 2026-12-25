@@ -84,7 +84,7 @@ function proyectar(p: Proyecciones, valor: number, cambio: number): Proyeccion {
 }
 
 /** Valor esperado dentro de unos días, en línea recta entre las proyecciones. */
-function valorDentroDe(dias: number, hoy: number, p: Proyeccion): number {
+export function valorDentroDe(dias: number, hoy: number, p: Proyeccion): number {
   return dias <= 7 ? hoy + ((p[7] - hoy) * dias) / 7 : p[7] + ((p[14] - p[7]) * (Math.min(dias, 14) - 7)) / 7;
 }
 

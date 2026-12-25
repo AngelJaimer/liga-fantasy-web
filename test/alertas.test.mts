@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { aperturas, mensajeRobos, robosListos } from "../worker/src/alertas.ts";
+import { aperturas, defensasListas, mensajeDefensas, mensajeRobos, robosListos } from "../worker/src/alertas.ts";
 import type { DatosLiga, JugadorLiga } from "../worker/src/laliga.ts";
 import type { Proyecciones } from "../lib/robos.ts";
 
@@ -51,4 +51,17 @@ test("el mensaje dice cuánto falta y avisa si no se conoce el saldo", () => {
   assert.match(texto, /Ja \(Rival\), en 5 min/);
   assert.match(texto, /Cláusula 11,0 M€ · valor 10,0 M€ · en 7 días 12,0 M€ \(\+1,0 M€\)/);
   assert.match(texto, /comprueba si te llega/);
+});
+
+test("avisa de los tuyos que un rival querría pagar, y de si te quedan blindajes", () => {
+  const mio = (x: Partial<JugadorLiga> = {}) => jugador("a", { equipoId: "YO", clausula: 10.5 * M, ...x });
+  const con = (j: JugadorLiga, usados = 0, saldo = 50 * M, empieza?: string) => {
+    const d = { ...datos([j], saldo, empieza), blindajes: { horas: 48, usados: { YO: usados } } } as DatosLiga;
+    const lista = defensasListas(aperturas(d, 0, AHORA), d, proy, AHORA);
+    return lista.length ? mensajeDefensas(lista, d, AHORA) : "";
+  };
+  assert.match(con(mio()), /Ja, en 5 min: blíndalo en cuanto se abra\nCláusula 10,5 M€ · en 14 días 12,0 M€\n\nTe quedan 2 blindajes/);
+  assert.match(con(mio(), 2, -80 * M), /en 5 min\n[^]*No te quedan blindajes esta jornada\. En negativo no puedes subir la cláusula/);
+  assert.equal(con(mio({ clausula: 13 * M })), ""); // a nadie le sale rentable
+  assert.match(con(mio({ bloqueadaHasta: null }), 1, 0, iso(5 * MIN)), /blíndalo ya\n[^]*queda 1 blindaje/); // empieza la jornada
 });

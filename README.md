@@ -54,6 +54,26 @@ cuenta atrás de las cláusulas bloqueadas y la clasificación. Tiene dos piezas
   rivales y rendimiento). La fórmula de puntos esperados y cómo se probó están
   en la cabecera del script.
 
+**A quién blindar:** cada mánager tiene 2 blindajes por jornada, gratis, que valen también en
+negativo pero no durante los 14 días de bloqueo. Van a quienes más se perdería de aquí a que
+vuelvan, y se intenta que acaben cuando las cláusulas ya están cerradas (`lib/blindajes.ts`).
+
+**Cuánto arriesgar:** tres estilos (`lib/estilos.ts`). El prudente no se endeuda y busca titulares
+con partido asequible; el equilibrado se endeuda hasta lo que cubrirían los suplentes; el agresivo
+usa toda la deuda y vende con la última oferta antes de la jornada. La web dice cuál conviene
+comparando lo que daría endeudarse con lo que se perdería si los rivales con dinero se llevan a
+los que quedan sin blindaje: en negativo no se pueden subir cláusulas.
+
+**Quién va a ser titular:** las alineaciones probables de FútbolFantasy. Las lee
+`.github/workflows/alineaciones.yml` cada media hora si el partido está cerca, y si no una o varias
+veces al día, y las guarda en la rama `datos`, que la web lee directamente sin volver a publicarse.
+Los jugadores se emparejan por su valor y sus puntos exactos (`scripts/alineaciones.mjs`).
+
+**Cuándo aceptar una oferta:** LaLiga ofrece cada día al azar entre un 10 % menos y un 10 % más
+del valor (medido en 727 ventas). Se acepta si supera lo que cabe esperar de las que quedan por
+llegar: un 3,9 % más del valor con tres por delante, menos si el jugador baja o si hay que salir
+del negativo antes de la jornada (`lib/ventas.ts`).
+
 **Cuándo fijar una cláusula:** si es igual que el valor del jugador, baja con él. Liga Intelligence
 avisa de los tuyos que probablemente bajen en 7 días, porque subirla 1 € la deja donde está. En
 negativo no se puede.

@@ -39,7 +39,7 @@ button.sec{background:#333}a{color:#34d399}#msg{min-height:1.5rem;color:#fcd34d}
 <input id="saldo" inputmode="text" autocomplete="off" placeholder="164.250.300" aria-label="Saldo en euros">
 <button id="guardar">Guardar saldo</button><button id="olvidar" class="sec">Borrar el apuntado</button></div></section>
 <section><h2>4. Avisos de robos en el móvil (Telegram)</h2>
-<p>Un mensaje unos 5 minutos antes de que se abra la cláusula de un rival, solo si te llega el saldo y se espera ganar dinero en 7 días.</p>
+<p>Un mensaje unos 5 minutos antes de que se abra la cláusula de un rival, solo si te llega el saldo y se espera ganar dinero en 7 días. También antes de que se abra la de un jugador tuyo que a un rival le convenga pagar, para que lo blindes.</p>
 <ol><li>En Telegram, abre <b>@BotFather</b>, envía <code>/newbot</code> y sigue los pasos. Te dará un token.</li>
 <li>Abre tu bot nuevo y pulsa <b>Iniciar</b>.</li>
 <li>Pega aquí el token: <input id="token" type="password" autocomplete="off" aria-label="Token de Telegram"></li></ol>

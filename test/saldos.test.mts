@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { estimarProbables, type Evidencia, type Nivel, type Oculta } from "../worker/src/estimacion.ts";
-import { analizar, detectarSubidas, estimarSaldos, plantillasIniciales, ponerClausulas, ponerPlantillas, ponerValores, soloPagadas, type Movimiento } from "../worker/src/saldos.ts";
+import { analizar, blindajesDe, rapidezDe, detectarSubidas, estimarSaldos, plantillasIniciales, ponerClausulas, ponerPlantillas, ponerValores, soloPagadas, type Movimiento } from "../worker/src/saldos.ts";
 
 const T0 = Date.parse("2026-08-01T00:00:00Z");
 const DIA = 86_400_000;
@@ -359,4 +359,40 @@ test("la plantilla inicial empieza con una cláusula de 5/3 de su valor", () => 
   assert.deepEqual(iniciales.map((i) => [i.jugador, i.clausula]), [["z", undefined], ["a", 10_782_045], ["barato", M]].slice(1));
   const r = estimar([mov(1, 20, "ub", 12_782_045, "a", "ua")], { iniciales });
   assert.deepEqual([...r.equipos[0].desglose.subidas, r.clausulas.pagadas], [M, M, 1]);
+});
+
+test("blindajes: duran el doble en premium y el cupo vuelve al cerrarse la jornada", () => {
+  const movimientos = [mov(4, 5, "ua", 0, "p"), mov(6, 10, "ua", 5 * M), mov(4, 9.96, "ub", 0, "q"), mov(4, 11, "ua", 0, "p"), mov(4, 13, "ua", 0, "p")];
+  const usuarios = { ua: "A", ub: "B" };
+  assert.deepEqual(blindajesDe({ movimientos, completo: true, usuarios }), { horas: 24, usados: { A: 2, B: 1 } });
+  assert.equal(blindajesDe({ movimientos, completo: true, usuarios, esPremium: true })!.horas, 48);
+  assert.equal(blindajesDe({ movimientos: [], completo: false, usuarios }), null);
+});
+
+test("mientras dura el blindaje, un traspaso solo puede ser una oferta", () => {
+  // Bloqueo hasta el día 15; blindado el 20 y vendido 30 horas después.
+  const compras = [mov(31, 1, "ua", 20 * M, "p"), mov(4, 20, "ua", 0, "p"), mov(1, 21.25, "ub", 30 * M, "p", "ua")];
+  const pagadas = (esPremium: boolean) => {
+    const r = estimar(compras, { esPremium });
+    return r.equipos.find((e) => e.equipoId === "A")!.desglose.subidas[1] / M;
+  };
+  assert.deepEqual([pagadas(false), pagadas(true)], [5, 0]);
+});
+
+test("rapidez: cuenta desde que se abre de verdad, con bloqueo, blindaje y cláusulas cerradas", () => {
+  const MIN = 1 / 1440;
+  const compra = (dia: number, j: string) => mov(31, dia, "ua", M, j);
+  const robo = (dia: number, j: string) => mov(1, dia, "ub", M, j, "ua");
+  const movimientos = [
+    compra(1, "p"), robo(15 + 2 * MIN, "p"), // a los 2 minutos
+    compra(1, "q"), mov(4, 15.5, "ua", 0, "q"), robo(16.5 + 30 * MIN, "q"), // blindado un día: media hora
+    compra(6, "r"), robo(21 + 10 * MIN, "r"), // se abría el 20, con las cláusulas cerradas hasta el 21
+    compra(1, "s"), robo(5, "s"), // aún bloqueado: una oferta aceptada no cuenta
+    compra(1, "t"), robo(25, "t"),
+  ];
+  const usuarios = { ua: "A", ub: "B" };
+  const inicio = mov(31, 21, "ua").en;
+  const r = rapidezDe({ movimientos, completo: true, usuarios, jornadas: [{ inicio, puntuaron: [] }] })!;
+  assert.deepEqual([r.B.robos, r.B.en5min, r.B.enHora, r.B.mediana], [4, 1, 3, 0.5]);
+  assert.equal(rapidezDe({ movimientos, completo: false, usuarios }), null);
 });

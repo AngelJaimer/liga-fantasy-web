@@ -1,17 +1,18 @@
 import { DurableObject } from "cloudflare:workers";
 import type { Proyecciones } from "../../lib/robos.ts";
 import { PAGINA_ADMIN } from "./admin.ts";
-import { ANTELACION, aperturas, buscarChat, chatDelCodigo, enlaceBot, enviar, mensajeRobos, robosListos, type TelegramGuardado } from "./alertas.ts";
+import { ANTELACION, aperturas, buscarChat, chatDelCodigo, enlaceBot, enviar, defensasListas, mensajeDefensas, mensajeRobos, robosListos, type TelegramGuardado } from "./alertas.ts";
 import { partir, type Amigo, type Registro } from "./registro.ts";
 import { calcularPremios, type Premios } from "./premios.ts";
 import { estimarProbables } from "./estimacion.ts";
-import { RECOMPENSAS, analizar, detectarSubidas, estimarSaldos, operacionesDe, ponerClausulas, soloPagadas, ponerPlantillas, ponerValores, plantillasIniciales, type Inicial, type Jornada, type Movimiento, type Operaciones, type Partida, type Recompensa, type Saldos, type Subida, type ValoresDiarios } from "./saldos.ts";
+import { RECOMPENSAS, analizar, blindajesDe, rapidezDe, detectarSubidas, estimarSaldos, operacionesDe, ponerClausulas, soloPagadas, ponerPlantillas, ponerValores, plantillasIniciales, type Inicial, type Jornada, type Movimiento, type Operaciones, type Partida, type Recompensa, type Saldos, type Subida, type ValoresDiarios } from "./saldos.ts";
 import {
   ErrorLaLiga,
   RUTAS,
   canjearCodigo,
   crearLogin,
   equipoPropio,
+  fichasConOferta,
   extraerCodigo,
   jornadasCerradas,
   leer,
@@ -24,6 +25,7 @@ import {
   normalizarLigas,
   normalizarMaestro,
   normalizarMercado,
+  normalizarOfertas,
   normalizarPlantilla,
   normalizarSemana,
   renovar,
@@ -33,6 +35,7 @@ import {
   type Estado,
   type LigaElegida,
   type MiEquipo,
+  type Oferta,
   type FichaMaestra,
   type JugadorLiga,
   type LoginPendiente,
@@ -330,10 +333,13 @@ export class Liga extends DurableObject<Env> {
       const plantilla = await this.leerConSesion(RUTAS.plantilla(liga.id, equipo.id));
       jugadores.push(...normalizarPlantilla(plantilla, equipo.id, maestro));
     }
-    const mercado = await this.opcional("el mercado", async () =>
-      normalizarMercado(await this.leerConSesion(RUTAS.mercado(liga.id)), maestro)
-    );
+    let mercadoCrudo: unknown = [];
+    const mercado = await this.opcional("el mercado", async () => {
+      mercadoCrudo = await this.leerConSesion(RUTAS.mercado(liga.id));
+      return normalizarMercado(mercadoCrudo, maestro);
+    });
     const miEquipo = await this.leerMiEquipo(clasificacion);
+    if (miEquipo) miEquipo.ofertas = mercado && (await this.leerOfertas(liga.id, mercadoCrudo, miEquipo.id));
     const dineroEn = Date.now();
     const jornadas = semana ? await this.leerJornadas(liga.id, semana) : null;
     const tablon = await this.conValores(liga.id, await this.leerTablon(liga.id), jugadores, usuariosDe(clasificacion));
@@ -384,6 +390,8 @@ export class Liga extends DurableObject<Env> {
         Object.keys(usuarios).length < equipos.length
           ? null
           : this.saldos(base, partidas),
+      blindajes: blindajesDe(base),
+      rapidez: rapidezDe(base),
     };
     kv.put("datos", datos);
     kv.put("tablon", tablon);
@@ -413,7 +421,7 @@ export class Liga extends DurableObject<Env> {
     }
     try {
       const t = await buscarChat(this.telegramBase, token);
-      await enviar(this.telegramBase, t, "✅ Avisos activados. Te escribiré unos 5 minutos antes de que se abra la cláusula de un jugador rentable que puedas pagar.");
+      await enviar(this.telegramBase, t, "✅ Avisos activados. Te escribiré unos 5 minutos antes de que se abra la cláusula de un jugador rentable que puedas pagar, o la de uno tuyo que te puedan quitar.");
       this.kv.put("telegram", t);
       this.kv.delete("falloAviso");
       await this.programarAviso();
@@ -452,7 +460,7 @@ export class Liga extends DurableObject<Env> {
     try {
       const chat = await chatDelCodigo(this.telegramBase, token, codigo);
       if (!chat) return { ok: false, status: 409, error: "Aún no ha llegado tu mensaje: pulsa Iniciar en el bot y vuelve a probar." };
-      await enviar(this.telegramBase, { ...chat, token }, "✅ Avisos activados. Te escribiré unos 5 minutos antes de que se abra la cláusula de un jugador rentable que puedas pagar.");
+      await enviar(this.telegramBase, { ...chat, token }, "✅ Avisos activados. Te escribiré unos 5 minutos antes de que se abra la cláusula de un jugador rentable que puedas pagar, o la de uno tuyo que te puedan quitar.");
       this.kv.put("telegram", chat);
       this.kv.delete("codigoAvisos");
       this.kv.delete("falloAviso");
@@ -508,8 +516,14 @@ export class Liga extends DurableObject<Env> {
     await this.avisar(async () => {
       const res = await fetch(new URL("proyecciones.json", this.env.VALORES_URL), { signal: AbortSignal.timeout(15_000) });
       if (!res.ok) throw new Error(`No se pudieron leer las proyecciones: HTTP ${res.status}.`);
-      const robos = robosListos(lista, datos, (await res.json()) as Proyecciones);
-      return robos.length ? titulo + mensajeRobos(robos, datos, Date.now()) : null;
+      const proy = (await res.json()) as Proyecciones;
+      const robos = robosListos(lista, datos, proy);
+      const defensas = defensasListas(lista, datos, proy, ahora);
+      const partes = [
+        ...(defensas.length ? [mensajeDefensas(defensas, datos, Date.now())] : []),
+        ...(robos.length ? [mensajeRobos(robos, datos, Date.now())] : []),
+      ];
+      return partes.length ? titulo + partes.join("\n\n") : null;
     });
   }
 
@@ -592,6 +606,17 @@ export class Liga extends DurableObject<Env> {
       normalizarDinero(await this.leerConSesion(RUTAS.dinero(id)))
     );
     return { id, saldo: null, disponible: null, ...dinero };
+  }
+
+  private leerOfertas(ligaId: string, mercado: unknown, equipoId: string): Promise<Oferta[] | null> {
+    return this.opcional("las ofertas", async () => {
+      const ofertas: Oferta[] = [];
+      for (const { jugadorId, ficha } of fichasConOferta(mercado, equipoId)) {
+        await scheduler.wait(PAUSA_ENTRE_PLANTILLAS);
+        ofertas.push(...normalizarOfertas(await this.leerConSesion(RUTAS.ofertas(ligaId, ficha)), jugadorId));
+      }
+      return ofertas;
+    });
   }
 
   /** Trae lo nuevo del tablón y, si falta historial, sigue por donde iba. */

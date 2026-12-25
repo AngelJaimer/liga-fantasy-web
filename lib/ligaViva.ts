@@ -88,4 +88,16 @@ async function leerEstatico<T>(fichero: string): Promise<T> {
 
 export const cargarProyecciones = () => leerEstatico<Proyecciones>("proyecciones.json");
 export const cargarValores = () => leerEstatico<ValoresDiarios>("valores.json");
+/** Las actualiza cada poco .github/workflows/alineaciones.yml en su rama, sin volver a publicar la web. */
+const ALINEACIONES_URL = "https://raw.githubusercontent.com/AngelJaimer/liga-fantasy-web/datos/alineaciones.json";
+export type FicheroAlineaciones = {
+  actualizadoEn: string;
+  clubes: Record<string, { en: string; jornada: number; jugadores: Record<string, number> }>;
+};
+export async function cargarAlineaciones(): Promise<FicheroAlineaciones> {
+  const res = await fetch(ALINEACIONES_URL, { cache: "no-cache" });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return (await res.json()) as FicheroAlineaciones;
+}
+
 export const cargarPartidos = () => leerEstatico<Partidos>("partidos.json");

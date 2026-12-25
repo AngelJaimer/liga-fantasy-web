@@ -1,4 +1,7 @@
 import type { DatosLiga, JugadorLiga } from "../worker/src/laliga";
+import { MAX_BLINDAJES, blindajesLibres, enPeligro, esRapido, planBlindaje, robableEn, type EnPeligro } from "./blindajes.ts";
+import { ESTILOS, comparar, type Balance, type Estilo } from "./estilos.ts";
+import { fechaHora } from "./formato.ts";
 import { quienPuedePagar } from "./pagadores.ts";
 import {
   NO_JUEGA,
@@ -6,9 +9,26 @@ import {
   evaluarMercado,
   evaluarRobo, riesgoDePerder, type Riesgo,
   maximoEn14,
-  textoRestante,
+  textoRestante, valorDentroDe,
   type Proyecciones,
 } from "./robos.ts";
+import { mejorOferta, proximaRenovacion, ultimaRenovacion, umbralOferta, ventasPara, type Vendible, type Venta } from "./ventas.ts";
+
+/** Probabilidad de ser titular en el próximo partido (0-1), según las alineaciones probables. */
+export type Alineaciones = { actualizadoEn: string; jugadores: Record<string, number> };
+
+/** Solo las del próximo partido de cada club: recién jugado, la página aún enseña el once de ese día. */
+export function alineacionesDe(
+  f: { actualizadoEn: string; clubes: Record<string, { jornada: number; jugadores: Record<string, number> }> } | null,
+  partidos: Partidos | null,
+  ahora: number
+): Alineaciones | null {
+  if (!f || !partidos) return null;
+  const vigentes = Object.entries(f.clubes).filter(
+    ([id, c]) => partidos.clubes[id]?.proximos.find((p) => Date.parse(p.fecha) > ahora)?.jornada === c.jornada
+  );
+  return { actualizadoEn: f.actualizadoEn, jugadores: Object.assign({}, ...vigentes.map(([, c]) => c.jugadores)) };
+}
 
 export type Partido = {
   jornada: number;
@@ -51,6 +71,8 @@ export type Contexto = {
   ultimos5: number | null;
   jugados5: number | null;
   estado: string | null;
+  /** Probabilidad de ser titular en el próximo partido (0-1). */
+  titular: number | null;
 };
 
 export type Consejo = {
@@ -67,7 +89,31 @@ export type Consejo = {
   riesgo?: Riesgo[];
 };
 
+/** Un jugador tuyo que sale de su bloqueo en los próximos días. */
+export type Desbloqueo = { id: string; nombre: string; robable: number; clausula: number; plan: "blindar" | "subir" | "nada" };
+
+/** Vender a unos para poder pagar a otro, o para salir del negativo. */
+export type Plan = {
+  /** null = solo volver a cero. */
+  robo: { id: string; nombre: string; equipo: string; club: string | null; posicion: string | null; precio: number; abre: number; meta: number; dias: 7 | 14; avisos: string[] } | null;
+  venta: Venta;
+  /** Lo que se gana de más frente a no hacerlo. */
+  gana: number;
+};
+
 export type Inteligencia = {
+  planes: Plan[];
+  /** Lo que daría endeudarse frente a lo que se arriesga; null si no se sabe el saldo. */
+  balance: Balance | null;
+  /** Si hay que salir del negativo: cuándo empieza la jornada y la última oferta de LaLiga antes. */
+  limite: { jornada: number; ultimaOferta: number | null } | null;
+  /** Los que más se perderían, hasta donde llegan los blindajes de la jornada. */
+  blindar: Consejo[];
+  desbloqueos: Desbloqueo[];
+  /** En peligro antes de que vuelvan los blindajes, y sin uno para ellos. */
+  sinBlindaje: string[];
+  /** null si no se sabe. */
+  blindajesLibres: number | null;
   clausulas: Consejo[];
   vender: Consejo[];
   pujar: Consejo[];
@@ -82,6 +128,16 @@ const DIA_MS = 86_400_000;
 /** Antes de eso, el valor y el saldo aún pueden cambiar mucho. */
 const AVISO_CLAUSULA_MS = DIA_MS;
 const DIAS_FICHAR = 7;
+const DIAS_AGENDA = 7;
+const MAX_PLANES = 3;
+/** Por menos de esto no compensa mover la plantilla. */
+const GANANCIA_MINIMA = 0.03;
+/** Ofertas de LaLiga que se puede esperar: una al día. */
+const OFERTAS_POR_VER = 3;
+/** Lo que se suele pagar de más para ganar una puja: 4,3 % en Forbes. */
+const SOBREPRECIO = 0.05;
+const TITULAR_SEGURO = 0.8;
+const TITULAR_DUDOSO = 0.4;
 const MAX_POR_LISTA = 8;
 /** Caída esperada a 14 días a partir de la cual compensa vender. */
 const CAIDA = -0.05;
@@ -98,7 +154,7 @@ export function contextoDe(
   estado: string | null,
   p: Partidos | null,
   ahora: number
-): Contexto {
+): Omit<Contexto, "titular"> {
   const j = p?.jugadores[id];
   const proximo =
     (j && p?.clubes[j.club]?.proximos.find((x) => Date.parse(x.fecha) > ahora)) || null;
@@ -129,6 +185,8 @@ function motivosRendimiento(c: Contexto) {
     if (c.ultimos5 <= c.media - BAJON) malos.push(`En mala racha: ${texto}`);
   }
   if (c.jugados5 !== null && c.jugados5 <= 2) malos.push(`Solo ha puntuado en ${c.jugados5} de las últimas 5 jornadas`);
+  if (c.titular !== null && c.titular >= TITULAR_SEGURO) buenos.push(`Titular probable: ${porciento(c.titular)}`);
+  if (c.titular !== null && c.titular < TITULAR_DUDOSO) malos.push(`Lo más probable es que no sea titular: ${porciento(c.titular)}`);
   if (c.dificultad === "favorable") buenos.push("Próximo partido favorable");
   if (c.dificultad === "difícil") malos.push("Próximo partido difícil");
   return { buenos, malos };
@@ -142,10 +200,15 @@ export function analizar(
   partidos: Partidos | null,
   ahora: number,
   /** Lo que se puede deber al pujar; las cláusulas, en cambio, se pagan al contado. */
-  deudaMaxima = 0
+  deudaMaxima = 0,
+  alineaciones: Alineaciones | null = null,
+  elegido: Estilo = "equilibrado"
 ): Inteligencia {
-  const ctx = (j: { id: string; posicion: string | null; estado?: string | null }) =>
-    contextoDe(j.id, j.posicion, j.estado ?? null, partidos, ahora);
+  const estilo = ESTILOS[elegido];
+  const ctx = (j: { id: string; posicion: string | null; estado?: string | null }): Contexto => ({
+    ...contextoDe(j.id, j.posicion, j.estado ?? null, partidos, ahora),
+    titular: alineaciones?.jugadores[j.id] ?? null,
+  });
   const base = (j: { id: string; nombre: string; posicion: string | null; club: string | null }) => ({
     id: j.id,
     nombre: j.nombre,
@@ -162,8 +225,76 @@ export function analizar(
   const mios = datos.jugadores.filter((j) => j.equipoId === miEquipo);
   const idsMios = new Set(mios.map((j) => j.id));
 
+  // Los blindajes son gratis y valen en negativo: primero van a quien más se perdería de aquí a
+  // que vuelvan, y subir la cláusula queda para el resto.
+  const libres = blindajesLibres(datos, miEquipo);
+  const horas = datos.blindajes?.horas ?? 24;
+  const cierra = datos.semana?.cierra ? Date.parse(datos.semana.cierra) : 0;
+  const vuelven = cierra > ahora ? cierra : ahora + DIAS_AGENDA * DIA_MS;
+  const conPeligro = enPeligro(datos, miEquipo, proy, ahora, estilo.protege).filter((e) => e.desde < vuelven);
+  const cupo = libres ?? MAX_BLINDAJES;
+  const paraBlindar = conPeligro.slice(0, cupo);
+  const idsBlindar = new Set(paraBlindar.map((e) => e.robo.jugador.id));
+  const inicios = [datos.semana?.empieza, ...Object.values(partidos?.inicios ?? {})].map((x) => Date.parse(x ?? "")).filter((t) => t > ahora);
+  const proximaJornada = inicios.length ? Math.min(...inicios) : null;
+  const pueden = (p: EnPeligro["pagadores"]) => [
+    ...(p?.seguro.length ? [`Les llega el dinero: ${p.seguro.map(nombreEquipo).join(", ")}`] : []),
+    ...(p?.quiza.length ? [`Quizá les llegue: ${p.quiza.map(nombreEquipo).join(", ")}`] : []),
+    ...[...(p?.seguro ?? []), ...(p?.quiza ?? [])].flatMap((id) => {
+      const r = datos.rapidez?.[id];
+      return r && esRapido(r) ? [`Ojo con ${nombreEquipo(id)}: ${r.enHora} de sus ${r.robos} robos fueron en la primera hora`] : [];
+    }),
+  ];
+  const blindar = paraBlindar
+    .filter((e) => e.desde <= ahora + AVISO_CLAUSULA_MS)
+    .map(({ robo, desde, pagadores }): Consejo => {
+      const j = robo.jugador;
+      const plan = planBlindaje(j, datos.semana, proximaJornada, horas, ahora);
+      const objetivo = maximoEn14(j, proy!, 0.75);
+      return {
+        ...base(j),
+        accion: !desde
+          ? "Blíndalo ya"
+          : plan.antes
+            ? `Blíndalo justo antes de que empiece la jornada: ${fechaHora(desde)}`
+            : `Blíndalo en cuanto se abra: ${fechaHora(desde)}`,
+        motivos: [
+          plan.hastaJornada
+            ? `Dura ${horas} h y enlaza con el cierre de cláusulas: protegido hasta que empiece la jornada, ${fechaHora(plan.protegidoHasta)}`
+            : `Dura ${horas} h, hasta ${fechaHora(plan.protegidoHasta)}`,
+          ...(plan.esperar ? [`Si lo pones ${fechaHora(plan.esperar)}, lo protege hasta la jornada, pero hasta entonces te lo pueden quitar`] : []),
+          enNegativo
+            ? "Es gratis, y en negativo no puedes subir la cláusula"
+            : objetivo && objetivo > robo.pagaras
+              ? `Es gratis; subir la cláusula a unos ${millones(objetivo)} te costaría ${millones((objetivo - robo.pagaras) / 2)}`
+              : "Es gratis",
+          `Un rival ganaría unos ${millones(robo.proyeccion![14] - robo.pagaras)} con él en 14 días`,
+          ...pueden(pagadores),
+        ],
+        datos: [[desde ? "Cláusula al abrirse" : "Cláusula", robo.pagaras], ["Valor hoy", j.valor], ["Proyección 14 d", robo.proyeccion![14]]],
+        contexto: ctx(j),
+      };
+    });
+  const desbloqueos = mios
+    .filter((j) => j.clausula && abreEn(j, ahora) > 0 && abreEn(j, ahora) <= Math.max(vuelven, ahora + DIAS_AGENDA * DIA_MS))
+    .map((j): Desbloqueo => ({
+      id: j.id,
+      nombre: j.nombre,
+      robable: robableEn(j, datos.semana, ahora),
+      clausula: evaluarRobo(j, proy, ahora)?.pagaras ?? j.clausula!,
+      plan: idsBlindar.has(j.id) ? "blindar" : conPeligro.some((e) => e.robo.jugador.id === j.id) ? "subir" : "nada",
+    }))
+    .sort((a, b) => a.robable - b.robable);
+
   const clausulas: (Consejo & { orden: number })[] = [];
+  const renueva = proximaRenovacion(datos.mercado, ahora);
+  const ultimaOferta = renueva && proximaJornada ? ultimaRenovacion(renueva, proximaJornada) : null;
+  // En negativo hay que vender antes de la jornada: cada día queda una oferta menos.
+  const ofertasPorVer = !enNegativo || !renueva || !proximaJornada
+    ? OFERTAS_POR_VER
+    : ultimaOferta ? Math.min(OFERTAS_POR_VER, Math.round((ultimaOferta - renueva) / DIA_MS) + 1) : 0;
   const vender: (Consejo & { orden: number })[] = [];
+  const plantilla: Vendible[] = [];
   const bajas: Consejo[] = [];
 
   for (const j of mios) {
@@ -177,7 +308,7 @@ export function analizar(
     // Y si a nadie le llega el dinero, no hay de qué protegerse.
     const pagadores = robo && quienPuedePagar(datos.saldos, robo.clausula);
     const nadieLlega = pagadores && pagadores.seguro.length + pagadores.quiza.length === 0;
-    if (robo && !nadieLlega && cambio !== null && cambio >= 0 && (robo.prob14 ?? 0) >= 0.5 && abre <= ahora + AVISO_CLAUSULA_MS) {
+    if (robo && !idsBlindar.has(j.id) && !nadieLlega && cambio !== null && cambio >= 0 && (robo.prob14 ?? 0) >= estilo.protege && abre <= ahora + AVISO_CLAUSULA_MS) {
       const objetivo = maximoEn14(j, proy!, 0.75);
       if (objetivo !== null && objetivo > robo.clausula) {
         const coste = (objetivo - robo.clausula) / 2;
@@ -187,8 +318,10 @@ export function analizar(
           motivos: [
             abre ? `Se desbloquea en ${textoRestante(abre - ahora)}` : "Ya la puede pagar cualquiera",
             `Un rival la recuperaría en 14 días con un ${porciento(robo.prob14!)} de probabilidad`,
-            ...(pagadores?.seguro.length ? [`Les llega el dinero: ${pagadores.seguro.map(nombreEquipo).join(", ")}`] : []),
-            ...(pagadores?.quiza.length ? [`Quizá les llegue: ${pagadores.quiza.map(nombreEquipo).join(", ")}`] : []),
+            ...pueden(pagadores),
+            ...(paraBlindar.length
+              ? [`Los blindajes hacen más falta para ${paraBlindar.map((e) => e.robo.jugador.nombre).join(" y ")}`]
+              : libres === 0 ? ["No te quedan blindajes esta jornada"] : []),
             ...(enNegativo ? [AVISO_NEGATIVO] : llega(coste) ? [] : ["Ahora mismo no te llega el saldo"]),
           ],
           datos: [["Cláusula", robo.clausula], ["Valor hoy", j.valor], ["Proyección 14 d", p14]],
@@ -216,18 +349,40 @@ export function analizar(
       });
     }
 
+    const ofertas = datos.miEquipo?.id === miEquipo ? (datos.miEquipo.ofertas ?? []).filter((o) => o.jugadorId === j.id) : [];
+    const deLaLiga = mejorOferta(ofertas, true);
+    const deManager = mejorOferta(ofertas, false);
+    const oferta = deManager && deManager.importe >= (deLaLiga?.importe ?? 0) ? deManager : deLaLiga;
+    plantilla.push({ jugador: j, cobro: Math.max(j.valor * estilo.cobro, oferta?.importe ?? 0), coste: (p14 ?? j.valor) - j.valor, puntos: contexto.puntos });
+
     // Con el mercado sin leer no se sabe quién está ya puesto a la venta.
-    if (datos.mercado && !enMercado.has(j.id)) {
+    if (datos.mercado && (!enMercado.has(j.id) || oferta)) {
       const { malos, buenos } = motivosRendimiento(contexto);
       const cae = cambio !== null && cambio <= CAIDA;
       const fuera = contexto.estado === "out_of_league";
       // Rendir mal no basta si el valor sigue subiendo: mejor vender más tarde.
       const rindeMal = malos.length >= 2 && (cambio === null || cambio < 0);
-      if (fuera || cae || rindeMal) {
+      const p7 = robo?.proyeccion?.[7] ?? null;
+      const alDia = p7 === null ? 0 : (p7 / j.valor) ** (1 / 7) - 1;
+      const minimo = j.valor * umbralOferta(ofertasPorVer, alDia);
+      const buena = !!oferta && oferta.importe >= minimo;
+      // Una oferta que paga más de lo que se espera que valga en 14 días interesa aunque rinda bien.
+      if (fuera || cae || rindeMal || (buena && p14 !== null && oferta.importe > p14)) {
+        const quien = oferta?.de ? `de ${nombreEquipo(oferta.de)}` : "de LaLiga";
         vender.push({
           ...base(j),
-          accion: "Ponlo en el mercado",
+          accion: !oferta
+            ? "Ponlo en el mercado"
+            : buena
+              ? `Acepta la oferta ${quien}: ${millones(oferta.importe)}`
+              : `Espera a otra oferta: la ${quien} es de ${millones(oferta.importe)}`,
           motivos: [
+            ...(oferta
+              ? [
+                  `Es un ${decimal(Math.abs(oferta.importe / j.valor - 1) * 100)}% ${oferta.importe >= j.valor ? "más" : "menos"} de lo que vale`,
+                  ...(buena ? [] : [`LaLiga hace otra cada día, entre un 10% menos y un 10% más de su valor${renueva ? ` (la próxima, ${fechaHora(renueva)})` : ""}: acepta desde ${millones(minimo)}`]),
+                ]
+              : []),
             ...(fuera ? ["Ya no juega en LaLiga"] : []),
             ...(cae ? [`Se espera que pierda ${millones(j.valor - p14!)} (${porciento(cambio)}) en 14 días`] : []),
             ...malos,
@@ -236,7 +391,7 @@ export function analizar(
           datos: [["Valor hoy", j.valor], ["Proyección 14 d", p14]],
           contexto,
           riesgo: riesgoDePerder(j, proy),
-          orden: fuera ? -Infinity : (p14 ?? j.valor) - j.valor,
+          orden: fuera || (oferta && buena) ? -Infinity : (p14 ?? j.valor) - j.valor,
         });
       }
     }
@@ -245,6 +400,22 @@ export function analizar(
       bajas.push({ ...base(j), accion: "", motivos: [], datos: [["Valor hoy", j.valor]], contexto });
     }
   }
+
+  const avisoDueno = (id: string) => {
+    const n = blindajesLibres(datos, id);
+    if (n === null) return [];
+    return [n === 0
+      ? `A ${nombreEquipo(id)} no le quedan blindajes esta jornada`
+      : `A ${nombreEquipo(id)} le ${n === 1 ? "queda 1 blindaje" : `quedan ${n} blindajes`}: puede protegerlo en cualquier momento`];
+  };
+
+  // Lo comprado con deuda hay que venderlo antes de la jornada: sin otra ronda de ofertas, no da tiempo.
+  const hayTiempo = !renueva || !proximaJornada || (ultimaOferta !== null && ultimaOferta > renueva);
+  const venderEn = ultimaOferta ?? ahora + 14 * DIA_MS;
+  const once = new Set([...plantilla].sort((a, b) => (b.puntos ?? 0) - (a.puntos ?? 0)).slice(0, 11));
+  const suplentes = plantilla.reduce((n, v) => n + (once.has(v) ? 0 : v.cobro), 0);
+  const deuda = !hayTiempo || estilo.deuda === "nada" ? 0 : estilo.deuda === "toda" ? deudaMaxima : Math.min(deudaMaxima, suplentes);
+  const compras: { precio: number; meta: number }[] = [];
 
   const pujar: (Consejo & { orden: number })[] = [];
   const robar: (Consejo & { orden: number })[] = [];
@@ -256,10 +427,13 @@ export function analizar(
     const contexto = ctx(j);
     // La puja mínima es el valor, aunque el precio de salida sea menor.
     const minimo = Math.max(j.precio ?? 0, j.valor);
-    const paraPujar = disponible === null ? null : disponible + deudaMaxima;
+    const paraPujar = disponible === null ? null : disponible + deuda;
+    const alVender = o.proyeccion ? valorDentroDe((venderEn - ahora) / DIA_MS, j.valor, o.proyeccion) : null;
+    if (alVender !== null && !NO_JUEGA.includes(contexto.estado ?? "")) compras.push({ precio: minimo * (1 + SOBREPRECIO), meta: alVender });
     if ((paraPujar !== null && minimo > paraPujar) || NO_JUEGA.includes(contexto.estado ?? "")) continue;
     const p14 = o.proyeccion?.[14] ?? null;
-    if (o.puja && o.puja > minimo && p14 !== null && p14 > minimo) {
+    const seguro = elegido !== "prudente" || contexto.dificultad !== "difícil";
+    if (o.puja && o.puja > minimo && p14 !== null && p14 > minimo && seguro && (contexto.titular ?? 1) >= estilo.titular) {
       const { buenos, malos } = motivosRendimiento(contexto);
       const tope = paraPujar === null ? o.puja : Math.min(o.puja, paraPujar);
       pujar.push({
@@ -267,13 +441,24 @@ export function analizar(
         accion: `Puja, sin pasar de ${millones(tope)}`,
         motivos: [
           `Se espera que gane ${millones(p14 - minimo)} en 14 días`,
+          ...(elegido === "agresivo" && !llega(tope) && ultimaOferta && alVender !== null
+            ? [`Con deuda: véndelo con la oferta del ${fechaHora(ultimaOferta)}, cuando valdría unos ${millones(alVender)}`]
+            : []),
           ...buenos,
           ...malos.map((m) => `Ojo: ${m.charAt(0).toLowerCase()}${m.slice(1)}`),
-          ...(llega(tope) ? [] : ["Ojo: puede dejarte en negativo, y así no puntúas si no vendes antes de la jornada"]),
+          ...(llega(tope) ? [] : [
+            "Ojo: puede dejarte en negativo, y así no puntúas si no vendes antes de la jornada",
+            ...(conPeligro.length > cupo
+              ? [`Ojo: en negativo solo puedes proteger con blindajes, y no llegan para ${conPeligro.slice(cupo).map((e) => e.robo.jugador.nombre).join(", ")}`]
+              : []),
+          ]),
         ],
         datos: [["Puja mínima", minimo], ["Valor hoy", j.valor], ["Proyección 14 d", p14]],
         contexto,
-        orden: -(p14 - minimo),
+        orden:
+          elegido === "prudente" ? -(contexto.puntos ?? 0) * (contexto.titular ?? 0.7)
+          : elegido === "agresivo" ? -(alVender ?? p14) / minimo
+          : -(p14 - minimo),
       });
     } else {
       candidatos.push({ j, precio: minimo, via: "Puja en el mercado", p14 });
@@ -300,6 +485,7 @@ export function analizar(
         motivos: [
           `En 7 días se espera que valga ${millones(p7 - j.clausula)} más de lo que pagas (+${decimal(roi * 100)}%)`,
           `Su valor ${cambio >= 0 ? "subió" : "bajó"} un ${decimal(Math.abs(cambio) * 100)}% en el último cambio`,
+          ...avisoDueno(j.equipoId),
           ...buenos,
           ...malos.map((m) => `Ojo: ${m.charAt(0).toLowerCase()}${m.slice(1)}`),
         ],
@@ -317,17 +503,54 @@ export function analizar(
     });
   }
 
-  const puntosMios = mios.map((j) => ({ posicion: j.posicion, puntos: ctx(j).puntos ?? 0 }));
+  // Lo que no llega a pagarse con el saldo, vendiendo a los que menos se echarían de menos.
+  const planes: Plan[] = [];
+  if (disponible !== null) {
+    const cero = ventasPara(-disponible, plantilla);
+    if (disponible < 0 && cero) planes.push({ robo: null, venta: cero, gana: 0 });
+    const posibles = datos.jugadores.flatMap((j): Plan[] => {
+      if (idsMios.has(j.id) || !j.clausula) return [];
+      const abre = robableEn(j, datos.semana, ahora);
+      const robo = evaluarRobo(j, proy, ahora);
+      const contexto = ctx(j);
+      if (!robo?.proyeccion || llega(robo.pagaras) || abre > ahora + DIAS_FICHAR * DIA_MS || NO_JUEGA.includes(contexto.estado ?? "")) return [];
+      // Los 14 días de proyección cuentan desde hoy: si aún no se ha abierto, 7 se quedan cortos.
+      const dias = abre ? 14 : 7;
+      const meta = robo.proyeccion[dias];
+      const venta = meta > robo.pagaras ? ventasPara(robo.pagaras - disponible, plantilla) : null;
+      if (!venta) return [];
+      // Volver a cero hay que hacerlo igual: solo cuenta lo que cuestan las ventas de más.
+      const gana = meta - robo.pagaras - Math.max(0, venta.coste - (cero?.coste ?? 0));
+      return gana < robo.pagaras * GANANCIA_MINIMA ? [] : [{
+        robo: {
+          id: j.id, nombre: j.nombre, equipo: nombreEquipo(j.equipoId), club: j.club, posicion: j.posicion,
+          precio: robo.pagaras, abre, meta, dias,
+          avisos: [
+            ...(abre ? [] : ["Ya se puede robar: otro puede adelantarse mientras vendes"]),
+            ...avisoDueno(j.equipoId),
+            ...motivosRendimiento(contexto).malos.map((m) => `Ojo: ${m.charAt(0).toLowerCase()}${m.slice(1)}`),
+          ],
+        },
+        venta, gana,
+      }];
+    });
+    planes.push(...posibles.sort((a, b) => b.gana - a.gana).slice(0, MAX_PLANES));
+  }
+
+  /** Contando con que quizá no juegue. */
+  const esperados = (c: Contexto) => (c.puntos ?? 0) * (c.titular ?? 1);
+  const puntosMios = mios.map((j) => ({ posicion: j.posicion, puntos: esperados(ctx(j)) }));
   const fichar = candidatos
     .flatMap(({ j, precio, via, p14 }): (Consejo & { orden: number })[] => {
       const contexto = ctx(j);
       const { puntos, media, ultimos5, jugados5 } = contexto;
       if (puntos === null || media === null || ultimos5 === null || (jugados5 ?? 0) < 3) return [];
-      if (NO_JUEGA.includes(contexto.estado ?? "") || ultimos5 < media - BAJON) return [];
+      if (NO_JUEGA.includes(contexto.estado ?? "") || ultimos5 < media - BAJON || (contexto.titular ?? 1) < Math.max(TITULAR_DUDOSO, estilo.titular)) return [];
+      if (elegido === "prudente" && contexto.dificultad === "difícil") return [];
       const rivales = puntosMios.filter((m) => m.posicion === j.posicion);
-      const mejora = rivales.filter((m) => puntos > m.puntos).length;
-      // Solo interesa si mejoraría al menos a la mitad de los tuyos en su puesto.
-      if (rivales.length > 0 && mejora < rivales.length / 2) return [];
+      const mejora = rivales.filter((m) => esperados(contexto) > m.puntos).length;
+      // Solo interesa si mejoraría al menos a la mitad de los tuyos en su puesto; portero solo juega uno.
+      if (rivales.length > 0 && mejora < (j.posicion === "Portero" ? rivales.length : rivales.length / 2)) return [];
       const { buenos, malos } = motivosRendimiento(contexto);
       return [
         {
@@ -345,14 +568,28 @@ export function analizar(
           ],
           datos: [["Coste", precio], ["Proyección 14 d", p14]],
           contexto,
-          orden: -puntos,
+          orden: -puntos * (contexto.titular ?? 0.7),
         },
       ];
     });
 
   const recortar = (lista: (Consejo & { orden: number })[]): Consejo[] =>
     lista.sort((a, b) => a.orden - b.orden || a.nombre.localeCompare(b.nombre)).slice(0, MAX_POR_LISTA);
+  // Los que se abren antes de la jornada y se quedarían sin blindaje: en negativo no hay otra defensa.
+  const hasta = proximaJornada ?? vuelven;
+  const balance = disponible === null || !deudaMaxima ? null : comparar({
+    datos, compras, hayTiempo,
+    hueco: disponible + deudaMaxima,
+    sinProteger: enPeligro(datos, miEquipo, proy, ahora).filter((e) => e.desde < hasta && !idsBlindar.has(e.robo.jugador.id)),
+  });
   return {
+    planes,
+    balance,
+    limite: enNegativo && proximaJornada ? { jornada: proximaJornada, ultimaOferta } : null,
+    blindar,
+    desbloqueos,
+    sinBlindaje: conPeligro.slice(cupo).map((e) => e.robo.jugador.nombre),
+    blindajesLibres: libres,
     clausulas: recortar(clausulas),
     vender: recortar(vender),
     pujar: recortar(pujar),

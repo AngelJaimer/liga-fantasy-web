@@ -386,7 +386,8 @@ export default function CuentaPage() {
         <Paso titulo="3. Avisos en el móvil" hecho={cuenta.avisos && `Activados para ${cuenta.avisos}`}>
           <p className="text-sm text-neutral-300">
             Un mensaje de Telegram unos 5 minutos antes de que se abra la cláusula de un rival, solo si te llega el saldo y
-            se espera ganar dinero en 7 días.
+            se espera ganar dinero en 7 días. También antes de que te puedan quitar a un jugador que a un rival le
+            convenga pagar, para que lo blindes.
           </p>
           {cuenta.ultimoFalloAviso && <Aviso>El último aviso no llegó: {cuenta.ultimoFalloAviso}</Aviso>}
           {cuenta.avisos ? (
