@@ -1,4 +1,5 @@
-import { NO_JUEGA, abreEn, evaluarRobo, ventanaCerradaHasta, type Proyecciones, type Robo } from "../../lib/robos.ts";
+import { blindajesLibres, enPeligro, robableEn, type EnPeligro } from "../../lib/blindajes.ts";
+import { NO_JUEGA, abreEn, evaluarRobo, type Proyecciones, type Robo } from "../../lib/robos.ts";
 import type { DatosLiga, JugadorLiga } from "./laliga.ts";
 
 const MINUTO = 60_000;
@@ -11,19 +12,12 @@ export type Telegram = { token: string; chat: number; nombre: string };
 export type TelegramGuardado = Omit<Telegram, "token"> & { token?: string };
 type Apertura = { jugador: JugadorLiga; abre: number };
 
-/** Cuándo se podrá pagar; 0 si ya se puede. En las 24 h antes de una jornada no se puede. */
-function abreDeVerdad(j: JugadorLiga, datos: DatosLiga, ahora: number): number {
-  const abre = abreEn(j, ahora);
-  return ventanaCerradaHasta(datos.semana, abre || ahora) ?? abre;
-}
-
-/** Cláusulas de rivales que se abrirán después de `desde`, la primera delante. */
+/** Cláusulas, también las tuyas, que se abrirán después de `desde`, la primera delante. */
 export function aperturas(datos: DatosLiga, desde: number, ahora: number): Apertura[] {
-  const yo = datos.miEquipo?.id;
-  if (!yo) return [];
+  if (!datos.miEquipo) return [];
   return datos.jugadores
-    .filter((j) => j.equipoId !== yo && j.clausula)
-    .map((jugador) => ({ jugador, abre: abreDeVerdad(jugador, datos, ahora) }))
+    .filter((j) => j.clausula)
+    .map((jugador) => ({ jugador, abre: robableEn(jugador, datos.semana, ahora) }))
     .filter((a) => a.abre > Math.max(desde, ahora))
     .sort((a, b) => a.abre - b.abre);
 }
@@ -34,6 +28,7 @@ export type RoboListo = Robo & { abre: number; ganancia: number };
 export function robosListos(lista: Apertura[], datos: DatosLiga, p: Proyecciones | null): RoboListo[] {
   const disponible = datos.miEquipo?.disponible ?? null;
   return lista
+    .filter(({ jugador: j }) => j.equipoId !== datos.miEquipo?.id)
     .filter(({ jugador: j }) => !NO_JUEGA.includes(j.estado ?? ""))
     .filter(({ jugador: j }) => disponible === null || j.clausula! <= disponible)
     .flatMap(({ jugador, abre }) => {
@@ -42,6 +37,12 @@ export function robosListos(lista: Apertura[], datos: DatosLiga, p: Proyecciones
       return robo && ganancia > 0 ? [{ ...robo, abre, ganancia }] : [];
     })
     .sort((a, b) => b.ganancia - a.ganancia);
+}
+
+/** De esas aperturas, las tuyas que a un rival le conviene pagar; la que más se perdería, delante. */
+export function defensasListas(lista: Apertura[], datos: DatosLiga, p: Proyecciones | null, ahora: number): EnPeligro[] {
+  const ids = new Set(lista.map((a) => a.jugador.id));
+  return datos.miEquipo ? enPeligro(datos, datos.miEquipo.id, p, ahora).filter((e) => ids.has(e.robo.jugador.id)) : [];
 }
 
 const millones = (n: number) => `${(n / 1e6).toFixed(1).replace(".", ",")} M€`;
@@ -53,6 +54,7 @@ export function mensajeRobos(robos: RoboListo[], datos: DatosLiga, ahora: number
     (r) =>
       `${r.jugador.nombre} (${equipo(r.jugador.equipoId)}), en ${Math.max(1, Math.round((r.abre - ahora) / MINUTO))} min\n` +
       `Cláusula ${millones(r.clausula)} · valor ${millones(r.jugador.valor)} · en 7 días ${millones(r.proyeccion![7])} (+${millones(r.ganancia)})` +
+      (blindajesLibres(datos, r.jugador.equipoId) === 0 ? "\nA su mánager no le quedan blindajes" : "") +
       (r.jugador.estado === "doubtful" ? "\nOjo: es duda" : "")
   );
   const resto = robos.length - lineas.length;
@@ -63,6 +65,35 @@ export function mensajeRobos(robos: RoboListo[], datos: DatosLiga, ahora: number
     disponible === null
       ? "No se pudo leer tu saldo: comprueba si te llega."
       : `Tienes ${millones(disponible)} disponibles.`,
+  ].join("\n\n");
+}
+
+export function mensajeDefensas(lista: EnPeligro[], datos: DatosLiga, ahora: number): string {
+  const nombre = (id: string) => datos.equipos.find((e) => e.id === id)?.nombre ?? "un rival";
+  const quedan = blindajesLibres(datos, datos.miEquipo!.id);
+  const enNegativo = (datos.miEquipo!.saldo ?? 0) < 0;
+  const lineas = lista.slice(0, MAX_ROBOS).map(({ robo, desde, pagadores }) => {
+    const quien = pagadores && [...pagadores.seguro.map(nombre), ...pagadores.quiza.map((id) => `${nombre(id)} (quizá)`)];
+    // Durante sus 14 días no deja blindarlo; con las cláusulas cerradas, sí.
+    const bloqueado = abreEn(robo.jugador, ahora) > 0;
+    return (
+      `${robo.jugador.nombre}, en ${Math.max(1, Math.round((desde - ahora) / MINUTO))} min` +
+      (quedan === 0 ? "" : bloqueado ? ": blíndalo en cuanto se abra" : ": blíndalo ya") +
+      `\nCláusula ${millones(robo.clausula)} · en 14 días ${millones(robo.proyeccion![14])}` +
+      (quien?.length ? `\nPueden pagarlo: ${quien.join(", ")}` : "")
+    );
+  });
+  const resto = lista.length - lineas.length;
+  return [
+    lista.length === 1 ? "🛡️ Te pueden quitar a un jugador" : `🛡️ Te pueden quitar a ${lista.length} jugadores`,
+    ...lineas,
+    ...(resto > 0 ? [`Y ${resto} más en la web.`] : []),
+    (quedan === null
+      ? "Comprueba si te quedan blindajes."
+      : quedan === 0
+        ? "No te quedan blindajes esta jornada."
+        : `Te ${quedan === 1 ? "queda 1 blindaje" : `quedan ${quedan} blindajes`} esta jornada.`) +
+      (enNegativo ? " En negativo no puedes subir la cláusula." : ""),
   ].join("\n\n");
 }
 

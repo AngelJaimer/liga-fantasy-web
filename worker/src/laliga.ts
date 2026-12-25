@@ -8,7 +8,7 @@
  * Aquí solo hay GET: este Worker no puede pujar, vender ni pagar cláusulas.
  */
 
-import type { Movimiento, Saldos } from "./saldos.ts";
+import type { Blindajes, Movimiento, Saldos } from "./saldos.ts";
 
 const POLITICA = "B2C_1A_5ULAIP_PARAMETRIZED_SIGNIN";
 const CLIENT_ID = "af88bcff-1157-40a0-b579-030728aacf0b";
@@ -254,6 +254,8 @@ export type DatosLiga = {
   miEquipo: MiEquipo | null;
   /** null si no se pudo leer el tablón o falta el id de los mánagers. */
   saldos: Saldos | null;
+  /** Falta en los datos guardados antes de contarlos. */
+  blindajes?: Blindajes | null;
 };
 
 export type MiEquipo = {

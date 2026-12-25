@@ -31,7 +31,10 @@ const HORA_MS = 3_600_000;
 /** Las cláusulas se cierran este tiempo antes de cada jornada. */
 const CIERRE_MS = DIA_MS;
 const BLOQUEO_MS = 14 * DIA_MS;
-const BLINDAJE_MS = DIA_MS;
+/** Lo que dura un blindaje: el doble en las ligas premium. */
+const BLINDAJE_MS = { normal: DIA_MS, premium: 2 * DIA_MS };
+/** El cupo de blindajes vuelve al cerrarse la jornada; los premios llegan algo después. */
+const CIERRE_A_PREMIOS_MS = 1.5 * 3_600_000;
 /** Para pujar se puede deber hasta esta parte de lo que vale la plantilla. */
 export const DEUDA_MAXIMA = 0.2;
 /** Holgura por lo que cambia el valor entre la puja y el fichaje. */
@@ -412,6 +415,21 @@ export function detectarSubidas(antes: Plantilla[], ahora: Plantilla[], en: numb
 }
 
 /** Quita las que se apuntaron por error cuando se creía que la cláusula no seguía al valor: todas a la hora en que cambia. */
+export type Blindajes = { horas: number; /** Los puestos por cada equipo desde que se cerró la última jornada. */ usados: Record<string, number> };
+
+/** null si el historial no llega a la última jornada cerrada. */
+export function blindajesDe(p: { movimientos: Movimiento[]; completo: boolean; usuarios: Record<string, string>; esPremium?: boolean }): Blindajes | null {
+  const premios = Math.max(...p.movimientos.filter((m) => m.tipo === PUNTOS).map((m) => m.en));
+  if (premios === -Infinity && !p.completo) return null;
+  const usados: Record<string, number> = {};
+  for (const m of p.movimientos) {
+    const equipo = m.tipo === BLINDAJE && m.en > premios - CIERRE_A_PREMIOS_MS && m.usuario1 ? p.usuarios[m.usuario1] : undefined;
+    if (equipo) usados[equipo] = (usados[equipo] ?? 0) + 1;
+  }
+  const premium = premiumDesde(p.movimientos, p.esPremium ?? false) !== null;
+  return { horas: BLINDAJE_MS[premium ? "premium" : "normal"] / 3_600_000, usados };
+}
+
 export const soloPagadas = (subidas: Subida[]) =>
   subidas.filter((s) => enMadrid.format(s.en) === enMadrid.format(s.en - CAMBIO_DE_VALOR_MS));
 
@@ -559,7 +577,7 @@ export function analizar(p: Entrada): { saldos: Saldos; evidencias: Evidencia[];
   };
   const clausulasCerradas = (en: number) => jornadas.some((j) => en >= j.inicio - CIERRE_MS && en < j.inicio);
   const fichados = new Map<string, Fichado>();
-  /** Último blindaje de cada jugador: en esas 24 horas solo caben ofertas. */
+  /** Cuándo acaba el último blindaje de cada jugador: hasta entonces solo caben ofertas. */
   const blindados = new Map<string, number>();
   const equipoDe = (usuario: string | null) => (usuario ? (p.usuarios[usuario] ?? null) : null);
   type Concepto = "premios" | "otrosPremios" | "ventas" | "compras" | "vendidoAManagers" | "compradoAManagers";
@@ -617,7 +635,7 @@ export function analizar(p: Entrada): { saldos: Saldos; evidencias: Evidencia[];
   const pagos = { alAbrir: 0, total: 0 };
   /** Última vez, antes de `en`, en que se pudo empezar a pagar su cláusula. */
   const abierta = (f: Fichado, en: number) => {
-    const blindaje = (blindados.get(f.jugador) ?? -Infinity) + BLINDAJE_MS;
+    const blindaje = blindados.get(f.jugador) ?? -Infinity;
     const libre = f.en + BLOQUEO_MS;
     return Math.max(libre, blindaje <= en ? blindaje : -Infinity, ...jornadas.flatMap((j) => (j.inicio <= en ? [j.inicio] : [])));
   };
@@ -653,7 +671,7 @@ export function analizar(p: Entrada): { saldos: Saldos; evidencias: Evidencia[];
       const c = uno ? cuentas.get(uno) : undefined;
       if (c) c.desde = m.en;
     } else if (m.tipo === BLINDAJE) {
-      if (m.jugador) blindados.set(m.jugador, m.en);
+      if (m.jugador) blindados.set(m.jugador, m.en + BLINDAJE_MS[premium !== null && m.en >= premium ? "premium" : "normal"]);
     } else if (m.tipo === CESION) {
       sumar(uno, m.importe, "ventas");
       sumar(dos, -m.importe, "compras");
@@ -683,7 +701,7 @@ export function analizar(p: Entrada): { saldos: Saldos; evidencias: Evidencia[];
       const previo = m.jugador ? fichados.get(m.jugador) : undefined;
       const conocido = previo?.equipo === dos ? previo : undefined;
       const protegido = !!conocido &&
-        (m.en - conocido.en < BLOQUEO_MS || clausulasCerradas(m.en) || m.en - (blindados.get(m.jugador!) ?? -Infinity) < BLINDAJE_MS);
+        (m.en - conocido.en < BLOQUEO_MS || clausulasCerradas(m.en) || m.en < (blindados.get(m.jugador!) ?? -Infinity));
       const sinSubir = conocido && [0, 1].map((i) => Math.max(conocido.base, m.valor?.[i] ?? 0));
       const igual = !!sinSubir && !protegido && sinSubir.includes(m.importe);
       const vista = m.clausulaVista !== undefined;

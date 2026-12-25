@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { analizar, contextoDe, type Partidos } from "../lib/inteligencia.ts";
+import { planBlindaje } from "../lib/blindajes.ts";
 import type { Proyecciones } from "../lib/robos.ts";
 import type { DatosLiga, EnMercado, JugadorLiga } from "../worker/src/laliga.ts";
 
@@ -38,6 +39,7 @@ const partidos: Partidos = {
 };
 const datos = (jugadores: JugadorLiga[], mercado: EnMercado[] | null = []): DatosLiga => ({
   liga: "", actualizadoEn: "", semana: null, equipos: [], jugadores, mercado, miEquipo: null, saldos: null,
+  blindajes: { horas: 48, usados: { Y: 2 } }, // sin ninguno para el equipo propio
 });
 const ver = (d: DatosLiga, disponible: number | null = 50e6) => analizar(d, "Y", disponible, proy, partidos, AHORA);
 const ids = (l: { id: string }[]) => l.map((c) => c.id);
@@ -53,6 +55,37 @@ test("cláusulas: avisa de las que suben y se abren pronto, no de las que bajan 
   assert.deepEqual(ids(r.clausulas), ["caro", "sube"]);
   // Percentil 75 = 17,5 M; subir 7,5 M cuesta la mitad.
   assert.match(r.clausulas[0].accion, /17,5 M€.*3,8 M€/);
+});
+
+test("blindar: primero quien más se perdería, y los demás suben la cláusula", () => {
+  const con = (usados: Record<string, number>, jugadores = [
+    jugador("sube", "Y", { clausula: 11.2e6 }),
+    jugador("sube2", "Y", { clausula: 11e6, bloqueadaHasta: enDias(0.5) }),
+    jugador("sube3", "Y", { clausula: 10e6, bloqueadaHasta: enDias(3) }),
+    jugador("baja", "Y"),
+  ]) => ver({ ...datos(jugadores), semana: { numero: 18, enJuego: false, empieza: enDias(8), cierra: enDias(11) }, blindajes: { horas: 48, usados } });
+  const r = con({});
+  // Uno se guarda para el que se abre en 3 días, que vale más la pena: aún no toca avisar de él.
+  assert.deepEqual([ids(r.blindar), ids(r.clausulas), r.sinBlindaje, r.blindajesLibres], [["sube2"], ["sube"], ["sube"], 2]);
+  assert.match(r.blindar[0].accion, /en cuanto se abra/);
+  assert.match(r.clausulas[0].motivos.join(), /hacen más falta para sube3 y sube2/);
+  assert.deepEqual(r.desbloqueos.map((d) => [d.id, d.plan]), [["sube2", "blindar"], ["sube3", "blindar"]]);
+  assert.deepEqual([ids(con({ Y: 1 }).blindar), ids(con({ Y: 2 }).blindar)], [[], []]);
+  assert.match(con({}, [jugador("sube", "Y")]).blindar[0].accion, /^Blíndalo ya$/);
+});
+
+test("blindar: el plan busca acabar con las cláusulas cerradas", () => {
+  const H = 3_600_000, inicio = AHORA + 100 * H; // cierran en 76 h
+  const semana = { numero: 18, enJuego: false, empieza: new Date(inicio).toISOString(), cierra: null };
+  const plan = (abreEnHoras: number | null, horas = 48) => {
+    const p = planBlindaje(jugador("a", "Y", { bloqueadaHasta: abreEnHoras === null ? null : enDias(abreEnHoras / 24) }), semana, inicio, horas, AHORA);
+    return { ...p, cuando: p.cuando && (p.cuando - AHORA) / H, protegidoHasta: (p.protegidoHasta - AHORA) / H, esperar: p.esperar && (p.esperar - AHORA) / H };
+  };
+  assert.deepEqual(plan(null), { cuando: 0, antes: false, protegidoHasta: 48, hastaJornada: false, esperar: 28 });
+  assert.deepEqual(plan(30), { cuando: 30, antes: false, protegidoHasta: 100, hastaJornada: true, esperar: null });
+  assert.equal(plan(30, 24).hastaJornada, false); // en una liga normal no llega
+  // Se desbloquea con las cláusulas ya cerradas: nadie puede robarlo hasta la jornada.
+  assert.deepEqual(plan(80), { cuando: 100, antes: true, protegidoHasta: 148, hastaJornada: false, esperar: null });
 });
 
 test("cláusulas: la que baja con el valor se fija subiéndola lo mínimo", () => {

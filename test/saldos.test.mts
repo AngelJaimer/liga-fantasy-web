@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { estimarProbables, type Evidencia, type Nivel, type Oculta } from "../worker/src/estimacion.ts";
-import { analizar, detectarSubidas, estimarSaldos, plantillasIniciales, ponerClausulas, ponerPlantillas, ponerValores, soloPagadas, type Movimiento } from "../worker/src/saldos.ts";
+import { analizar, blindajesDe, detectarSubidas, estimarSaldos, plantillasIniciales, ponerClausulas, ponerPlantillas, ponerValores, soloPagadas, type Movimiento } from "../worker/src/saldos.ts";
 
 const T0 = Date.parse("2026-08-01T00:00:00Z");
 const DIA = 86_400_000;
@@ -359,4 +359,22 @@ test("la plantilla inicial empieza con una cláusula de 5/3 de su valor", () => 
   assert.deepEqual(iniciales.map((i) => [i.jugador, i.clausula]), [["z", undefined], ["a", 10_782_045], ["barato", M]].slice(1));
   const r = estimar([mov(1, 20, "ub", 12_782_045, "a", "ua")], { iniciales });
   assert.deepEqual([...r.equipos[0].desglose.subidas, r.clausulas.pagadas], [M, M, 1]);
+});
+
+test("blindajes: duran el doble en premium y el cupo vuelve al cerrarse la jornada", () => {
+  const movimientos = [mov(4, 5, "ua", 0, "p"), mov(6, 10, "ua", 5 * M), mov(4, 9.96, "ub", 0, "q"), mov(4, 11, "ua", 0, "p"), mov(4, 13, "ua", 0, "p")];
+  const usuarios = { ua: "A", ub: "B" };
+  assert.deepEqual(blindajesDe({ movimientos, completo: true, usuarios }), { horas: 24, usados: { A: 2, B: 1 } });
+  assert.equal(blindajesDe({ movimientos, completo: true, usuarios, esPremium: true })!.horas, 48);
+  assert.equal(blindajesDe({ movimientos: [], completo: false, usuarios }), null);
+});
+
+test("mientras dura el blindaje, un traspaso solo puede ser una oferta", () => {
+  // Bloqueo hasta el día 15; blindado el 20 y vendido 30 horas después.
+  const compras = [mov(31, 1, "ua", 20 * M, "p"), mov(4, 20, "ua", 0, "p"), mov(1, 21.25, "ub", 30 * M, "p", "ua")];
+  const pagadas = (esPremium: boolean) => {
+    const r = estimar(compras, { esPremium });
+    return r.equipos.find((e) => e.equipoId === "A")!.desglose.subidas[1] / M;
+  };
+  assert.deepEqual([pagadas(false), pagadas(true)], [5, 0]);
 });

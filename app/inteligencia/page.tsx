@@ -8,8 +8,8 @@ import MiDinero from "@/components/MiDinero";
 import PerfilesRivales from "@/components/PerfilesRivales";
 import { Aviso, Explicacion, Importe, Jugador, REJILLA, Segmentos, TARJETA, Titulo } from "@/components/Ui";
 import { useLiga } from "@/lib/LigaProvider";
-import { pct } from "@/lib/formato";
-import { analizar, type Consejo, type Contexto, type Partidos } from "@/lib/inteligencia";
+import { fechaHora, pct } from "@/lib/formato";
+import { analizar, type Consejo, type Contexto, type Desbloqueo, type Partidos } from "@/lib/inteligencia";
 import { cargarPartidos } from "@/lib/ligaViva";
 import { margenDeuda } from "@/lib/pagadores";
 import { textoRestante, ventanaCerradaHasta } from "@/lib/robos";
@@ -66,12 +66,48 @@ function TarjetaConsejo({ c, ahora }: { c: Consejo; ahora: number }) {
   );
 }
 
+const PLAN = { blindar: "Blíndalo", subir: "Sin blindaje para él", nada: "Sin peligro claro" };
+
+function Desbloqueos({ lista }: { lista: Desbloqueo[] }) {
+  return (
+    <section className="space-y-3 pt-2">
+      <div>
+        <h2 className="font-cifra text-2xl font-semibold">Próximos desbloqueos</h2>
+        <p className="max-w-prose text-sm text-neutral-400">
+          Los tuyos que te podrán quitar en los próximos 7 días, y desde cuándo.
+        </p>
+      </div>
+      <ul className={`${TARJETA} divide-y divide-neutral-800 py-1`}>
+        {lista.map((d) => (
+          <li key={d.id} className="flex items-baseline justify-between gap-3 py-2">
+            <div className="min-w-0">
+              <p className="truncate font-medium">{d.nombre}</p>
+              <p className="text-sm text-neutral-400">{fechaHora(d.robable)}</p>
+            </div>
+            <div className="shrink-0 text-right">
+              <p><Importe n={d.clausula} /></p>
+              <p className={`text-sm ${d.plan === "subir" ? "text-amber-300" : d.plan === "blindar" ? "text-emerald-400" : "text-neutral-400"}`}>
+                {PLAN[d.plan]}
+              </p>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 const PESTANAS = [["hacer", "Qué hacer"], ["rivales", "Rivales"]] as const;
 const IDS = PESTANAS.map(([id]) => id);
 
-type Lista = "clausulas" | "vender" | "pujar" | "robar" | "fichar" | "bajas";
+type Lista = "blindar" | "clausulas" | "vender" | "pujar" | "robar" | "fichar" | "bajas";
 /** Por urgencia: primero lo que puedes perder. */
 const SECCIONES: { id: Lista; corto: string; titulo: string; explicacion: string; vacio: string }[] = [
+  {
+    id: "blindar", corto: "Blindar", titulo: "Blinda a estos",
+    explicacion: "Los que más perderías si te los quitan. Blindar es gratis y vale también en negativo, pero no se puede hasta que acaban sus 14 días de bloqueo.",
+    vacio: "Nadie a quien blindar en las próximas 24 horas.",
+  },
   {
     id: "clausulas", corto: "Subir cláusula", titulo: "Sube estas cláusulas",
     explicacion: "Tuyos con la cláusula abierta, o que se abre en las próximas 24 horas, que a un rival le saldría rentable y podría pagar. También los que van a bajar de valor y conviene fijar por 1 €.",
@@ -123,10 +159,13 @@ export default function InteligenciaPage() {
     [datos, miEquipo, disponible, proy, partidos, ahora, deudaMaxima]
   );
   const cerrada = datos ? ventanaCerradaHasta(datos.semana, ahora) : null;
+  const enNegativo = datos?.miEquipo?.id === miEquipo && (datos?.miEquipo?.saldo ?? 0) < 0;
   const avisos = [
     // Con el valor del equipo ya lo dice el recuadro del dinero.
     disponible !== null && disponible < 0 && !deudaMaxima &&
       "Tienes el saldo en negativo: si sigue así al empezar la jornada, no puntúas.",
+    enNegativo && !!ideas?.sinBlindaje.length &&
+      `En negativo no puedes subir cláusulas, y los blindajes que te quedan (${ideas.blindajesLibres ?? "2 como mucho"}) no llegan para ${ideas.sinBlindaje.join(", ")}. Vende antes de que se abran si quieres protegerlos.`,
     cerrada && `No se pueden pagar cláusulas hasta que empiece la jornada: faltan ${textoRestante(cerrada - ahora)}.`,
     datos && miEquipo && disponible === null &&
       "No se conoce el saldo de este equipo: las recomendaciones no tienen en cuenta si te llega.",
@@ -167,7 +206,7 @@ export default function InteligenciaPage() {
       {pestana === "hacer" && avisos.map((t) => <Aviso key={t}>{t}</Aviso>)}
       {pestana === "hacer" && ideas && (
         <>
-          <nav aria-label="Resumen" className="grid grid-cols-3 gap-2 sm:grid-cols-6">
+          <nav aria-label="Resumen" className="grid grid-cols-4 gap-2 sm:grid-cols-7">
             {SECCIONES.map((x) => {
               const n = ideas[x.id].length;
               return (
@@ -197,6 +236,7 @@ export default function InteligenciaPage() {
               </ul>
             </section>
           ))}
+          {ideas.desbloqueos.length > 0 && <Desbloqueos lista={ideas.desbloqueos} />}
           {sinIdeas.length > 0 && (
             <section className="pt-2 text-sm text-neutral-400">
               <h2 className="font-medium text-neutral-200">Sin nada que hacer</h2>
@@ -211,6 +251,12 @@ export default function InteligenciaPage() {
             <p>
               Son estimaciones propias según valor, rendimiento, próximo rival y saldo. No conocen las alineaciones ni
               las noticias de última hora.
+            </p>
+            <p>
+              Tienes 2 blindajes por jornada, que vuelven al cerrarse, de madrugada
+              {ideas.blindajesLibres !== null && `: te quedan ${ideas.blindajesLibres}`}
+              {datos?.blindajes && `. En esta liga duran ${datos.blindajes.horas} horas`}. Las cláusulas no se pueden pagar
+              desde 24 horas antes de cada jornada.
             </p>
           </Explicacion>
         </>
