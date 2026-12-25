@@ -55,6 +55,18 @@ test("cláusulas: avisa de las que suben y se abren pronto, no de las que bajan 
   assert.match(r.clausulas[0].accion, /17,5 M€.*3,8 M€/);
 });
 
+test("cláusulas: la que baja con el valor se fija subiéndola lo mínimo", () => {
+  const conRiesgo: Proyecciones = { ...proy, modelos: { ...proy.modelos, "7": { ...modelo, grupos: [{ ...modelo.grupos[0], cae: 0.9, peor: 0.7 }, { ...modelo.grupos[1], cae: 0.2, peor: 0.9 }] } } };
+  const con = (id: string, x = {}) =>
+    analizar(datos([jugador(id, "Y", { bloqueadaHasta: enDias(9), ...x })]), "Y", 0, conRiesgo, partidos, AHORA).clausulas.map((c) => c.accion);
+  assert.deepEqual(con("baja"), ["Sube la cláusula lo mínimo: te cuesta 1 €"]); // aunque siga bloqueado
+  assert.deepEqual(con("baja", { clausula: 10e6 + 2 }), []); // ya está fijada
+  assert.deepEqual(con("sube"), []);
+  const motivos = (saldo: number) => analizar({ ...datos([jugador("baja", "Y")]), miEquipo: { id: "Y", saldo, disponible: -5e6 } as DatosLiga["miEquipo"] }, "Y", -5e6, conRiesgo, partidos, AHORA).clausulas[0].motivos.join();
+  assert.match(motivos(-1), /en negativo no puedes subirla/);
+  assert.doesNotMatch(motivos(1e6), /en negativo/); // solo tiene pujas pendientes
+});
+
 test("cláusulas: si a ningún rival le llega el dinero, no hace falta subirla", () => {
   const d = datos([jugador("sube", "Y")]);
   const con = (min: number, max: number, completo = true) => ({

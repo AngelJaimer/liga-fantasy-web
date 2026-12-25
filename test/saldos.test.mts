@@ -150,6 +150,21 @@ test("el equipo propio sirve de control y no sale entre los rivales", () => {
   assert.deepEqual(r.equipos.map((e) => e.equipoId), ["B"]);
 });
 
+test("fijar la cláusula con la subida mínima cuesta 1 €, no lo que la separa de su base", () => {
+  // Vale 40 M al desbloquearse, se fija con 1 € y luego baja a 25.
+  const v = serie({ p: tramos([12, 30_000], [6, 40_000.123], [30, 25_000]) });
+  const [compra] = ponerValores([mov(31, 1.5, "ua", 30 * M, "p")], v);
+  const con = (clausula: number, x = {}) =>
+    estimar([compra], { jugadores: [{ id: "p", equipoId: "A", clausula, valor: 25 * M }], ...x }).equipos[0].desglose.subidas;
+  assert.deepEqual(con(40_000_125), [1, 1]);
+  assert.deepEqual(con(30_000_002), [1, 1]);
+  // Fuera de esos días no se sabe, salvo que se le vigile desde que se fichó.
+  const subidas = [{ equipoId: "A", jugadorId: "p", en: T0 + 5 * DIA, coste: 1 }];
+  assert.ok(con(48_765_432, { subidas })[1] > 4 * M);
+  assert.deepEqual(con(48_765_432, { subidas, vigilada: T0 + DIA }), [1, 1]);
+  assert.ok(con(48_765_432, { subidas, vigilada: T0 + 3 * DIA })[1] > 4 * M);
+});
+
 test("los hábitos cuentan solo a los que ya no están bloqueados", () => {
   const v = serie(Object.fromEntries(["a", "b", "c", "d"].map((id) => [id, tramos([40, 10_000])])));
   const movs = ponerValores([mov(31, 1.5, "ua", 11 * M, "a"), mov(31, 1.5, "ua", 11 * M, "b"), mov(31, 1.5, "ub", 10 * M, "c"), mov(31, 30.5, "ub", 10 * M, "d")], v);
@@ -190,6 +205,24 @@ test("detectar subidas: mismo dueño y cláusula mayor", () => {
 test("de las subidas guardadas se quitan las de la hora en que cambia el valor", () => {
   const en = (h: string) => ({ equipoId: "A", jugadorId: "a", en: Date.parse(`2026-12-24T${h}:00Z`), coste: 1 });
   assert.deepEqual(soloPagadas([en("23:31"), en("01:01"), en("12:00")]), [en("01:01"), en("12:00")]);
+});
+
+test("quien sube una cláusula no estaba en negativo, contando lo que ya había subido", () => {
+  // 100 - 30 - 60 = 10 M, y subir a p de 30 a 60 costó 15: le faltan al menos 5 M por explicar.
+  const compras = [mov(31, 1, "ua", 30 * M, "p"), mov(31, 1.1, "ua", 60 * M, "q")];
+  const subida = (en: number, coste: number, desde = en - 0.02) => ({ equipoId: "A", jugadorId: "q", en: T0 + en * DIA, coste: coste * M, desde: T0 + desde * DIA });
+  const min = (subidas: ReturnType<typeof subida>[], mas: Movimiento[] = [], vigilada: number | undefined = T0 + 18 * DIA) => {
+    const q = 60 * M + 2 * subidas.reduce((n, s) => n + s.coste, 0);
+    return de(estimar([...compras, ...mas], { subidas, vigilada, jugadores: [{ id: "p", equipoId: "A", clausula: 60 * M, valor: 25 * M }, { id: "q", equipoId: "A", clausula: q, valor: 55 * M }] }), "A")[0];
+  };
+  assert.equal(min([]), -5);
+  assert.equal(min([subida(20, 2)]), 0); // tras pagarla no debía nada, y no ha movido más dinero
+  assert.equal(min([subida(20, 2), subida(25, 3)]), 0);
+  assert.equal(min([subida(20, 2)], [mov(31, 25, "ua", 7 * M, "r")]), -7); // y luego se endeudó pujando
+  // Si movió dinero entre las dos lecturas, no se sabe cuánto tenía al subirla.
+  assert.equal(min([subida(20, 2)], [mov(31, 19.99, "ua", 7 * M, "r")]), -14);
+  // Sin vigilar aún, las de los que ya tenía pudieron ser posteriores.
+  assert.equal(min([subida(20, 2)], [], Infinity), -7);
 });
 
 test("no puntuar por saldo negativo pone un tope, sin contar dos veces lo subido antes", () => {
@@ -270,6 +303,16 @@ test("puntuar y quedarse sin puntuar limitan la estimación", () => {
   assert.ok(probable({ saldo: 40 * M, dudas, minimos: [{ ...momento, minimo: 0 }] }).medio === 40 * M);
   // Estaba en negativo, así que sí la hubo.
   assert.ok(probable({ saldo: 40 * M, dudas, topes: [{ ...momento, despues: 0, diariasDespues: 0 }] }).alto <= 0);
+});
+
+test("lo que se sabe que tiene hoy descarta historias, no las amontona en el mínimo", () => {
+  const ocultas: Oculta[] = Array.from({ length: 8 }, () => ({ equipoId: "B", valor: 20 * M, dias: 5 }));
+  const niveles: Nivel[] = Array.from({ length: 30 }, (_, i) => ({ equipoId: "C", valor: 20 * M, dias: 5, coste: (i % 6) * M }));
+  const x = { saldo: 12 * M, ocultas };
+  const libre = probable(x, null, { niveles });
+  const con = probable({ ...x, minimos: [{ saldo: 12 * M, minimo: 0, diarias: 0, dudas: 0, ocultas: 8 }] }, null, { niveles });
+  assert.ok(libre.bajo < 0 && con.bajo >= 0);
+  assert.ok(con.medio > M && con.alto > con.medio, JSON.stringify(con));
 });
 
 test("si nadie ofrece menos que la cláusula abierta, lo dudoso son subidas", () => {

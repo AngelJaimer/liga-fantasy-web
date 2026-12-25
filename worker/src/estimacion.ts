@@ -89,6 +89,8 @@ const DISTINTOS = 0.5;
 
 /** Cada rival enseña algo de la liga, pero ninguno es la liga: su prueba cuenta a medias. */
 const PISTA = 0.5;
+/** Sorteos por historia para que quepa en lo que se sabe que tiene hoy. */
+const INTENTOS = 20;
 
 /** Siempre los mismos sorteos: si no, el saldo cambiaría en cada repaso sin haber pasado nada. */
 function crearAzar(semilla: number) {
@@ -122,13 +124,24 @@ function contar(e: Evidencia, liga: Liga, cobro: number, parecidos: Map<Oculta, 
     const x = razon * d.indicio;
     dudas.push(dudas.at(-1)! + (azar() < x / (1 + x) ? d.coste : 0));
   }
-  const ocultas = [0];
-  for (const o of e.ocultas) {
-    // Se copia lo que se hizo con otro parecido que sí se ve.
-    const lista = parecidos.get(o)!;
-    const coste = azar() < escala ? lista[Math.floor(azar() * lista.length)] : 0;
-    ocultas.push(ocultas.at(-1)! + coste * Math.max(1, escala));
-  }
+  const sortear = () => {
+    const suma = [0];
+    for (const o of e.ocultas) {
+      // Se copia lo que se hizo con otro parecido que sí se ve.
+      const lista = parecidos.get(o)!;
+      const coste = azar() < escala ? lista[Math.floor(azar() * lista.length)] : 0;
+      suma.push(suma.at(-1)! + coste * Math.max(1, escala));
+    }
+    return suma;
+  };
+  let ocultas = sortear();
+  // Lo que se sabe que tiene hoy no se corrige: se busca una historia que acabe por encima.
+  const cabe = Math.min(
+    ...e.minimos
+      .filter((m) => m.dudas === e.dudas.length && m.ocultas === e.ocultas.length)
+      .map((m) => m.saldo + cobro * m.diarias - m.minimo - dudas.at(-1)!)
+  );
+  for (let i = 0; i < INTENTOS && ocultas.at(-1)! > cabe; i++) ocultas = sortear();
   const gastado = (m: Momento) => dudas[m.dudas] + ocultas[m.ocultas];
   const total = gastado({ diarias: 0, dudas: e.dudas.length, ocultas: e.ocultas.length });
   // Nadie sube cláusulas con un dinero que no tiene: si no llega, esa parte de lo que no se ve

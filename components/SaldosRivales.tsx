@@ -207,12 +207,12 @@ export default function SaldosRivales({ datos, miEquipo, ahora }: { datos: Datos
               tres cosas que no se ven: cuántas recompensas diarias cobra cada uno
               {saldos.premium == null ? "" : " (en una liga premium, hasta 400.000 € al día)"}, qué ventas antiguas entre mánagers fueron
               cláusulas subidas y cuánto se subió a quien luego se vendió a LaLiga. La estimación las sortea, y descarta
-              lo que contradice los hechos: no puntuar por estar en negativo, pagar una cláusula al contado o deber más
+              lo que contradice los hechos: no puntuar por estar en negativo, pagar o subir una cláusula, que en negativo no se puede, o deber más
               del 20 % del valor del equipo.
             </p>
             <p>
               La cláusula sube sola cuando el valor del jugador la supera, y eso no lo paga nadie: solo se cuenta lo
-              que pasa de ahí.
+              que pasa de ahí. También baja sola, salvo que se suba aunque sea 1 €.
             </p>
             <p>
               Probada con ligas inventadas sobre precios reales, el saldo cae dentro del margen algo más de 8 de cada 10

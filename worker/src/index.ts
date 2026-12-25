@@ -346,7 +346,7 @@ export class Liga extends DurableObject<Env> {
     const previos = kv.get<DatosLiga>("datos");
     const subidas = [
       ...subidasDe(kv),
-      ...detectarSubidas(previos?.jugadores ?? [], jugadores, ahora),
+      ...detectarSubidas(previos?.jugadores ?? [], jugadores, ahora, previos ? Date.parse(previos.actualizadoEn) : undefined),
     ];
     const usuarios = usuariosDe(clasificacion);
     if (previos) {
@@ -369,6 +369,7 @@ export class Liga extends DurableObject<Env> {
       esPremium: premium,
       // Las guardadas antes de saber con qué cláusula empiezan no sirven.
       iniciales: kv.get<Inicial[]>("iniciales")?.filter((i) => i.clausula),
+      vigilada: miEquipo ? partidas[miEquipo.id]?.en : undefined,
       ahora,
     };
     const datos: DatosLiga = {

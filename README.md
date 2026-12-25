@@ -54,6 +54,10 @@ cuenta atrás de las cláusulas bloqueadas y la clasificación. Tiene dos piezas
   rivales y rendimiento). La fórmula de puntos esperados y cómo se probó están
   en la cabecera del script.
 
+**Cuándo fijar una cláusula:** si es igual que el valor del jugador, baja con él. Liga Intelligence
+avisa de los tuyos que probablemente bajen en 7 días, porque subirla 1 € la deja donde está. En
+negativo no se puede.
+
 **Lo que cuesta un jugador aún bloqueado:** su cláusula nunca está por debajo de su valor, así
 que el margen se calcula con lo que se espera que cueste el día que se abra.
 
