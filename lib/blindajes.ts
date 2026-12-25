@@ -1,4 +1,5 @@
 import type { DatosLiga, JugadorLiga, Semana } from "../worker/src/laliga";
+import type { Rapidez } from "../worker/src/saldos";
 import { quienPuedePagar, type Pagadores } from "./pagadores.ts";
 import { abreEn, evaluarRobo, ventanaCerradaHasta, type Proyecciones, type Robo } from "./robos.ts";
 
@@ -80,3 +81,6 @@ export function planBlindaje(
     esperar: cierre !== null && fin < cierre ? cierre - horas * HORA_MS : null,
   };
 }
+
+/** Si suele robar nada más abrirse la cláusula. */
+export const esRapido = (r: Rapidez | undefined) => !!r && r.enHora >= 3 && r.enHora / r.robos >= 0.2;

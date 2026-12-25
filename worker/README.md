@@ -100,6 +100,19 @@ jugador no está lesionado ni sancionado y su proyección a 7 días supera la cl
 van con una alarma del Durable Object, no con el cron, y antes de avisar se releen los datos.
 El token se guarda junto a la sesión y se borra al desconectar.
 
+También avisa, con la misma antelación, de los jugadores propios que están a punto de abrirse
+si a un rival le saldría rentable pagarlos y quizá le llegue el dinero. Dice si quedan blindajes
+y si alguno de esos rivales suele robar en la primera hora.
+
+## Blindajes y ofertas
+
+- `blindajes`: cuánto duran en la liga (24 horas; 48 si es premium) y cuántos ha puesto cada
+  equipo desde que se cerró la última jornada. Son 2 por jornada. Medido con 121 blindajes.
+- `rapidez`: cuánto tarda cada equipo en robar desde que el jugador se puede quitar, contando el
+  bloqueo de 14 días, los blindajes y las 24 horas en que no se pueden pagar cláusulas.
+- `miEquipo.ofertas`: las recibidas por los jugadores propios que están a la venta. Las que haga
+  otro mánager por uno que no esté a la venta no se leen: habría que preguntar por cada jugador.
+
 ## Qué pasa cuando algo falla
 
 - **La sesión caduca:** `/admin` lo dice y hay que volver a entrar. Se renueva sola

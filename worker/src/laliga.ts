@@ -8,7 +8,7 @@
  * Aquí solo hay GET: este Worker no puede pujar, vender ni pagar cláusulas.
  */
 
-import type { Blindajes, Movimiento, Saldos } from "./saldos.ts";
+import type { Blindajes, Movimiento, Saldos, Rapidez } from "./saldos.ts";
 
 const POLITICA = "B2C_1A_5ULAIP_PARAMETRIZED_SIGNIN";
 const CLIENT_ID = "af88bcff-1157-40a0-b579-030728aacf0b";
@@ -186,6 +186,9 @@ export const RUTAS = {
   /** De más reciente a más antiguo, en páginas de tamaño variable. */
   actividad: (liga: string, pagina: number) =>
     `${COMPETICION}/leagues/${encodeURIComponent(liga)}/activity/${pagina}`,
+  /** Las recibidas por un jugador propio; el id es el de su ficha en el equipo. */
+  ofertas: (liga: string, ficha: string) =>
+    `${COMPETICION}/league/${encodeURIComponent(liga)}/playerTeam/${encodeURIComponent(ficha)}/offer`,
   jugadores: `${COMPETICION}/players`,
   semana: `${COMPETICION}/week/current`,
   recompensa: `${COMPETICION}/daily-reward`,
@@ -256,6 +259,8 @@ export type DatosLiga = {
   saldos: Saldos | null;
   /** Falta en los datos guardados antes de contarlos. */
   blindajes?: Blindajes | null;
+  /** Lo que tarda cada equipo en robar a quien se abre. */
+  rapidez?: Record<string, Rapidez> | null;
 };
 
 export type MiEquipo = {
@@ -263,7 +268,11 @@ export type MiEquipo = {
   saldo: number | null;
   /** Saldo menos lo comprometido en pujas; null si no se pudo leer. */
   disponible: number | null;
+  /** Por los que tiene puestos a la venta; null si no se pudieron leer. */
+  ofertas?: Oferta[] | null;
 };
+
+export type Oferta = { jugadorId: string; importe: number; /** Equipo que la hace; null si es LaLiga. */ de: string | null };
 
 export type FichaMaestra = {
   nombre: string;
@@ -370,6 +379,26 @@ function idUsuario(fila: Json): string | null {
 }
 
 /** Busca en la clasificación el equipo del usuario conectado. */
+/** Los propios en venta que tienen alguna oferta. */
+export function fichasConOferta(mercado: unknown, equipoId: string): { jugadorId: string; ficha: string }[] {
+  return lista(mercado, "mercado").flatMap((fila) => {
+    const jugadorId = texto(objeto(fila.playerMaster).id);
+    const ficha = texto(objeto(fila.playerTeam).playerTeamId);
+    return jugadorId && ficha && texto(objeto(fila.sellerTeam).id) === equipoId && (numero(fila.numberOfOffers) ?? 0) > 0
+      ? [{ jugadorId, ficha }]
+      : [];
+  });
+}
+
+export function normalizarOfertas(crudo: unknown, jugadorId: string): Oferta[] {
+  return lista(Array.isArray(crudo) ? crudo : objeto(crudo).data, "ofertas").flatMap((o) => {
+    const importe = numero(o.money);
+    const estado = texto(o.status);
+    if (!importe || (estado && estado !== "pending")) return [];
+    return [{ jugadorId, importe, de: o.isFromMarket === true ? null : texto(objeto(o.buyerTeam).id) }];
+  });
+}
+
 export function equipoPropio(clasificacion: unknown, yo: unknown): string | null {
   const usuario = objeto(yo);
   const mio = texto(usuario.id) ?? texto(usuario.userId);

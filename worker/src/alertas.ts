@@ -1,4 +1,4 @@
-import { blindajesLibres, enPeligro, robableEn, type EnPeligro } from "../../lib/blindajes.ts";
+import { blindajesLibres, enPeligro, esRapido, robableEn, type EnPeligro } from "../../lib/blindajes.ts";
 import { NO_JUEGA, abreEn, evaluarRobo, type Proyecciones, type Robo } from "../../lib/robos.ts";
 import type { DatosLiga, JugadorLiga } from "./laliga.ts";
 
@@ -76,11 +76,13 @@ export function mensajeDefensas(lista: EnPeligro[], datos: DatosLiga, ahora: num
     const quien = pagadores && [...pagadores.seguro.map(nombre), ...pagadores.quiza.map((id) => `${nombre(id)} (quizá)`)];
     // Durante sus 14 días no deja blindarlo; con las cláusulas cerradas, sí.
     const bloqueado = abreEn(robo.jugador, ahora) > 0;
+    const rapidos = pagadores ? [...pagadores.seguro, ...pagadores.quiza].filter((id) => esRapido(datos.rapidez?.[id])) : [];
     return (
       `${robo.jugador.nombre}, en ${Math.max(1, Math.round((desde - ahora) / MINUTO))} min` +
       (quedan === 0 ? "" : bloqueado ? ": blíndalo en cuanto se abra" : ": blíndalo ya") +
       `\nCláusula ${millones(robo.clausula)} · en 14 días ${millones(robo.proyeccion![14])}` +
-      (quien?.length ? `\nPueden pagarlo: ${quien.join(", ")}` : "")
+      (quien?.length ? `\nPueden pagarlo: ${quien.join(", ")}` : "") +
+      (rapidos.length ? `\nSuele robar en cuanto se abren: ${rapidos.map(nombre).join(", ")}` : "")
     );
   });
   const resto = lista.length - lineas.length;

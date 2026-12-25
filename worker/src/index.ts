@@ -5,13 +5,14 @@ import { ANTELACION, aperturas, buscarChat, chatDelCodigo, enlaceBot, enviar, de
 import { partir, type Amigo, type Registro } from "./registro.ts";
 import { calcularPremios, type Premios } from "./premios.ts";
 import { estimarProbables } from "./estimacion.ts";
-import { RECOMPENSAS, analizar, blindajesDe, detectarSubidas, estimarSaldos, operacionesDe, ponerClausulas, soloPagadas, ponerPlantillas, ponerValores, plantillasIniciales, type Inicial, type Jornada, type Movimiento, type Operaciones, type Partida, type Recompensa, type Saldos, type Subida, type ValoresDiarios } from "./saldos.ts";
+import { RECOMPENSAS, analizar, blindajesDe, rapidezDe, detectarSubidas, estimarSaldos, operacionesDe, ponerClausulas, soloPagadas, ponerPlantillas, ponerValores, plantillasIniciales, type Inicial, type Jornada, type Movimiento, type Operaciones, type Partida, type Recompensa, type Saldos, type Subida, type ValoresDiarios } from "./saldos.ts";
 import {
   ErrorLaLiga,
   RUTAS,
   canjearCodigo,
   crearLogin,
   equipoPropio,
+  fichasConOferta,
   extraerCodigo,
   jornadasCerradas,
   leer,
@@ -24,6 +25,7 @@ import {
   normalizarLigas,
   normalizarMaestro,
   normalizarMercado,
+  normalizarOfertas,
   normalizarPlantilla,
   normalizarSemana,
   renovar,
@@ -33,6 +35,7 @@ import {
   type Estado,
   type LigaElegida,
   type MiEquipo,
+  type Oferta,
   type FichaMaestra,
   type JugadorLiga,
   type LoginPendiente,
@@ -330,10 +333,13 @@ export class Liga extends DurableObject<Env> {
       const plantilla = await this.leerConSesion(RUTAS.plantilla(liga.id, equipo.id));
       jugadores.push(...normalizarPlantilla(plantilla, equipo.id, maestro));
     }
-    const mercado = await this.opcional("el mercado", async () =>
-      normalizarMercado(await this.leerConSesion(RUTAS.mercado(liga.id)), maestro)
-    );
+    let mercadoCrudo: unknown = [];
+    const mercado = await this.opcional("el mercado", async () => {
+      mercadoCrudo = await this.leerConSesion(RUTAS.mercado(liga.id));
+      return normalizarMercado(mercadoCrudo, maestro);
+    });
     const miEquipo = await this.leerMiEquipo(clasificacion);
+    if (miEquipo) miEquipo.ofertas = mercado && (await this.leerOfertas(liga.id, mercadoCrudo, miEquipo.id));
     const dineroEn = Date.now();
     const jornadas = semana ? await this.leerJornadas(liga.id, semana) : null;
     const tablon = await this.conValores(liga.id, await this.leerTablon(liga.id), jugadores, usuariosDe(clasificacion));
@@ -385,6 +391,7 @@ export class Liga extends DurableObject<Env> {
           ? null
           : this.saldos(base, partidas),
       blindajes: blindajesDe(base),
+      rapidez: rapidezDe(base),
     };
     kv.put("datos", datos);
     kv.put("tablon", tablon);
@@ -599,6 +606,17 @@ export class Liga extends DurableObject<Env> {
       normalizarDinero(await this.leerConSesion(RUTAS.dinero(id)))
     );
     return { id, saldo: null, disponible: null, ...dinero };
+  }
+
+  private leerOfertas(ligaId: string, mercado: unknown, equipoId: string): Promise<Oferta[] | null> {
+    return this.opcional("las ofertas", async () => {
+      const ofertas: Oferta[] = [];
+      for (const { jugadorId, ficha } of fichasConOferta(mercado, equipoId)) {
+        await scheduler.wait(PAUSA_ENTRE_PLANTILLAS);
+        ofertas.push(...normalizarOfertas(await this.leerConSesion(RUTAS.ofertas(ligaId, ficha)), jugadorId));
+      }
+      return ofertas;
+    });
   }
 
   /** Trae lo nuevo del tablón y, si falta historial, sigue por donde iba. */

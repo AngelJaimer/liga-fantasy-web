@@ -54,6 +54,15 @@ cuenta atrás de las cláusulas bloqueadas y la clasificación. Tiene dos piezas
   rivales y rendimiento). La fórmula de puntos esperados y cómo se probó están
   en la cabecera del script.
 
+**A quién blindar:** cada mánager tiene 2 blindajes por jornada, gratis, que valen también en
+negativo pero no durante los 14 días de bloqueo. Van a quienes más se perdería de aquí a que
+vuelvan, y se intenta que acaben cuando las cláusulas ya están cerradas (`lib/blindajes.ts`).
+
+**Cuándo aceptar una oferta:** LaLiga ofrece cada día al azar entre un 10 % menos y un 10 % más
+del valor (medido en 727 ventas). Se acepta si supera lo que cabe esperar de las que quedan por
+llegar: un 3,9 % más del valor con tres por delante, menos si el jugador baja o si hay que salir
+del negativo antes de la jornada (`lib/ventas.ts`).
+
 **Cuándo fijar una cláusula:** si es igual que el valor del jugador, baja con él. Liga Intelligence
 avisa de los tuyos que probablemente bajen en 7 días, porque subirla 1 € la deja donde está. En
 negativo no se puede.

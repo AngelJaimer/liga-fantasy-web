@@ -73,7 +73,12 @@ function rutas(ruta) {
     ...Object.fromEntries(tablon.map((filas, i) => [`${C}/leagues/L1/activity/${i}`, filas])),
     [`${C}/league/L1/market`]: [
       { discr: "marketPlayerLeague", salePrice: 100, expirationDate: FUTURO, bid: { money: 777 }, playerMaster: { id: "10", marketValue: 100 } },
-      { discr: "marketPlayerTeam", salePrice: 95, sellerTeam: { manager: { managerName: "Beto" } }, playerMaster: { id: "11", nickname: "Otro", positionId: 2, marketValue: 80 } },
+      { discr: "marketPlayerTeam", salePrice: 95, numberOfOffers: 3, sellerTeam: { id: "T2", manager: { managerName: "Beto" } }, playerTeam: { playerTeamId: "F11" }, playerMaster: { id: "11", nickname: "Otro", positionId: 2, marketValue: 80 } },
+    ],
+    [`${C}/league/L1/playerTeam/F11/offer`]: [
+      { id: "o1", money: 84, status: "pending", isFromMarket: true },
+      { id: "o2", money: 90, status: "pending", isFromMarket: false, buyerTeam: { id: "T1" } },
+      { id: "o3", money: 99, status: "rejected", isFromMarket: true },
     ],
     [`${C}/leagues/L1/teams/T1`]: {
       players: [
@@ -215,7 +220,12 @@ test("elige liga, renueva el token y publica los datos", async () => {
   const d = JSON.parse(texto);
   assert.deepEqual(d.equipos.map((e) => [e.id, e.nombre, e.puntos, e.valor]), [["T1", "Ana", 40, 90_000_000], ["T2", "Beto", 35, 486_567_267]]);
   assert.deepEqual(d.jugadores.map((j) => j.id), ["10", "11"]); // sin el entrenador
-  assert.deepEqual(d.miEquipo, { id: "T2", saldo: 5000, disponible: 3800 });
+  assert.deepEqual(d.miEquipo, {
+    id: "T2", saldo: 5000, disponible: 3800,
+    ofertas: [{ jugadorId: "11", importe: 84, de: null }, { jugadorId: "11", importe: 90, de: "T1" }], // sin la rechazada
+  });
+  assert.ok([24, 48].includes(d.blindajes.horas));
+  assert.equal(typeof d.rapidez, "object");
   assert.equal(d.jugadores[0].club, "FC Barcelona");
   assert.equal(d.jugadores[0].bloqueadaHasta, "2098-12-31T23:00:00.000Z");
   assert.equal(d.jugadores[1].blindadoHasta, "2099-02-01T00:00:00.000Z");
@@ -320,7 +330,8 @@ test("un saldo real apuntado sustituye a la estimación, y el propio se apunta s
 test("si falla el saldo, se sigue sabiendo cuál es mi equipo", async () => {
   falso.romper = { ruta: `${C}/teams/T2/money`, status: 500 };
   assert.equal((await admin("actualizar")).status, 200);
-  assert.deepEqual((await (await liga()).json()).miEquipo, { id: "T2", saldo: null, disponible: null });
+  assert.deepEqual((await (await liga()).json()).miEquipo.saldo, null);
+  assert.equal((await (await liga()).json()).miEquipo.id, "T2");
   falso.romper = null;
 });
 

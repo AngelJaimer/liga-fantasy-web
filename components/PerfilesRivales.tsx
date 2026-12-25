@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Dato from "@/components/Dato";
+import { esRapido } from "@/lib/blindajes";
 import type { Partidos } from "@/lib/inteligencia";
 import { Aviso, Cargando, Explicacion, Importe, REJILLA, TARJETA } from "@/components/Ui";
 import { colorCambio, corto, pct } from "@/lib/formato";
@@ -25,6 +26,8 @@ function claves(p: Perfil, saldo: SaldoRival | undefined): string[] {
   const subidas = h && h.desbloqueados >= 4 ? h.subidos / h.desbloqueados : null;
   return [
     p.aMi > 0 && `Te ha fichado ${p.aMi} ${p.aMi === 1 ? "jugador" : "jugadores"} esta temporada.`,
+    esRapido(p.rapidez ?? undefined) &&
+      `Roba en cuanto se abren: ${p.rapidez!.enHora} de sus ${p.rapidez!.robos} robos fueron en la primera hora, y ${p.rapidez!.en5min} en los 5 primeros minutos. Ten el blindaje preparado.`,
     p.pujaAlta !== null &&
       `Para ganarle una puja, ofrece más de un ${pct(Math.max(0, p.pujaAlta), 1).replace("+", "")} sobre el valor: cubre 8 de cada 10 de las que ganó en 60 días.`,
     subidas !== null && subidas >= 0.7 && "Suele subir las cláusulas: si quieres a uno suyo, no esperes a que siga abierto.",
@@ -92,6 +95,11 @@ function Tarjeta({ p, saldo, nombres }: { p: Perfil; saldo?: SaldoRival; nombres
           {p.forma === null ? "—" : p.forma.toLocaleString("es-ES", { maximumFractionDigits: 1 })}
         </Dato>
         <Dato titulo="Quitados en 30 días">{p.aManagersMes}</Dato>
+        {p.rapidez && (
+          <Dato titulo="Tarda en robar">
+            {p.rapidez.mediana < 48 ? `${Math.round(p.rapidez.mediana)} h` : `${Math.round(p.rapidez.mediana / 24)} días`}
+          </Dato>
+        )}
         <Dato titulo="Aguanta un fichaje">{p.diasMediana === null ? "—" : `${Math.round(p.diasMediana)} días`}</Dato>
       </div>
       <ul className="list-outside list-disc space-y-0.5 pl-4 text-sm text-neutral-300">
@@ -148,7 +156,7 @@ export default function PerfilesRivales({
     () =>
       cargado?.operaciones.completo && partidos?.historial && miEquipo
         ? crearPerfiles({
-            ...cargado, equipos: datos.equipos, jugadores: datos.jugadores, saldos: datos.saldos?.equipos ?? [],
+            ...cargado, equipos: datos.equipos, jugadores: datos.jugadores, saldos: datos.saldos?.equipos ?? [], rapidez: datos.rapidez,
             miEquipo, historial: partidos.historial, inicios: partidos.inicios ?? {}, ahora: hora + 3_600_000,
           })
         : null,

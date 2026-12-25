@@ -32,6 +32,7 @@ const HORA_MS = 3_600_000;
 const CIERRE_MS = DIA_MS;
 const BLOQUEO_MS = 14 * DIA_MS;
 /** Lo que dura un blindaje: el doble en las ligas premium. */
+const MINUTO_MS = 60_000;
 const BLINDAJE_MS = { normal: DIA_MS, premium: 2 * DIA_MS };
 /** El cupo de blindajes vuelve al cerrarse la jornada; los premios llegan algo después. */
 const CIERRE_A_PREMIOS_MS = 1.5 * 3_600_000;
@@ -428,6 +429,51 @@ export function blindajesDe(p: { movimientos: Movimiento[]; completo: boolean; u
   }
   const premium = premiumDesde(p.movimientos, p.esPremium ?? false) !== null;
   return { horas: BLINDAJE_MS[premium ? "premium" : "normal"] / 3_600_000, usados };
+}
+
+export type Rapidez = {
+  /** Robos a jugadores que se sabe cuándo se abrieron. */
+  robos: number;
+  en5min: number;
+  enHora: number;
+  /** Horas que deja pasar la mitad de las veces. */
+  mediana: number;
+};
+
+/** Cuánto tarda cada equipo en pagar una cláusula desde que se puede. null si falta historial. */
+export function rapidezDe(p: {
+  movimientos: Movimiento[]; completo: boolean; usuarios: Record<string, string>;
+  esPremium?: boolean; iniciales?: Inicial[]; jornadas?: Jornada[];
+}): Record<string, Rapidez> | null {
+  if (!p.completo) return null;
+  const premium = premiumDesde(p.movimientos, p.esPremium ?? false);
+  const abre = new Map((p.iniciales ?? []).map((i) => [i.jugador, i.en + BLOQUEO_MS]));
+  const inicios = (p.jornadas ?? []).map((j) => j.inicio).sort((a, b) => a - b);
+  const tardan = new Map<string, number[]>();
+  for (const m of [...p.movimientos].sort((a, b) => a.en - b.en)) {
+    if (!m.jugador) continue;
+    let desde = abre.get(m.jugador);
+    if (m.tipo === BLINDAJE && desde !== undefined) {
+      abre.set(m.jugador, Math.max(desde, m.en + BLINDAJE_MS[premium !== null && m.en >= premium ? "premium" : "normal"]));
+    }
+    if (m.tipo === TRASPASO && desde !== undefined) {
+      // Con las cláusulas cerradas antes de una jornada, se abre al empezarla.
+      for (const i of inicios) if (desde >= i - DIA_MS && desde < i) desde = i;
+      const equipo = m.usuario1 && p.usuarios[m.usuario1];
+      // Antes de abrirse solo puede ser una oferta aceptada.
+      if (equipo && m.en >= desde - MINUTO_MS) tardan.set(equipo, [...(tardan.get(equipo) ?? []), Math.max(0, m.en - desde)]);
+    }
+    if (m.tipo === COMPRA || m.tipo === TRASPASO) abre.set(m.jugador, m.en + BLOQUEO_MS);
+    else if (m.tipo === VENTA) abre.delete(m.jugador);
+  }
+  return Object.fromEntries(
+    [...tardan].map(([equipo, ts]) => [equipo, {
+      robos: ts.length,
+      en5min: ts.filter((t) => t < 5 * MINUTO_MS).length,
+      enHora: ts.filter((t) => t < 60 * MINUTO_MS).length,
+      mediana: ts.sort((a, b) => a - b)[Math.floor(ts.length / 2)] / 3_600_000,
+    }])
+  );
 }
 
 export const soloPagadas = (subidas: Subida[]) =>

@@ -9,7 +9,7 @@ import PerfilesRivales from "@/components/PerfilesRivales";
 import { Aviso, Explicacion, Importe, Jugador, REJILLA, Segmentos, TARJETA, Titulo } from "@/components/Ui";
 import { useLiga } from "@/lib/LigaProvider";
 import { fechaHora, pct } from "@/lib/formato";
-import { analizar, type Consejo, type Contexto, type Desbloqueo, type Partidos } from "@/lib/inteligencia";
+import { analizar, type Consejo, type Contexto, type Desbloqueo, type Inteligencia, type Partidos, type Plan } from "@/lib/inteligencia";
 import { cargarPartidos } from "@/lib/ligaViva";
 import { margenDeuda } from "@/lib/pagadores";
 import { textoRestante, ventanaCerradaHasta } from "@/lib/robos";
@@ -66,6 +66,58 @@ function TarjetaConsejo({ c, ahora }: { c: Consejo; ahora: number }) {
   );
 }
 
+function TarjetaPlan({ p, disponible, limite }: { p: Plan; disponible: number; limite: Inteligencia["limite"] }) {
+  const { robo, venta } = p;
+  return (
+    <li className={`${TARJETA} space-y-3`}>
+      {robo && <Jugador nombre={robo.nombre} club={robo.club} posicion={robo.posicion} estado={null} />}
+      <p className="font-semibold">
+        Vende a {venta.ventas.map((v) => v.jugador.nombre).join(", ")}{" "}
+        {robo ? <>y paga su cláusula: <Importe n={robo.precio} /></> : "para volver a cero"}
+      </p>
+      <ul className="list-outside list-disc space-y-0.5 pl-4 text-sm text-neutral-300">
+        <li>
+          Reúnes unos <Importe n={venta.reunes} />
+          {disponible < 0 && robo && <>; <Importe n={-disponible} /> son para salir del negativo</>}
+        </li>
+        {!robo && limite && (
+          <li>
+            Tienes hasta el {fechaHora(limite.jornada)}, cuando empieza la jornada.{" "}
+            {limite.ultimaOferta
+              ? `Las últimas ofertas de LaLiga antes llegan el ${fechaHora(limite.ultimaOferta)}`
+              : "Ya no llegan más ofertas de LaLiga antes"}
+          </li>
+        )}
+        {robo && <li>Se lo quitas a {robo.equipo}, {robo.abre ? `desde el ${fechaHora(robo.abre)}` : "cuando quieras"}</li>}
+        <li>
+          {venta.coste > 0
+            ? <>Esas ventas te hacen perder unos <Importe n={venta.coste} /> de subida en 14 días</>
+            : <>Se espera que bajen <Importe n={-venta.coste} /> en 14 días: mejor venderlos ya</>}
+        </li>
+        {robo?.avisos.map((a) => <li key={a}>{a}</li>)}
+      </ul>
+      {robo && (
+        <div className="grid grid-cols-3 gap-3">
+          <Dato titulo="Cláusula"><Importe n={robo.precio} /></Dato>
+          <Dato titulo={`Proyección ${robo.dias} d`}><Importe n={robo.meta} /></Dato>
+          <Dato titulo="Ganas"><Importe n={p.gana} /></Dato>
+        </div>
+      )}
+      <details className="text-sm">
+        <summary className="cursor-pointer py-1 text-neutral-300">A quién vender y por cuánto</summary>
+        <ul className="divide-y divide-neutral-800">
+          {venta.ventas.map((v) => (
+            <li key={v.jugador.id} className="flex justify-between gap-3 py-1.5">
+              <span className="min-w-0 truncate">{v.jugador.nombre}</span>
+              <span className="shrink-0"><Importe n={v.cobro} /></span>
+            </li>
+          ))}
+        </ul>
+      </details>
+    </li>
+  );
+}
+
 const PLAN = { blindar: "Blíndalo", subir: "Sin blindaje para él", nada: "Sin peligro claro" };
 
 function Desbloqueos({ lista }: { lista: Desbloqueo[] }) {
@@ -74,7 +126,7 @@ function Desbloqueos({ lista }: { lista: Desbloqueo[] }) {
       <div>
         <h2 className="font-cifra text-2xl font-semibold">Próximos desbloqueos</h2>
         <p className="max-w-prose text-sm text-neutral-400">
-          Los tuyos que te podrán quitar en los próximos 7 días, y desde cuándo.
+          Los tuyos que te podrán quitar en los próximos días, y desde cuándo.
         </p>
       </div>
       <ul className={`${TARJETA} divide-y divide-neutral-800 py-1`}>
@@ -114,8 +166,8 @@ const SECCIONES: { id: Lista; corto: string; titulo: string; explicacion: string
     vacio: "Ninguna cláusula tuya corre peligro claro en las próximas 24 horas ni hace falta fijarla.",
   },
   {
-    id: "vender", corto: "Vender", titulo: "Ponlos en el mercado",
-    explicacion: "Tuyos que no están a la venta y pierden valor, rinden mal o ya no juegan en LaLiga.",
+    id: "vender", corto: "Vender", titulo: "Vende a estos",
+    explicacion: "Tuyos que pierden valor, rinden mal o ya no juegan en LaLiga, y las ofertas que conviene aceptar o esperar.",
     vacio: "No hay nadie que convenga vender.",
   },
   {
@@ -165,7 +217,7 @@ export default function InteligenciaPage() {
     disponible !== null && disponible < 0 && !deudaMaxima &&
       "Tienes el saldo en negativo: si sigue así al empezar la jornada, no puntúas.",
     enNegativo && !!ideas?.sinBlindaje.length &&
-      `En negativo no puedes subir cláusulas, y los blindajes que te quedan (${ideas.blindajesLibres ?? "2 como mucho"}) no llegan para ${ideas.sinBlindaje.join(", ")}. Vende antes de que se abran si quieres protegerlos.`,
+      `En negativo no puedes subir cláusulas, y los blindajes que te quedan (${ideas.blindajesLibres ?? "2 como mucho"}) no llegan para ${ideas.sinBlindaje.slice(0, 3).join(", ")}${ideas.sinBlindaje.length > 3 ? ` y ${ideas.sinBlindaje.length - 3} más` : ""}. Si quieres protegerlos, vende y vuelve a cero antes de que se abran.`,
     cerrada && `No se pueden pagar cláusulas hasta que empiece la jornada: faltan ${textoRestante(cerrada - ahora)}.`,
     datos && miEquipo && disponible === null &&
       "No se conoce el saldo de este equipo: las recomendaciones no tienen en cuenta si te llega.",
@@ -236,6 +288,22 @@ export default function InteligenciaPage() {
               </ul>
             </section>
           ))}
+          {ideas.planes.length > 0 && disponible !== null && (
+            <section className="space-y-3 pt-2">
+              <div>
+                <h2 className="font-cifra text-2xl font-semibold">Vende para comprar mejor</h2>
+                <p className="max-w-prose text-sm text-neutral-400">
+                  Las cláusulas se pagan con saldo, sin deuda. Estos robos no te llegan hoy, pero sí vendiendo a los que
+                  menos echarías de menos. Tu mejor once solo se toca si no hay otra forma.
+                </p>
+              </div>
+              <ul className={REJILLA}>
+                {ideas.planes.map((p) => (
+                  <TarjetaPlan key={p.robo?.id ?? "cero"} p={p} disponible={disponible} limite={ideas.limite} />
+                ))}
+              </ul>
+            </section>
+          )}
           {ideas.desbloqueos.length > 0 && <Desbloqueos lista={ideas.desbloqueos} />}
           {sinIdeas.length > 0 && (
             <section className="pt-2 text-sm text-neutral-400">

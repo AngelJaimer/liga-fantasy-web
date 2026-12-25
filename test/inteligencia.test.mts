@@ -185,3 +185,44 @@ test("el próximo partido es el futuro, y el rival pesa según la posición", ()
   assert.ok(delantero.puntos! > 3 && defensa.puntos! < 3);
   assert.equal(contextoDe("nadie", "Defensa", "doubtful", partidos, AHORA).estado, "doubtful");
 });
+
+test("vender: acepta una oferta buena y espera ante una mala", () => {
+  const con = (importe: number, de: string | null = null, saldo = 50e6, jornadaEn = 8, id = "baja") => {
+    const d = datos([jugador(id, "Y")], [venta(id, { deManager: true }), venta("libre", { cierra: enDias(0.3) })]);
+    d.miEquipo = { id: "Y", saldo, disponible: saldo, ofertas: [{ jugadorId: id, importe, de }] };
+    d.semana = { numero: 18, enJuego: false, empieza: enDias(jornadaEn), cierra: enDias(jornadaEn + 3) };
+    d.equipos = [{ id: "R", nombre: "Rival", manager: null, puntos: 0, posicion: 1, valor: 0 }] as unknown as DatosLiga["equipos"];
+    return ver(d, saldo).vender[0];
+  };
+  assert.match(con(10.5e6).accion, /^Acepta la oferta de LaLiga: 10,5 M€/);
+  assert.match(con(9.2e6).accion, /^Espera a otra oferta/);
+  assert.match(con(9.2e6).motivos.join(), /la próxima, .*acepta desde/);
+  assert.match(con(11e6, "R").accion, /^Acepta la oferta de Rival/);
+  // En negativo y sin más ofertas antes de la jornada, cualquiera vale.
+  assert.match(con(9.2e6, null, -5e6, 0.2).accion, /^Acepta/);
+  assert.equal(con(10.5e6, null, 50e6, 8, "sube"), undefined); // en 14 días valdrá más
+});
+
+test("planes: lo que no llega se paga vendiendo a los que menos se echan de menos", () => {
+  const relleno = ["Portero", "Defensa", "Defensa", "Defensa", "Centrocampista", "Centrocampista", "Centrocampista", "Centrocampista", "Delantero", "Delantero", "Delantero"]
+    .map((posicion, i) => jugador(`r${i}`, "Y", { posicion, valor: 1e6, clausula: null }));
+  const con = (saldo: number) => {
+    const d = datos([...relleno, jugador("baja", "Y"), jugador("sube", "X", { clausula: 11e6 }), jugador("caro", "X", { clausula: 30e6 })]);
+    d.miEquipo = { id: "Y", saldo, disponible: saldo };
+    d.semana = { numero: 18, enJuego: false, empieza: enDias(8), cierra: enDias(11) };
+    return ver(d, saldo);
+  };
+  const plan = con(3e6).planes;
+  assert.deepEqual(plan.map((p) => [p.robo?.id, p.venta.ventas.map((v) => v.jugador.id)]), [["sube", ["baja"]]]);
+  assert.equal(con(20e6).planes.length, 0); // ya le llega
+  const rojo = con(-5e6);
+  assert.deepEqual(rojo.planes.map((p) => p.robo?.id ?? "cero"), ["cero"]); // no reúne 16 M€
+  assert.equal(rojo.limite!.jornada, Date.parse(enDias(8)));
+});
+
+test("alineaciones: quien no va a ser titular no se recomienda", () => {
+  const d = datos([jugador("crack", "X", { clausula: 9e6 })]);
+  const con = (p: number | null) => analizar(d, "Y", 50e6, proy, partidos, AHORA, 0, p === null ? null : { actualizadoEn: "", jugadores: { crack: p } }).fichar;
+  assert.deepEqual([ids(con(null)), ids(con(0.2))], [["crack"], []]);
+  assert.match(con(0.9)[0].motivos.join(), /Titular probable: 90%/);
+});
