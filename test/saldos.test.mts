@@ -254,7 +254,6 @@ test("blindado solo caben ofertas, y por menos del valor solo la cláusula", () 
 });
 
 test("por precio, lo dudoso cuenta como subida y cuadra con cobrar casi siempre", () => {
-  // Cifras redondeadas de un caso real: por hábitos (52 %) solo se acercaba sin cobrar nada.
   const e = { real: -84.4 * M, min: -118 * M, max: 12.2 * M, desglose: { subidas: [0, 93.5 * M] as [number, number], diarias: 37 * M, porPrecio: { claras: 10 * M, ofertas: 4 * M } } };
   assert.ok(cobroNecesario(e, 0.52) < 0);
   const cobro = cobroNecesario(e, TODO_SUBIDAS, true);

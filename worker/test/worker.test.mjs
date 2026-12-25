@@ -497,6 +497,18 @@ test("amigos: invitación de un uso, cuenta propia y nada en común con la princ
   assert.equal((await cuenta("cuenta/actualizar", clave, { liga: "L2" })).status, 200);
   assert.equal(falso.peticiones, antes);
 
+  // Desde la web, cada uno actualiza solo lo suyo y con la clave con la que lo ve.
+  const pedido = await cuenta("actualizar", clave, { liga: "L1" });
+  assert.deepEqual([pedido.status, pedido.origen], [200, ORIGEN]);
+  assert.ok(falso.peticiones > antes);
+  assert.equal(pedido.actualizadoEn, (await (await leer("/liga?liga=L1", clave)).json()).actualizadoEn);
+  const trasPedir = falso.peticiones;
+  assert.equal((await cuenta("actualizar", clave, { liga: "L1" })).actualizadoEn, pedido.actualizadoEn);
+  assert.equal((await cuenta("actualizar", READ)).actualizadoEn, (await (await liga()).json()).actualizadoEn);
+  for (const mala of [ADMIN, "", "x"]) assert.equal((await cuenta("actualizar", mala)).status, 401);
+  assert.equal((await cuenta("actualizar", clave, { liga: "L9" })).status, 409);
+  assert.equal(falso.peticiones, trasPedir);
+
   // Avisos con el bot compartido, a su propio chat.
   const { url } = (await cuenta("cuenta/avisos/iniciar", clave)).datos;
   assert.match(url, /^https:\/\/t\.me\/robos_bot\?start=/);

@@ -139,6 +139,10 @@ export default function SaldosRivales({ datos, miEquipo, ahora }: { datos: Datos
     const frecuencia = (modelo === "criterio" ? criterios[r.equipoId] : undefined) ?? r.habitos?.frecuencia;
     return frecuencia == null ? null : saldoConFrecuencia(r, frecuencia, false, cobro ?? 0.5);
   };
+  const coinciden = rivales.length > 0 && rivales.every(
+    (r) => r.habitos?.frecuencia != null &&
+      saldoConFrecuencia(r, r.habitos.frecuencia, false, cobro ?? 0.5) === saldoConFrecuencia(r, TODO_SUBIDAS, true, cobro ?? 0.5)
+  );
   const cambiarModelo = (m: Modelo) => {
     localStorage.setItem(CLAVE_MODELO, JSON.stringify(m));
     setModelo(m);
@@ -181,6 +185,8 @@ export default function SaldosRivales({ datos, miEquipo, ahora }: { datos: Datos
               )}
             </>
           )}
+          {coinciden && (modelo === "habitos" || modelo === "precio") &&
+            " Ahora mismo «Hábitos» y «Precio» dan lo mismo: los dos cuentan como subidas todas las ventas dudosas."}
         </p>
       </section>
 

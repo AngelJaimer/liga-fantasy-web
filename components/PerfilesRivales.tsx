@@ -135,10 +135,13 @@ export default function PerfilesRivales({
 
   useEffect(() => {
     Promise.all([cargarOperaciones(clave, ligaId), cargarValores()]).then(
-      ([operaciones, valores]) => setCargado({ operaciones, valores }),
+      ([operaciones, valores]) => {
+        setCargado({ operaciones, valores });
+        setError(null);
+      },
       (e) => setError(e instanceof Error ? e.message : "Error desconocido")
     );
-  }, [clave, ligaId]);
+  }, [clave, ligaId, datos.actualizadoEn]);
 
   // Los perfiles cambian poco: se recalculan con datos nuevos, no con cada tic del reloj.
   const hora = Math.floor(ahora / 3_600_000) * 3_600_000;

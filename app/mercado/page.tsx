@@ -62,7 +62,7 @@ function TarjetaOferta({ o, ahora }: { o: Oferta; ahora: number }) {
 }
 
 export default function MercadoPage() {
-  const { clave, ligaId, proy, ahora } = useLiga();
+  const { clave, ligaId, proy, ahora, vuelta } = useLiga();
   // Con el id de su liga: al cambiar arriba, lo de la anterior deja de valer.
   const [leido, setLeido] = useState<{ ligaId: string; mercado?: MercadoPublico; error?: string } | null>(null);
   const [vendedor, setVendedor] = useState<Vendedor>("laliga");
@@ -87,7 +87,7 @@ export default function MercadoPage() {
       vigente = false;
       clearInterval(refresco);
     };
-  }, [clave, ligaId]);
+  }, [clave, ligaId, vuelta]);
 
   const ofertas = useMemo(
     () => (mercado ? evaluarMercado(mercado.jugadores, proy, ahora) : []),

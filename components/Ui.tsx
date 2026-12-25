@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import Actualizar from "@/components/Actualizar";
 import { colorCambio, corto, eur, hace, pct } from "@/lib/formato";
 import { ESTADOS } from "@/lib/formato";
 import type { Proyeccion } from "@/lib/robos";
@@ -15,13 +16,13 @@ export function Titulo({
   children: ReactNode; beta?: boolean; actualizado?: string; ahora: number;
 }) {
   return (
-    <div className="flex flex-wrap items-baseline justify-between gap-x-4">
+    <div className="flex flex-wrap items-center justify-between gap-x-4">
       <h1 className="font-cifra text-3xl font-semibold">
         {children}
         {beta && <span className="ml-1 font-sans text-sm font-normal text-amber-300">*beta</span>}
       </h1>
       {actualizado && ahora > 0 && (
-        <p className="text-sm text-neutral-400">Datos de {hace(ahora - Date.parse(actualizado))}</p>
+        <Actualizar actualizado={actualizado}>Datos de {hace(Math.max(0, ahora - Date.parse(actualizado)))}</Actualizar>
       )}
     </div>
   );

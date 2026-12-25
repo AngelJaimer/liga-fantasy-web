@@ -89,8 +89,8 @@ type Tablon = {
 /** Cada liga son unas 17 lecturas cada media hora: con muchas, LaLiga podría bloquear la cuenta. */
 const MAX_LIGAS = 5;
 const MAX_LIGAS_AMIGO = 2;
-/** Un amigo no puede pedir datos nuevos sin parar. */
-const DESCANSO_AMIGO = 2 * MINUTO;
+/** Desde la web no se pueden pedir datos nuevos sin parar. */
+const DESCANSO_WEB = 2 * MINUTO;
 /** Cuentas que se actualizan a la vez en cada repaso. */
 const CUENTAS_A_LA_VEZ = 3;
 /** Lo que se guarda de cada liga; lo demás (sesión, avisos, fichas) es común. */
@@ -275,7 +275,7 @@ export class Liga extends DurableObject<Env> {
   /** Lo que piden a mano los amigos: con datos de hace un momento no se repite. */
   async actualizarSiToca(id: string): Promise<Resultado<null>> {
     const datos = this.datos(id)?.datos;
-    if (datos && Date.now() - Date.parse(datos.actualizadoEn) < DESCANSO_AMIGO) return { ok: true, datos: null };
+    if (datos && Date.now() - Date.parse(datos.actualizadoEn) < DESCANSO_WEB) return { ok: true, datos: null };
     return this.actualizar(id);
   }
 
@@ -954,6 +954,23 @@ export default {
       const amigo = await amigoDe(request, env);
       if (!amigo) return json({ error: "Clave incorrecta" }, 401, cabeceras);
       return conCors(await gestionarCuenta(pathname.slice("/cuenta/".length), amigo, env, await leerCampos(request)));
+    }
+
+    // Con la misma clave con la que se ven: solo pide a LaLiga los datos que ya se descargan solos.
+    if (pathname === "/actualizar") {
+      const cabeceras = cors(request, env);
+      if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cabeceras });
+      if (request.method !== "POST") return json({ error: "Método no permitido" }, 405, cabeceras);
+      let liga = principal;
+      if (!(await claveCorrecta(request, env.READ_KEY))) {
+        const amigo = await amigoDe(request, env);
+        if (!amigo) return json({ error: "Clave incorrecta" }, 401, cabeceras);
+        liga = ligaDeAmigo(env, amigo.id);
+      }
+      const id = (await leerCampos(request))("liga");
+      const r = await liga.actualizarSiToca(id);
+      if (!r.ok) return json({ error: r.error }, r.status === 401 || r.status === 403 ? 502 : r.status, cabeceras);
+      return json({ actualizadoEn: (await liga.datos(id))?.datos.actualizadoEn ?? null }, 200, cabeceras);
     }
 
     if (["/ligas", "/liga", "/operaciones", "/mercado"].includes(pathname)) {

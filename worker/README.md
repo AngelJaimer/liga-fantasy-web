@@ -55,6 +55,9 @@ npx wrangler deploy
 
 ## Varias ligas
 
+Los datos se bajan solos cada media hora. El botón **Actualizar** de la web los pide antes, con la
+misma clave de lectura, como mucho una vez cada 2 minutos por liga.
+
 En `/admin` (apartado 2) se añaden y se quitan, hasta 5. Cada una guarda sus datos aparte
 y se actualiza cada media hora. Las rutas aceptan `?liga=<id>`; sin él responden con la
 primera, que es la principal. De la principal se ven sin clave el mercado y los premios; de
