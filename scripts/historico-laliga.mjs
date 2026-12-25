@@ -38,11 +38,12 @@ async function pedir(ruta) {
   }
 }
 
-/** @returns {Promise<{id: string, valores: {fecha: string, valor: number}[]}[]>} */
+/**
+ * Los entrenadores van marcados: también se fichan y tienen cláusula, pero su valor se mueve distinto.
+ * @returns {Promise<{id: string, entrenador: boolean, valores: {fecha: string, valor: number}[]}[]>}
+ */
 export async function descargarHistoricos(onProgreso) {
-  const jugadores = (await pedir("/v1/competition/1/players")).filter(
-    (j) => String(j.positionId) !== POSICION_ENTRENADOR && Number(j.marketValue) > 0
-  );
+  const jugadores = (await pedir("/v1/competition/1/players")).filter((j) => Number(j.marketValue) > 0);
   const salida = [];
   let siguiente = 0;
   let fallos = 0;
@@ -56,7 +57,7 @@ export async function descargarHistoricos(onProgreso) {
           .map((f) => ({ fecha: String(f.date).slice(0, 10), valor: Number(f.marketValue) }))
           .filter((f) => f.valor > 0)
           .sort((a, b) => a.fecha.localeCompare(b.fecha));
-        if (valores.length > 0) salida.push({ id: String(j.id), valores });
+        if (valores.length > 0) salida.push({ id: String(j.id), entrenador: String(j.positionId) === POSICION_ENTRENADOR, valores });
       } catch (err) {
         if (err instanceof Bloqueado) throw err;
         fallos++;

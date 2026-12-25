@@ -105,9 +105,10 @@ function validar(muestra, horizonte) {
   };
 }
 
-const historicos = await descargarHistoricos((hechos, total) => {
+const todos = await descargarHistoricos((hechos, total) => {
   if (hechos % 100 === 0) console.log(`  ${hechos}/${total}`);
 });
+const historicos = todos.filter((h) => !h.entrenador);
 
 const modelos = {};
 for (const h of HORIZONTES) {
@@ -138,5 +139,5 @@ writeFileSync(
   JSON.stringify({ actualizadoEn: new Date().toISOString(), valorMinimo: VALOR_MINIMO, modelos, jugadores })
 );
 // No se comitea (pesa cerca de 1 MB y cambia entero cada día): solo se publica con la web.
-writeFileSync(new URL("../public/valores.json", import.meta.url), JSON.stringify(valoresDiarios(historicos)));
+writeFileSync(new URL("../public/valores.json", import.meta.url), JSON.stringify(valoresDiarios(todos)));
 console.log(`Guardado: ${historicos.length} jugadores`);

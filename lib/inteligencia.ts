@@ -140,7 +140,9 @@ export function analizar(
   disponible: number | null,
   proy: Proyecciones | null,
   partidos: Partidos | null,
-  ahora: number
+  ahora: number,
+  /** Lo que se puede deber al pujar; las cláusulas, en cambio, se pagan al contado. */
+  deudaMaxima = 0
 ): Inteligencia {
   const ctx = (j: { id: string; posicion: string | null; estado?: string | null }) =>
     contextoDe(j.id, j.posicion, j.estado ?? null, partidos, ahora);
@@ -232,17 +234,20 @@ export function analizar(
     const contexto = ctx(j);
     // La puja mínima es el valor, aunque el precio de salida sea menor.
     const minimo = Math.max(j.precio ?? 0, j.valor);
-    if (!llega(minimo) || NO_JUEGA.includes(contexto.estado ?? "")) continue;
+    const paraPujar = disponible === null ? null : disponible + deudaMaxima;
+    if ((paraPujar !== null && minimo > paraPujar) || NO_JUEGA.includes(contexto.estado ?? "")) continue;
     const p14 = o.proyeccion?.[14] ?? null;
     if (o.puja && o.puja > minimo && p14 !== null && p14 > minimo) {
       const { buenos, malos } = motivosRendimiento(contexto);
+      const tope = paraPujar === null ? o.puja : Math.min(o.puja, paraPujar);
       pujar.push({
         ...base(j),
-        accion: `Puja, sin pasar de ${millones(disponible === null ? o.puja : Math.min(o.puja, disponible))}`,
+        accion: `Puja, sin pasar de ${millones(tope)}`,
         motivos: [
           `Se espera que gane ${millones(p14 - minimo)} en 14 días`,
           ...buenos,
           ...malos.map((m) => `Ojo: ${m.charAt(0).toLowerCase()}${m.slice(1)}`),
+          ...(llega(tope) ? [] : ["Ojo: puede dejarte en negativo, y así no puntúas si no vendes antes de la jornada"]),
         ],
         datos: [["Puja mínima", minimo], ["Valor hoy", j.valor], ["Proyección 14 d", p14]],
         contexto,

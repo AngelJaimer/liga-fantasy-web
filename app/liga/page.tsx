@@ -5,6 +5,7 @@ import Campo, { CONTROL } from "@/components/Campo";
 import Dato from "@/components/Dato";
 import EstadoLiga from "@/components/EstadoLiga";
 import HistoricoValor from "@/components/HistoricoValor";
+import MiDinero from "@/components/MiDinero";
 import SaldosRivales from "@/components/SaldosRivales";
 import { Aviso, BOTON_SUAVE, Cambio, Explicacion, Importe, Jugador, REJILLA, Segmentos, TARJETA, Titulo, ValorFuturo } from "@/components/Ui";
 import { colorCambio, corto, eur, fechaHora } from "@/lib/formato";
@@ -278,7 +279,12 @@ export default function LigaPage() {
             </ul>
           )}
 
-          {pestana === "saldos" && <SaldosRivales datos={datos} miEquipo={propio ?? miEquipo} ahora={ahora} />}
+          {pestana === "saldos" && (
+            <div className="space-y-4">
+              <MiDinero datos={datos} />
+              <SaldosRivales datos={datos} miEquipo={propio ?? miEquipo} ahora={ahora} />
+            </div>
+          )}
 
           {pestana === "tabla" && (
             <ol className="divide-y divide-neutral-800 rounded-xl border border-neutral-800 bg-neutral-900/60">
@@ -288,6 +294,7 @@ export default function LigaPage() {
                   <span className="min-w-0 flex-1 truncate font-medium">
                     {e.nombre}
                     {e.id === propio && <span className="ml-2 text-sm font-normal text-neutral-300">Tú</span>}
+                    {e.valor != null && <span className="block text-sm font-normal text-neutral-400">Equipo de <Importe n={e.valor} /></span>}
                   </span>
                   <span className="text-right">
                     <span className="font-cifra text-xl font-semibold tabular-nums">{e.puntos ?? "—"}</span>

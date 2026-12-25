@@ -1,6 +1,5 @@
 "use client";
 
-import { cobroSupuesto } from "@/worker/src/saldos";
 import { useEffect, useMemo, useState } from "react";
 import Dato from "@/components/Dato";
 import type { Partidos } from "@/lib/inteligencia";
@@ -149,7 +148,7 @@ export default function PerfilesRivales({
     () =>
       cargado?.operaciones.completo && partidos?.historial && miEquipo
         ? crearPerfiles({
-            ...cargado, equipos: datos.equipos, jugadores: datos.jugadores, saldos: datos.saldos?.equipos ?? [], cobro: cobroSupuesto(datos.saldos),
+            ...cargado, equipos: datos.equipos, jugadores: datos.jugadores, saldos: datos.saldos?.equipos ?? [],
             miEquipo, historial: partidos.historial, inicios: partidos.inicios ?? {}, ahora: hora + 3_600_000,
           })
         : null,

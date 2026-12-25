@@ -24,7 +24,8 @@ Pages) más un Worker de Cloudflare que lee LaLiga Fantasy.
   estimación de puja rentable. Lo ve todo el grupo, sin clave: el Worker solo
   publica jugador, precio y cierre, sin nombres de mánagers ni pujas.
 - **`/liga`**: buscador de robos, cuenta atrás de cláusulas, saldo estimado de los
-  rivales (`worker/src/saldos.ts`) y clasificación.
+  rivales (`worker/src/saldos.ts` y `worker/src/estimacion.ts`), valor del equipo con
+  la deuda que permite (20 %) y clasificación.
   Pide la clave de lectura del Worker.
 - **`/inteligencia`** (Liga Intelligence, beta): qué hacer ahora con tu equipo.
   Cláusulas que conviene subir, a quién vender, por quién pujar (solo a LaLiga),

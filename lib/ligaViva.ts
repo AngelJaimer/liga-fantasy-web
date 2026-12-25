@@ -46,6 +46,9 @@ export const cargarOperaciones = (clave: string, id: string) =>
     throw e instanceof TypeError ? new Error("puede que falte actualizar el Worker.") : e;
   });
 
+/** Lo que hace falta para probar fuera la estimación de saldos; sin nombres de mánagers. */
+export const cargarAnalisis = (clave: string, id: string) => leerConClave<object>(deLiga("/analisis", id), clave);
+
 /** Pide al Worker que baje los datos de LaLiga; si son de hace menos de 2 minutos, los deja. */
 export async function pedirActualizacion(clave: string, id: string): Promise<string | null> {
   const res = await fetch(`${LIGA_API_URL}/actualizar`, {

@@ -70,7 +70,16 @@ LaLiga solo enseña el saldo propio. El de los demás se estima con el tablón d
 (ver `src/saldos.ts`). La primera vez se descarga todo el historial, 8 páginas por
 actualización, así que puede tardar varias.
 
-Del pasado falta información y el rango sale ancho. Si un rival te dice su saldo, apúntalo
+Del pasado falta información: cuántas recompensas cobró cada uno, qué ventas entre mánagers
+fueron cláusulas subidas y cuánto se subió a quien luego se vendió a LaLiga. `src/estimacion.ts`
+sortea esas dudas en 2.000 historias, da menos peso a las que contradicen los hechos (puntuó, no
+puntuó por deuda, pagó una cláusula, límite de deuda del 20 % del valor del equipo) y a las que no
+aciertan el saldo propio, y da la cifra central y el margen donde cae 8 de cada 10 veces. Está
+probado con ligas simuladas sobre precios reales, no con saldos reales de rivales: tiende a
+quedarse algo alto. `GET /analisis` (con la clave de lectura) devuelve los datos que usa, sin
+nombres de mánagers, para poder repasarlo con la liga de verdad.
+
+Si un rival te dice su saldo, apúntalo
 en `/admin` (apartado 3): desde ese momento solo queda la duda de la recompensa diaria,
 que en una liga premium llega a 400.000 € al día (dos anuncios de 200.000 €).
 Con el equipo propio se hace solo, y sirve para comprobar que el seguimiento acierta.

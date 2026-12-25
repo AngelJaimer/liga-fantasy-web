@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { TODO_SUBIDAS, cobroNecesario, detectarSubidas, estimarSaldos, medirTendencia, ponerClausulas, ponerValores, saldoConFrecuencia, saldoProbable, type Movimiento } from "../worker/src/saldos.ts";
+import { estimarProbables, type Evidencia } from "../worker/src/estimacion.ts";
+import { analizar, detectarSubidas, diaDeLasIniciales, estimarSaldos, plantillasIniciales, ponerClausulas, ponerPlantillas, ponerValores, saldoConFrecuencia, type Movimiento } from "../worker/src/saldos.ts";
 
 const T0 = Date.parse("2026-08-01T00:00:00Z");
 const DIA = 86_400_000;
@@ -114,15 +115,6 @@ test("en las 24 horas antes de una jornada solo caben ofertas", () => {
   assert.ok(posible(19.9) > 24 * M);
 });
 
-test("una cifra redonda parece una oferta: sube el saldo probable, no el mínimo", () => {
-  const con = (importe: number) => estimar([mov(31, 1, "ua", 10_000_001, "p"), mov(1, 20, "ub", importe, "p", "ua")]).equipos[0];
-  const [oferta, dudosa] = [con(30 * M), con(30_000_100)];
-  assert.ok(oferta.suelo > oferta.min + 9 * M);
-  assert.equal(dudosa.suelo, dudosa.min);
-  assert.ok(saldoProbable(oferta, 1) > saldoProbable(dudosa, 1) + 9 * M);
-  assert.equal(saldoProbable(oferta, 50), oferta.min);
-});
-
 test("los premios por puntos y los del once ideal se cuentan aparte", () => {
   const r = estimar([mov(6, 5, "ua", 4 * M), mov(12, 5, "ua", M), mov(20, 6, "ua", M), mov(40, 7, "ua", M)]);
   const { premios, otrosPremios } = r.equipos[0].desglose;
@@ -139,13 +131,6 @@ test("el equipo propio sirve de control y no sale entre los rivales", () => {
   const r = estimar([], { propio: { equipoId: "A", saldo: 101 * M } });
   assert.deepEqual([r.control!.real, r.control!.min, r.control!.max], [101 * M, 100 * M, 104 * M]);
   assert.deepEqual(r.equipos.map((e) => e.equipoId), ["B"]);
-});
-
-test("la tendencia dice dónde cae el saldo real propio dentro del rango", () => {
-  const con = (saldo: number) => medirTendencia(estimar([], { propio: { equipoId: "A", saldo } })); // de 100 a 104 M
-  assert.equal(con(101 * M), 0.75);
-  assert.equal(con(200 * M), null);
-  assert.equal(medirTendencia(estimar([])), null);
 });
 
 test("los hábitos se miden con los jugadores que tenían motivo para una subida", () => {
@@ -168,8 +153,8 @@ test("los hábitos se miden con los jugadores que tenían motivo para una subida
 
 test("el saldo por frecuencia reparte solo lo dudoso y no sale del rango", () => {
   const e = { min: 50 * M, max: 100 * M, desglose: { subidas: [10 * M, 50 * M] as [number, number], diarias: 10 * M } };
-  assert.deepEqual([0, 0.5, 1].map((f) => saldoConFrecuencia(e, f) / M), [95, 75, 55]);
-  assert.equal(saldoConFrecuencia({ ...e, min: 60 * M }, 1), 60 * M);
+  assert.deepEqual([0, 0.5, 1].map((f) => saldoConFrecuencia(e, f, 0.5) / M), [95, 75, 55]);
+  assert.equal(saldoConFrecuencia({ ...e, min: 60 * M }, 1, 0.5), 60 * M);
 });
 
 test("el valor al desbloquearse se añade aunque ya se supiera el del fichaje", () => {
@@ -207,19 +192,6 @@ test("no puntuar por saldo negativo pone un tope, sin contar dos veces lo subido
   assert.equal(estimar([aviso]).equipos[0].negativas, undefined);
 });
 
-test("por el precio: vender por debajo del valor fue cláusula, una cifra redonda fue oferta", () => {
-  const compra = { ...mov(31, 1, "ua", 30_000_123, "p"), valor: [30 * M, 30 * M] as [number, number] };
-  const venta = (importe: number, valor: [number, number]) =>
-    estimar([compra, { ...mov(1, 20, "ub", importe, "p", "ua"), valor }]).equipos[0];
-  const clara = venta(40_000_500, [50 * M, 52 * M]);
-  assert.deepEqual([clara.desglose.porPrecio!.ofertas, clara.desglose.porPrecio!.claras > 4.9 * M], [0, true]);
-  const oferta = venta(40 * M, [38 * M, 39 * M]);
-  assert.deepEqual([oferta.desglose.porPrecio!.claras, oferta.desglose.porPrecio!.ofertas > 4.9 * M], [0, true]);
-  // Por frecuencia ambas valdrían igual; por precio, solo la primera costó dinero.
-  assert.ok(saldoConFrecuencia(oferta, 0.5, true) - saldoConFrecuencia(clara, 0.5, true) > 4.9 * M);
-  assert.deepEqual(venta(40_000_500, [38 * M, 39 * M]).desglose.porPrecio, { claras: 0, ofertas: 0 });
-});
-
 test("la recompensa diaria sigue lo que daba LaLiga cada día, y vale el doble en premium", () => {
   const recompensas = [{ en: 0, veces: 1, normal: 100_000, premium: 200_000 }, { en: T0 + 30 * DIA, veces: 2, normal: 100_000, premium: 200_000 }];
   const max = (x: object, movs: Movimiento[] = []) => {
@@ -230,13 +202,6 @@ test("la recompensa diaria sigue lo que daba LaLiga cada día, y vale el doble e
   assert.deepEqual(max({ esPremium: true }), [110, 0]);
   // Pasó a premium el día 20: 20 × 0,1 + 10 × 0,2 + 10 × 0,4.
   assert.deepEqual(max({ esPremium: true }, [mov(19, 20, "ua", 0)]), [108, T0 + 20 * DIA]);
-});
-
-test("cuánto hay que haber cobrado para que cuadre el saldo propio", () => {
-  const e = { max: 100 * M, desglose: { subidas: [10 * M, 50 * M] as [number, number], diarias: 40 * M } };
-  assert.equal(cobroNecesario({ ...e, real: 70 * M }, 0.5), 0.75);
-  assert.ok(cobroNecesario({ ...e, real: 90 * M }, 0.5) > 1); // imposible
-  assert.equal(saldoConFrecuencia({ ...e, min: 0 }, 0.5, false, 0.75), 70 * M);
 });
 
 test("blindado solo caben ofertas, y por menos del valor solo la cláusula", () => {
@@ -253,10 +218,69 @@ test("blindado solo caben ofertas, y por menos del valor solo la cláusula", () 
   assert.equal(estimar([compra, { ...venta, valorOferta: 45 * M }]).clausulas.pagadas, 1);
 });
 
-test("por precio, lo dudoso cuenta como subida y cuadra con cobrar casi siempre", () => {
-  const e = { real: -84.4 * M, min: -118 * M, max: 12.2 * M, desglose: { subidas: [0, 93.5 * M] as [number, number], diarias: 37 * M, porPrecio: { claras: 10 * M, ofertas: 4 * M } } };
-  assert.ok(cobroNecesario(e, 0.52) < 0);
-  const cobro = cobroNecesario(e, TODO_SUBIDAS, true);
-  assert.ok(cobro > 0.75 && cobro < 0.85);
-  assert.ok(Math.abs(saldoConFrecuencia(e, TODO_SUBIDAS, true, cobro) - e.real) < 2);
+const evidencia = (x: Partial<Evidencia> = {}): Evidencia => ({
+  equipoId: "A", saldo: 100 * M, margen: 0, diarias: 0, activas: 0, dudas: [], ocultas: [], minimos: [], topes: [], ...x,
+});
+const probable = (rival: Partial<Evidencia>, propio: { evidencia: Partial<Evidencia>; saldo: number } | null = null, cobroVisto?: number) =>
+  estimarProbables({
+    evidencias: [evidencia({ equipoId: "B", ...rival }), ...(propio ? [evidencia(propio.evidencia)] : [])],
+    niveles: [], propio: propio && { equipoId: "A", saldo: propio.saldo }, cobroVisto,
+  }).equipos.B;
+
+test("sin nada dudoso, la estimación es exacta; con dudas, el margen se abre", () => {
+  const { bajo, medio, alto } = probable({});
+  assert.deepEqual([bajo, medio, alto], [100 * M, 100 * M, 100 * M]);
+  const dudas = Array.from({ length: 10 }, () => ({ coste: 5 * M, indicio: 1 }));
+  const p = probable({ dudas });
+  assert.ok(p.bajo < p.medio && p.medio < p.alto && p.bajo >= 50 * M && p.alto <= 100 * M);
+  // Lo que se parece a una oferta apenas resta.
+  assert.ok(probable({ dudas: dudas.map((d) => ({ ...d, indicio: 0.02 })) }).medio > p.medio + 15 * M);
+  assert.deepEqual(probable({ dudas }), p); // los mismos datos dan siempre lo mismo
+});
+
+test("el saldo propio enseña cómo es la liga, sin copiarse a los demás", () => {
+  const dudas = Array.from({ length: 20 }, () => ({ coste: 5 * M, indicio: 1 }));
+  const gastador = probable({ dudas }, { evidencia: { dudas }, saldo: 0 });
+  const ahorrador = probable({ dudas }, { evidencia: { dudas }, saldo: 70 * M });
+  assert.ok(ahorrador.medio > gastador.medio + 10 * M);
+  assert.ok(ahorrador.alto - ahorrador.bajo > 10 * M);
+});
+
+test("puntuar y quedarse sin puntuar limitan la estimación", () => {
+  const dudas = [{ coste: 60 * M, indicio: 1 }];
+  const momento = { diarias: 0, dudas: 1, ocultas: 0, saldo: 40 * M };
+  // Con la subida se habría quedado en −20 M: casi seguro que no la hubo.
+  assert.ok(probable({ saldo: 40 * M, dudas, minimos: [{ ...momento, minimo: 0 }] }).medio === 40 * M);
+  // Estaba en negativo, así que sí la hubo.
+  assert.ok(probable({ saldo: 40 * M, dudas, topes: [{ ...momento, despues: 0, diariasDespues: 0 }] }).alto <= 0);
+});
+
+test("lo vendido a LaLiga tras el bloqueo pudo haberse subido antes", () => {
+  const plano = Array.from({ length: 40 }, () => 30_000);
+  const v = { desde: "2026-08-01", exacto: true, valores: { p: plano, q: plano } };
+  const movs = ponerValores([mov(9, 0, "ua", 0), mov(9, 0, "ub", 0), mov(31, 1, "ua", 20 * M, "p"), mov(33, 25, "ua", 30 * M, "p"), mov(31, 1, "ua", 20 * M, "q"), mov(33, 5, "ua", 30 * M, "q")], v);
+  assert.deepEqual(movs[2].valor, [30 * M, 30 * M]); // con valores exactos no hace falta mirar los días de al lado
+  const { evidencias } = analizar({ movimientos: movs, completo: true, usuarios: { ua: "A", ub: "B" }, jugadores: [], subidas: [], propio: null, ahora: T0 + 39 * DIA });
+  assert.deepEqual(evidencias[0].ocultas, [{ motivo: false, inicial: 30 * M, valor: 30 * M }]);
+});
+
+test("una puja no puede dejar a deber más del 20 % de la plantilla", () => {
+  const plano = Array.from({ length: 40 }, () => 50_000);
+  const v = { desde: "2026-08-01", exacto: true, valores: { inicial: plano, p: plano } };
+  const compra = mov(31, 10, "ua", 105 * M, "p");
+  const [m] = ponerPlantillas([compra], [{ id: "inicial", equipoId: "A" }, { id: "p", equipoId: "A" }], { ua: "A", ub: "B" }, v);
+  assert.equal(m.plantilla, 50 * M); // la de antes de fichar
+  const { evidencias } = analizar({ movimientos: [mov(9, 0, "ua", 0), m], completo: true, usuarios: { ua: "A" }, jugadores: [], subidas: [], propio: null, ahora: T0 + 39 * DIA });
+  assert.deepEqual(evidencias[0].minimos.map((x) => [x.saldo / M, Math.round(x.minimo / M * 10) / 10]), [[-5, -10.5]]); // 20 % de 50 M, con un 5 % de holgura
+});
+
+test("la cláusula de la plantilla inicial solo se da por sabida si cuadra en varios jugadores", () => {
+  const ids = ["a", "b", "c", "d"];
+  const v = { desde: "2026-07-25", exacto: true, valores: Object.fromEntries(ids.map((id, i) => [id, Array.from({ length: 40 }, (_, d) => 10_000 + i + d / 1000 + 0.123)])) };
+  const movs = [mov(9, 0.5, "ua", 0)];
+  const iniciales = plantillasIniciales(movs, ids.map((id) => ({ id, equipoId: "A" })), { ua: "A" }, v);
+  assert.equal(iniciales.length, 4);
+  const con = (n: number) => new Map(iniciales.slice(0, n).map((i) => [i.jugador, i.valores[1] + 2 * M]));
+  assert.equal(diaDeLasIniciales(iniciales, con(3)), 1);
+  assert.equal(diaDeLasIniciales(iniciales, con(2)), null);
 });

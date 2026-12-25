@@ -194,7 +194,14 @@ export const RUTAS = {
 
 // ---------- Normalización ----------
 
-export type Equipo = { id: string; nombre: string; puntos: number | null; posicion: number | null };
+export type Equipo = {
+  id: string;
+  nombre: string;
+  puntos: number | null;
+  posicion: number | null;
+  /** Valor de la plantilla según LaLiga, entrenadores incluidos. */
+  valor?: number | null;
+};
 
 export type JugadorLiga = {
   id: string;
@@ -342,6 +349,7 @@ export function normalizarClasificacion(crudo: unknown): Equipo[] {
         nombre,
         puntos: numero(fila.points) ?? numero(equipo.teamPoints) ?? numero(equipo.points),
         posicion: numero(fila.position),
+        valor: numero(equipo.teamValue) ?? numero(fila.teamValue),
       },
     ];
   });

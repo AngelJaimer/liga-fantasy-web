@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Dato from "@/components/Dato";
+import MiDinero from "@/components/MiDinero";
 import HistoricoValor from "@/components/HistoricoValor";
 import { Aviso, BOTON_SUAVE, Cambio, Cargando, Explicacion, Importe, Jugador, REJILLA, Segmentos, TARJETA, Titulo, ValorFuturo } from "@/components/Ui";
 import { useLiga } from "@/lib/LigaProvider";
@@ -62,7 +63,7 @@ function TarjetaOferta({ o, ahora }: { o: Oferta; ahora: number }) {
 }
 
 export default function MercadoPage() {
-  const { clave, ligaId, proy, ahora, vuelta } = useLiga();
+  const { clave, ligaId, proy, ahora, vuelta, datos } = useLiga();
   // Con el id de su liga: al cambiar arriba, lo de la anterior deja de valer.
   const [leido, setLeido] = useState<{ ligaId: string; mercado?: MercadoPublico; error?: string } | null>(null);
   const [vendedor, setVendedor] = useState<Vendedor>("laliga");
@@ -100,6 +101,7 @@ export default function MercadoPage() {
       <Titulo actualizado={mercado?.actualizadoEn} ahora={ahora}>Mercado</Titulo>
       {!LIGA_API_URL && <Aviso>Falta conectar esta página con LaLiga Fantasy.</Aviso>}
       {error && <Aviso tono="error">No se pudo leer el mercado: {error}</Aviso>}
+      <MiDinero datos={datos} />
       {LIGA_API_URL && !mercado && !error && <Cargando que="el mercado" />}
       {mercado && ofertas.length === 0 && (
         <p className="text-sm text-neutral-400">
