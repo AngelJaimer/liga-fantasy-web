@@ -4,7 +4,7 @@ import { PAGINA_ADMIN } from "./admin.ts";
 import { ANTELACION, aperturas, buscarChat, chatDelCodigo, enlaceBot, enviar, mensajeRobos, robosListos, type TelegramGuardado } from "./alertas.ts";
 import { partir, type Amigo, type Registro } from "./registro.ts";
 import { calcularPremios, type Premios } from "./premios.ts";
-import { detectarSubidas, estimarSaldos, medirTendencia, operacionesDe, ponerClausulas, ponerValores, saldoConFrecuencia, type Jornada, type Movimiento, type Operaciones, type Partida, type Saldos, type Subida, type ValoresDiarios } from "./saldos.ts";
+import { cobroNecesario, RECOMPENSAS, detectarSubidas, estimarSaldos, medirTendencia, operacionesDe, ponerClausulas, ponerValores, saldoConFrecuencia, type Jornada, type Movimiento, type Operaciones, type Partida, type Recompensa, type Saldos, type Subida, type ValoresDiarios } from "./saldos.ts";
 import {
   ErrorLaLiga,
   RUTAS,
@@ -15,6 +15,8 @@ import {
   jornadasCerradas,
   leer,
   normalizarActividad,
+  esPremium,
+  normalizarRecompensa,
   normalizarClasificacion,
   normalizarDinero,
   normalizarJornada,
@@ -72,6 +74,8 @@ const RELEER_VALORES = 3 * HORA;
 
 /** Una jornada cerrada aún puede cambiar (partidos aplazados, correcciones). */
 const RELEER_JORNADA = 24 * HORA;
+/** Con menos días seguidos, unos pocos cobros no dicen cada cuánto se cobra. */
+const DIAS_PARA_MEDIR = 5;
 
 type JornadasGuardadas = Record<number, { leidaEn: number; filas: PuntosJornada[] }>;
 type Tablon = {
@@ -91,7 +95,7 @@ const DESCANSO_AMIGO = 2 * MINUTO;
 const CUENTAS_A_LA_VEZ = 3;
 /** Lo que se guarda de cada liga; lo demás (sesión, avisos, fichas) es común. */
 const CLAVES_LIGA = [
-  "datos", "jornadas", "tablon", "usuarios", "subidas", "partidas", "valoresLibreEn", "revisadoHasta", "ultimoError",
+  "datos", "jornadas", "tablon", "usuarios", "subidas", "partidas", "premium", "valoresOfertaEn", "revisadoHasta", "ultimoError",
 ] as const;
 type ClaveLiga = (typeof CLAVES_LIGA)[number];
 type Resultado<T> = { ok: true; datos: T } | { ok: false; status: number; error: string };
@@ -304,6 +308,8 @@ export class Liga extends DurableObject<Env> {
     const dineroEn = Date.now();
     const jornadas = semana ? await this.leerJornadas(liga.id, semana) : null;
     const tablon = await this.conValores(liga.id, await this.leerTablon(liga.id));
+    const recompensas = await this.leerRecompensas();
+    const premium = await this.leerPremium(liga.id);
     // Si se ha quitado la liga (o desconectado) mientras tanto, esto ya no vale.
     if (!this.seguidas().some((l) => l.id === liga.id)) return null;
     // Todo o nada: con una plantilla sin leer se conservan los datos anteriores.
@@ -330,6 +336,8 @@ export class Liga extends DurableObject<Env> {
       subidas,
       propio: miEquipo?.saldo != null ? { equipoId: miEquipo.id, saldo: miEquipo.saldo } : null,
       jornadas: await this.jornadasEmpezadas(jornadas ?? {}, ahora),
+      recompensas,
+      esPremium: premium,
       ahora,
     };
     const datos: DatosLiga = {
@@ -592,16 +600,58 @@ export class Liga extends DurableObject<Env> {
   private saldos(base: Parameters<typeof estimarSaldos>[0], partidas: Record<string, Partida>): Saldos {
     const libre = estimarSaldos(base);
     const frecuencia = libre.control?.habitos?.frecuencia;
+    const seguido = estimarSaldos({ ...base, partidas });
+    // Desde un saldo conocido se ve cada gasto: lo que sobra es lo cobrado por los anuncios.
+    const c = seguido.control;
+    const cobroVisto =
+      c?.partida && base.ahora - c.partida.en >= DIAS_PARA_MEDIR * 24 * HORA && c.desglose.diarias > 0
+        ? Math.min(1, Math.max(0, 1 - (c.max - c.real) / c.desglose.diarias))
+        : null;
+    const cobro = libre.control && frecuencia != null
+      ? { habitos: cobroNecesario(libre.control, frecuencia), precio: cobroNecesario(libre.control, frecuencia, true) }
+      : null;
+    // Medido es mejor que ajustado: así el saldo propio vuelve a ser una prueba de verdad.
+    const parte = (ajustado: number) => cobroVisto ?? Math.min(1, Math.max(0, ajustado));
     return {
-      ...estimarSaldos({ ...base, partidas }),
+      ...seguido,
+      cobroVisto,
       tendencia: medirTendencia(libre),
       sinPartida: libre.control && {
         min: libre.control.min,
         max: libre.control.max,
-        porHabitos: frecuencia == null ? null : saldoConFrecuencia(libre.control, frecuencia),
-        porPrecio: frecuencia == null ? null : saldoConFrecuencia(libre.control, frecuencia, true),
+        cobro,
+        porHabitos: !cobro ? null : saldoConFrecuencia(libre.control, frecuencia!, false, parte(cobro.habitos)),
+        porPrecio: !cobro ? null : saldoConFrecuencia(libre.control, frecuencia!, true, parte(cobro.precio)),
       },
     };
+  }
+
+  /** Se apunta cada cambio: LaLiga ya la ha subido otras veces y no guarda lo anterior. */
+  private async leerRecompensas(): Promise<Recompensa[]> {
+    // Solo se guardan los cambios vistos, para poder corregir lo anterior en el código.
+    const { en = 0, cambios = [] } = this.kv.get<{ en: number; cambios: Recompensa[] }>("cambiosRecompensa") ?? {};
+    const lista = [...RECOMPENSAS, ...cambios];
+    const ahora = Date.now();
+    if (ahora - en < RELEER_VALORES) return lista;
+    const hoy = await this.opcional("la recompensa diaria", async () =>
+      normalizarRecompensa(await leer(this.bases, RUTAS.recompensa, null))
+    );
+    if (!hoy) return lista;
+    const ultima = lista.at(-1)!;
+    const igual = ultima.veces === hoy.veces && ultima.normal === hoy.normal && ultima.premium === hoy.premium;
+    const nuevos = igual ? cambios : [...cambios, { en: ahora, ...hoy }];
+    this.kv.put("cambiosRecompensa", { en: ahora, cambios: nuevos });
+    return [...RECOMPENSAS, ...nuevos];
+  }
+
+  private async leerPremium(ligaId: string): Promise<boolean> {
+    const kv = this.de(ligaId);
+    const previo = kv.get<{ en: number; si: boolean }>("premium");
+    if (previo && Date.now() - previo.en < RELEER_JORNADA) return previo.si;
+    const si = await this.opcional("si la liga es premium", async () => esPremium(await this.leerConSesion(RUTAS.ligas), ligaId));
+    if (si == null) return previo?.si ?? false;
+    kv.put("premium", { en: Date.now(), si });
+    return si;
   }
 
   /** Cuándo empezó cada jornada y quién puntuó. Un extra: sin ello, el rango es más ancho. */
@@ -628,14 +678,14 @@ export class Liga extends DurableObject<Env> {
   /** Es un extra: sin los valores se estima igual, con un rango más ancho. */
   private async conValores(ligaId: string, tablon: Tablon): Promise<Tablon> {
     // Con el historial a medias se espera, para no bajar el fichero varias veces.
-    const recientes = Date.now() - (this.de(ligaId).get<number>("valoresLibreEn") ?? 0) < RELEER_VALORES;
+    const recientes = Date.now() - (this.de(ligaId).get<number>("valoresOfertaEn") ?? 0) < RELEER_VALORES;
     if (!tablon.completo || recientes) return tablon;
     try {
       const res = await fetch(this.env.VALORES_URL, { signal: AbortSignal.timeout(15_000) });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const valores = (await res.json()) as ValoresDiarios;
       const movimientos = ponerValores(tablon.movimientos, valores);
-      this.de(ligaId).put("valoresLibreEn", Date.now());
+      this.de(ligaId).put("valoresOfertaEn", Date.now());
       return { ...tablon, movimientos };
     } catch (e) {
       console.warn("No se pudieron leer los valores diarios:", e instanceof Error ? e.message : e);

@@ -42,7 +42,8 @@ function rutas(ruta) {
     ],
     "/api/v4/user/me": { id: "u2" },
     [`${C}/teams/T2/money`]: { teamMoney: dinero, teamInvestment: 1200 },
-    [`${C}/leagues`]: [{ id: "L1", name: "Los amigos" }, { id: "L2", name: "La oficina" }],
+    [`${C}/daily-reward`]: [{ leagueType: "private", money: 100000, dailyLimit: 2 }, { leagueType: "premium", money: 200000, dailyLimit: 2 }],
+    [`${C}/leagues`]: [{ id: "L1", name: "Los amigos", config: { premiumFeatures: { coach: true, bench: false } } }, { id: "L2", name: "La oficina" }],
     [`${C}/teams/T8/money`]: { teamMoney: dinero, teamInvestment: 0 },
     [`${C}/leagues/L2/standing`]: [
       { id: "T8", manager: "Yo", points: 7, position: 1, team: { id: "T8", manager: { id: "u2" } } },
@@ -249,8 +250,8 @@ test("el tablón se baja a trozos, y con él completo salen los saldos", async (
   const s = await saldos(); // tras dos actualizaciones: 8 páginas y luego el resto
   assert.equal(s.completo, true);
   assert.equal(s.movimientos, 10);
-  // 100 − 3 + 8 + 2 = 107 M, más 11 recompensas diarias como mucho.
-  assert.deepEqual(s.equipos.map((e) => [e.equipoId, e.min, e.max]), [["T1", 107e6, 108.1e6]]);
+  // 100 − 3 + 8 + 2 = 107 M, más 11 días a dos recompensas premium como mucho.
+  assert.deepEqual(s.equipos.map((e) => [e.equipoId, e.min, e.max]), [["T1", 107e6, 111.4e6]]);
   assert.deepEqual([s.equipos[0].desglose.premios, s.equipos[0].desglose.compras], [8e6, 3e6]);
   assert.equal(s.control.real, 5000);
 
@@ -281,7 +282,7 @@ test("un saldo real apuntado sustituye a la estimación, y el propio se apunta s
   const { control } = await saldos();
   assert.equal(control.partida.saldo, 5000);
   assert.ok((await saldos()).sinPartida.max > 5000);
-  assert.ok(control.min <= 5000 && control.max - control.min <= 100_000);
+  assert.ok(control.min <= 5000 && control.max - control.min <= 400_000);
 
   assert.deepEqual((await admin("rivales")).datos.map((r) => [r.id, r.partida]), [["T1", null]]);
   assert.equal((await admin("saldo", { id: "T2", saldo: "1" })).status, 400); // el propio no
@@ -291,7 +292,7 @@ test("un saldo real apuntado sustituye a la estimación, y el propio se apunta s
   assert.equal((await admin("rivales")).datos[0].partida.saldo, -72_009_295);
   assert.equal((await admin("actualizar")).status, 200);
   const [t1] = (await saldos()).equipos;
-  assert.deepEqual([t1.min, t1.max], [-72_009_295, -71_909_295]);
+  assert.deepEqual([t1.min, t1.max], [-72_009_295, -71_609_295]);
 
   assert.equal((await admin("saldo", { id: "T1", saldo: "" })).status, 200);
   assert.equal((await admin("actualizar")).status, 200);

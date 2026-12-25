@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { detectarSubidas, estimarSaldos, medirTendencia, ponerClausulas, ponerValores, saldoConFrecuencia, saldoProbable, type Movimiento } from "../worker/src/saldos.ts";
+import { cobroNecesario, detectarSubidas, estimarSaldos, medirTendencia, ponerClausulas, ponerValores, saldoConFrecuencia, saldoProbable, type Movimiento } from "../worker/src/saldos.ts";
 
 const T0 = Date.parse("2026-08-01T00:00:00Z");
 const DIA = 86_400_000;
@@ -13,7 +13,8 @@ const estimar = (movimientos: Movimiento[], x: Partial<Parameters<typeof estimar
     // El día 0 fija el arranque de la liga; a los 39 días, 40 recompensas = 4 M.
     movimientos: [mov(9, 0, "ua", 0), mov(9, 0, "ub", 0), ...movimientos],
     completo: true, usuarios: { ua: "A", ub: "B" }, jugadores: [], subidas: [], propio: null,
-    ahora: T0 + 39 * DIA, ...x,
+    ahora: T0 + 39 * DIA,
+    recompensas: [{ en: 0, veces: 1, normal: 100_000, premium: 200_000 }], ...x,
   });
 const de = (r: ReturnType<typeof estimar>, id: string) => {
   const e = r.equipos.find((x) => x.equipoId === id)!;
@@ -217,4 +218,37 @@ test("por el precio: vender por debajo del valor fue cláusula, una cifra redond
   // Por frecuencia ambas valdrían igual; por precio, solo la primera costó dinero.
   assert.ok(saldoConFrecuencia(oferta, 0.5, true) - saldoConFrecuencia(clara, 0.5, true) > 4.9 * M);
   assert.deepEqual(venta(40_000_500, [38 * M, 39 * M]).desglose.porPrecio, { claras: 0, ofertas: 0 });
+});
+
+test("la recompensa diaria sigue lo que daba LaLiga cada día, y vale el doble en premium", () => {
+  const recompensas = [{ en: 0, veces: 1, normal: 100_000, premium: 200_000 }, { en: T0 + 30 * DIA, veces: 2, normal: 100_000, premium: 200_000 }];
+  const max = (x: object, movs: Movimiento[] = []) => {
+    const r = estimar(movs, { recompensas, ...x });
+    return [de(r, "A")[1], r.premium];
+  };
+  assert.deepEqual(max({}), [105, null]); // 30 días a 1 y 10 a 2
+  assert.deepEqual(max({ esPremium: true }), [110, 0]);
+  // Pasó a premium el día 20: 20 × 0,1 + 10 × 0,2 + 10 × 0,4.
+  assert.deepEqual(max({ esPremium: true }, [mov(19, 20, "ua", 0)]), [108, T0 + 20 * DIA]);
+});
+
+test("cuánto hay que haber cobrado para que cuadre el saldo propio", () => {
+  const e = { max: 100 * M, desglose: { subidas: [10 * M, 50 * M] as [number, number], diarias: 40 * M } };
+  assert.equal(cobroNecesario({ ...e, real: 70 * M }, 0.5), 0.75);
+  assert.ok(cobroNecesario({ ...e, real: 90 * M }, 0.5) > 1); // imposible
+  assert.equal(saldoConFrecuencia({ ...e, min: 0 }, 0.5, false, 0.75), 70 * M);
+});
+
+test("blindado solo caben ofertas, y por menos del valor solo la cláusula", () => {
+  const compra = mov(31, 1, "ua", 30_000_123, "p");
+  const venta = mov(1, 20, "ub", 40_000_500, "p", "ua");
+  const subidas = (...m: Movimiento[]) => estimar(m).equipos.find((e) => e.equipoId === "A")!.desglose.subidas.map((x) => Math.round(x / M));
+  assert.deepEqual(subidas(compra, venta), [0, 5]);
+  assert.deepEqual(subidas(compra, mov(4, 19.5, "ua", 0, "p"), venta), [0, 0]);
+  assert.deepEqual(subidas(compra, mov(4, 18, "ua", 0, "p"), venta), [0, 5]); // ya caducado
+  const valores = { desde: "2026-08-01", valores: { p: Array.from({ length: 25 }, (_, i) => (i < 17 ? 30_000 : 45_000)) } };
+  const [barata] = ponerValores([{ ...venta }], valores);
+  assert.equal(barata.valorOferta, 30 * M); // hace 4 días aún valía 30: pudo ser oferta
+  assert.deepEqual(subidas(compra, { ...venta, valorOferta: 45 * M }), [4, 5]);
+  assert.equal(estimar([compra, { ...venta, valorOferta: 45 * M }]).clausulas.pagadas, 1);
 });

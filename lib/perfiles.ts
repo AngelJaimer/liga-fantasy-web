@@ -160,6 +160,8 @@ export function crearPerfiles(p: {
   equipos: { id: string; puntos: number | null }[];
   jugadores: { id: string; equipoId: string; nombre: string; clausula: number | null; valor: number | null }[];
   saldos: SaldoRival[];
+  /** Parte de las recompensas diarias que se supone cobrada. */
+  cobro?: number | null;
   miEquipo: string;
   valores: ValoresDiarios;
   historial: Historial;
@@ -217,7 +219,7 @@ export function crearPerfiles(p: {
       aManagersMes: suyos.filter((f) => f.de && ahora - f.en < MES_MS).length,
       aMi: suyos.filter((f) => f.de && f.de === p.miEquipo).length,
       diasMediana: dias.length ? cuantil(dias, 0.5) : null,
-      dinero: !s ? null : s.habitos?.frecuencia != null ? saldoConFrecuencia(s, s.habitos.frecuencia) : (s.min + s.max) / 2,
+      dinero: !s ? null : s.habitos?.frecuencia != null ? saldoConFrecuencia(s, s.habitos.frecuencia, false, p.cobro ?? 0.5) : (s.min + s.max) / 2,
     };
   });
   // El equipo propio no se puntúa: aquí importa cuál de los rivales es más peligroso.

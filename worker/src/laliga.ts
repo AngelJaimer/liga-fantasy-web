@@ -188,6 +188,7 @@ export const RUTAS = {
     `${COMPETICION}/leagues/${encodeURIComponent(liga)}/activity/${pagina}`,
   jugadores: `${COMPETICION}/players`,
   semana: `${COMPETICION}/week/current`,
+  recompensa: `${COMPETICION}/daily-reward`,
   clubes: "/api/v3/teams-master",
 };
 
@@ -305,6 +306,23 @@ export function normalizarLigas(crudo: unknown): { id: string; nombre: string }[
     const id = texto(l.id);
     return id ? [{ id, nombre: texto(l.name) ?? id }] : [];
   });
+}
+
+/** Si la liga tiene alguna función premium; null si la respuesta no lo dice. */
+export function esPremium(crudo: unknown, id: string): boolean | null {
+  const liga = lista(crudo, "ligas").find((l) => texto(l.id) === id);
+  const funciones = objeto(objeto(liga?.config).premiumFeatures);
+  return Object.keys(funciones).length ? Object.values(funciones).some(Boolean) : null;
+}
+
+/** Cuánto da y cuántas veces al día se cobra la recompensa por ver un anuncio. */
+export function normalizarRecompensa(crudo: unknown): { veces: number; normal: number; premium: number } | null {
+  const filas = lista(crudo, "recompensas");
+  const de = (tipo: string) => filas.find((f) => f.leagueType === tipo);
+  const veces = numero(de("private")?.dailyLimit);
+  const normal = numero(de("private")?.money);
+  const premium = numero(de("premium")?.money);
+  return veces && normal && premium ? { veces, normal, premium } : null;
 }
 
 export function normalizarClasificacion(crudo: unknown): Equipo[] {

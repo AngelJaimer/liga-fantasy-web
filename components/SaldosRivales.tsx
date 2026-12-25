@@ -4,11 +4,13 @@ import { Aviso, Explicacion, REJILLA, Segmentos, TARJETA } from "@/components/Ui
 import type { DatosVivos } from "@/lib/ligaViva";
 import { corto, fechaHora } from "@/lib/formato";
 import { abreEn, textoRestante, ventanaCerradaHasta } from "@/lib/robos";
-import { saldoConFrecuencia, saldoProbable, type Desglose, type Habitos, type Partida, type SaldoRival } from "@/worker/src/saldos";
+import { cobroSupuesto, saldoConFrecuencia, saldoProbable, type Desglose, type Habitos, type Partida, type SaldoRival } from "@/worker/src/saldos";
 
 // El `|| 0` evita el «-0 M€».
 const millones = (n: number) =>
   `${(Math.round(n / 1e5) / 10 || 0).toLocaleString("es-ES", { maximumFractionDigits: 1 })} M€`;
+
+const porcentaje = (n: number) => `${Math.round(n * 100)} %`;
 
 /** Con un rango más ancho, que el saldo real caiga dentro no demuestra nada. */
 const RANGO_FIABLE = 30e6;
@@ -100,9 +102,14 @@ export default function SaldosRivales({ datos, miEquipo, ahora }: { datos: Datos
   const falloDe = (n: number | null | undefined) => (n == null || !saldos?.control ? null : Math.abs(n - saldos.control.real));
   const fallos = { habitos: falloDe(saldos?.sinPartida?.porHabitos), precio: falloDe(saldos?.sinPartida?.porPrecio) };
   // De entrada, el que menos falle con el equipo propio, si falla poco.
-  const mejor = (fallos.precio ?? Infinity) < (fallos.habitos ?? Infinity) ? "precio" : "habitos";
+  const mejor = (fallos.precio ?? Infinity) <= (fallos.habitos ?? Infinity) ? "precio" : "habitos";
   const modelo = guardado ?? ((fallos[mejor] ?? Infinity) <= FALLO_ADMISIBLE ? mejor : "tu");
+  // Cuántas recompensas cobra cada rival no se ve: se supone que como tú.
+  const necesario = saldos?.sinPartida?.cobro?.[modelo === "precio" ? "precio" : "habitos"];
+  const cobro = cobroSupuesto(saldos, modelo === "precio");
   const fallo = modelo === "habitos" || modelo === "precio" ? fallos[modelo] : null;
+  // Sin haber visto cuánto cobras, esa parte se ajusta a tu saldo: que cuadre aún no prueba nada.
+  const ajustado = saldos?.cobroVisto == null && necesario != null && necesario >= 0 && necesario <= 1;
   if (!saldos) {
     return (
       <p className="text-sm text-neutral-400">
@@ -129,7 +136,7 @@ export default function SaldosRivales({ datos, miEquipo, ahora }: { datos: Datos
   const probable = (r: SaldoRival) => {
     if (modelo === "tu") return saldos.tendencia == null ? null : saldoProbable(r, saldos.tendencia);
     const frecuencia = (modelo === "criterio" ? criterios[r.equipoId] : undefined) ?? r.habitos?.frecuencia;
-    return frecuencia == null ? null : saldoConFrecuencia(r, frecuencia, modelo === "precio");
+    return frecuencia == null ? null : saldoConFrecuencia(r, frecuencia, modelo === "precio", cobro ?? 0.5);
   };
   const cambiarModelo = (m: Modelo) => {
     localStorage.setItem(CLAVE_MODELO, JSON.stringify(m));
@@ -156,7 +163,17 @@ export default function SaldosRivales({ datos, miEquipo, ahora }: { datos: Datos
           {MODELOS.find(([id]) => id === modelo)![2]}
           {fallo !== null && (
             <>
-              {" "}Con tu equipo <span className={fallo <= FALLO_ADMISIBLE ? "text-emerald-400" : "text-amber-300"}>falla por {millones(fallo)}</span>.
+              {" "}
+              {ajustado ? (
+                `Con tu equipo cuadra solo si has cobrado el ${porcentaje(cobro!)} de las recompensas diarias posibles. ¿Te suena? Se supone lo mismo de los demás.`
+              ) : (
+                <>
+                  Con tu equipo <span className={fallo <= FALLO_ADMISIBLE ? "text-emerald-400" : "text-amber-300"}>falla por {millones(fallo)}</span>
+                  {saldos.cobroVisto != null
+                    ? `, contando que cobras el ${porcentaje(saldos.cobroVisto)} de las recompensas diarias, como se te ha visto. Se supone lo mismo de los demás.`
+                    : "."}
+                </>
+              )}
             </>
           )}
         </p>
@@ -203,7 +220,8 @@ export default function SaldosRivales({ datos, miEquipo, ahora }: { datos: Datos
           <Explicacion titulo="De dónde sale el rango">
             <p>
               De los movimientos de la liga{saldos.desde && ` desde el ${fechaHora(Date.parse(saldos.desde))}`}. El
-              máximo supone que cobran la recompensa todos los días; el mínimo, que nunca y que subieron cláusulas todo
+              máximo supone que cobran todas las recompensas diarias
+              {saldos.premium == null ? "" : " (en una liga premium, hasta 400.000 € al día)"}; el mínimo, que nunca y que subieron cláusulas todo
               lo posible: en las ventas antiguas a otros mánagers no se sabe si pagaron la cláusula o fue una oferta
               aceptada. No incluye el dinero extra que da LaLiga al empezar con una plantilla floja, ni algunas subidas
               antiguas de jugadores que ya vendieron.
