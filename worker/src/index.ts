@@ -4,7 +4,7 @@ import { PAGINA_ADMIN } from "./admin.ts";
 import { ANTELACION, aperturas, buscarChat, chatDelCodigo, enlaceBot, enviar, mensajeRobos, robosListos, type TelegramGuardado } from "./alertas.ts";
 import { partir, type Amigo, type Registro } from "./registro.ts";
 import { calcularPremios, type Premios } from "./premios.ts";
-import { cobroNecesario, RECOMPENSAS, detectarSubidas, estimarSaldos, medirTendencia, operacionesDe, ponerClausulas, ponerValores, saldoConFrecuencia, type Jornada, type Movimiento, type Operaciones, type Partida, type Recompensa, type Saldos, type Subida, type ValoresDiarios } from "./saldos.ts";
+import { TODO_SUBIDAS, cobroNecesario, RECOMPENSAS, detectarSubidas, estimarSaldos, medirTendencia, operacionesDe, ponerClausulas, ponerValores, saldoConFrecuencia, type Jornada, type Movimiento, type Operaciones, type Partida, type Recompensa, type Saldos, type Subida, type ValoresDiarios } from "./saldos.ts";
 import {
   ErrorLaLiga,
   RUTAS,
@@ -607,11 +607,12 @@ export class Liga extends DurableObject<Env> {
       c?.partida && base.ahora - c.partida.en >= DIAS_PARA_MEDIR * 24 * HORA && c.desglose.diarias > 0
         ? Math.min(1, Math.max(0, 1 - (c.max - c.real) / c.desglose.diarias))
         : null;
-    const cobro = libre.control && frecuencia != null
-      ? { habitos: cobroNecesario(libre.control, frecuencia), precio: cobroNecesario(libre.control, frecuencia, true) }
+    const cobro = libre.control
+      ? { precio: cobroNecesario(libre.control, TODO_SUBIDAS, true) }
       : null;
     // Medido es mejor que ajustado: así el saldo propio vuelve a ser una prueba de verdad.
-    const parte = (ajustado: number) => cobroVisto ?? Math.min(1, Math.max(0, ajustado));
+    // La misma para todos los modelos: si cada uno eligiera la suya, taparía su propio fallo.
+    const parte = cobroVisto ?? Math.min(1, Math.max(0, cobro?.precio ?? 0.5));
     return {
       ...seguido,
       cobroVisto,
@@ -620,8 +621,8 @@ export class Liga extends DurableObject<Env> {
         min: libre.control.min,
         max: libre.control.max,
         cobro,
-        porHabitos: !cobro ? null : saldoConFrecuencia(libre.control, frecuencia!, false, parte(cobro.habitos)),
-        porPrecio: !cobro ? null : saldoConFrecuencia(libre.control, frecuencia!, true, parte(cobro.precio)),
+        porHabitos: frecuencia == null ? null : saldoConFrecuencia(libre.control, frecuencia, false, parte),
+        porPrecio: saldoConFrecuencia(libre.control, TODO_SUBIDAS, true, parte),
       },
     };
   }

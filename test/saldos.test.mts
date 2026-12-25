@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { cobroNecesario, detectarSubidas, estimarSaldos, medirTendencia, ponerClausulas, ponerValores, saldoConFrecuencia, saldoProbable, type Movimiento } from "../worker/src/saldos.ts";
+import { TODO_SUBIDAS, cobroNecesario, detectarSubidas, estimarSaldos, medirTendencia, ponerClausulas, ponerValores, saldoConFrecuencia, saldoProbable, type Movimiento } from "../worker/src/saldos.ts";
 
 const T0 = Date.parse("2026-08-01T00:00:00Z");
 const DIA = 86_400_000;
@@ -251,4 +251,13 @@ test("blindado solo caben ofertas, y por menos del valor solo la cláusula", () 
   assert.equal(barata.valorOferta, 30 * M); // hace 4 días aún valía 30: pudo ser oferta
   assert.deepEqual(subidas(compra, { ...venta, valorOferta: 45 * M }), [4, 5]);
   assert.equal(estimar([compra, { ...venta, valorOferta: 45 * M }]).clausulas.pagadas, 1);
+});
+
+test("por precio, lo dudoso cuenta como subida y cuadra con cobrar casi siempre", () => {
+  // Cifras redondeadas de un caso real: por hábitos (52 %) solo se acercaba sin cobrar nada.
+  const e = { real: -84.4 * M, min: -118 * M, max: 12.2 * M, desglose: { subidas: [0, 93.5 * M] as [number, number], diarias: 37 * M, porPrecio: { claras: 10 * M, ofertas: 4 * M } } };
+  assert.ok(cobroNecesario(e, 0.52) < 0);
+  const cobro = cobroNecesario(e, TODO_SUBIDAS, true);
+  assert.ok(cobro > 0.75 && cobro < 0.85);
+  assert.ok(Math.abs(saldoConFrecuencia(e, TODO_SUBIDAS, true, cobro) - e.real) < 2);
 });
