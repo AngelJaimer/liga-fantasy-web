@@ -95,9 +95,32 @@ test("cláusulas: la que baja con el valor se fija subiéndola lo mínimo", () =
   assert.deepEqual(con("baja"), ["Sube la cláusula lo mínimo: te cuesta 1 €"]); // aunque siga bloqueado
   assert.deepEqual(con("baja", { clausula: 10e6 + 2 }), []); // ya está fijada
   assert.deepEqual(con("sube"), []);
-  const motivos = (saldo: number) => analizar({ ...datos([jugador("baja", "Y")]), miEquipo: { id: "Y", saldo, disponible: -5e6 } as DatosLiga["miEquipo"] }, "Y", -5e6, conRiesgo, partidos, AHORA).clausulas[0].motivos.join();
-  assert.match(motivos(-1), /en negativo no puedes subirla/);
-  assert.doesNotMatch(motivos(1e6), /en negativo/); // solo tiene pujas pendientes
+  const con2 = (saldo: number) => analizar({ ...datos([jugador("baja", "Y")]), miEquipo: { id: "Y", saldo, disponible: -5e6 } as DatosLiga["miEquipo"] }, "Y", -5e6, conRiesgo, partidos, AHORA);
+  assert.deepEqual([con2(-1).clausulas, con2(-1).clausulasEnEspera], [[], ["baja"]]); // en negativo no se puede
+  assert.deepEqual([ids(con2(1e6).clausulas), con2(1e6).clausulasEnEspera], [["baja"], []]); // solo tiene pujas pendientes
+});
+
+test("en negativo no se recomienda subir cláusulas: se blinda, o se espera a volver a cero", () => {
+  const con = (saldo: number, usados: number, estilo: "prudente" | "agresivo" = "prudente") => {
+    const d = datos([jugador("sube", "Y", { clausula: 11.2e6 }), jugador("sube2", "Y", { clausula: 12.3e6 })]);
+    d.blindajes = { horas: 48, usados: { Y: usados } };
+    d.miEquipo = { id: "Y", saldo, disponible: saldo } as DatosLiga["miEquipo"];
+    const r = analizar(d, "Y", saldo, proy, partidos, AHORA, 0, null, estilo);
+    return [ids(r.blindar), ids(r.clausulas), r.clausulasEnEspera];
+  };
+  const [blindar, subir] = con(20e6, 0);
+  assert.deepEqual([...blindar, ...subir].sort(), ["sube", "sube2"]);
+  assert.deepEqual(con(-20e6, 0), [["sube", "sube2"], [], []]);
+  assert.deepEqual(con(-20e6, 1), [["sube"], [], ["sube2"]]);
+  assert.deepEqual(con(-20e6, 2), [[], [], ["sube", "sube2"]]);
+  // Uno muy barato: subirla unos miles no cambia nada, ni en positivo ni en negativo.
+  const barato = (saldo: number) => {
+    const d = datos([jugador("sube", "Y", { valor: 0.1e6, clausula: 0.112e6 })]);
+    d.miEquipo = { id: "Y", saldo, disponible: saldo } as DatosLiga["miEquipo"];
+    const r = analizar(d, "Y", saldo, { ...proy, valorMinimo: 0 }, partidos, AHORA, 0, null, "prudente");
+    return [r.blindar, r.clausulas, r.clausulasEnEspera];
+  };
+  assert.deepEqual([barato(20e6), barato(-20e6)], [[[], [], []], [[], [], []]]);
 });
 
 test("cláusulas: si a ningún rival le llega el dinero, no hace falta subirla", () => {

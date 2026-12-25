@@ -62,7 +62,8 @@ vuelvan, y se intenta que acaben cuando las cláusulas ya están cerradas (`lib/
 con partido asequible; el equilibrado se endeuda hasta lo que cubrirían los suplentes; el agresivo
 usa toda la deuda y vende con la última oferta antes de la jornada. La web dice cuál conviene
 comparando lo que daría endeudarse con lo que se perdería si los rivales con dinero se llevan a
-los que quedan sin blindaje: en negativo no se pueden subir cláusulas.
+los que quedan sin blindaje: en negativo no se pueden subir cláusulas. Por eso en negativo no
+recomienda subir ninguna: usa un blindaje si sobra, y si no, dice cuáles subir al volver a cero.
 
 **Quién va a ser titular:** las alineaciones probables de FútbolFantasy. Las lee
 `.github/workflows/alineaciones.yml` cada media hora si el partido está cerca, y si no una o varias

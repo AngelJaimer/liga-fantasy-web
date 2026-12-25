@@ -328,7 +328,11 @@ export default function InteligenciaPage() {
               <h2 className="font-medium text-neutral-200">Sin nada que hacer</h2>
               <ul className="mt-1 list-outside list-disc space-y-0.5 pl-4">
                 {sinIdeas.map((x) => (
-                  <li key={x.id}>{x.vacio}</li>
+                  <li key={x.id}>
+                    {x.id !== "clausulas" || !enNegativo
+                      ? x.vacio
+                      : `En negativo no puedes subir cláusulas.${ideas.clausulasEnEspera.length ? ` Cuando vuelvas a cero, te convendría subir ${ideas.clausulasEnEspera.join(", ")}.` : ""}`}
+                  </li>
                 ))}
               </ul>
             </section>

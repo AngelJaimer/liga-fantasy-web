@@ -114,7 +114,10 @@ export type Inteligencia = {
   sinBlindaje: string[];
   /** null si no se sabe. */
   blindajesLibres: number | null;
+  /** Vacío en negativo: no se puede subir ninguna. */
   clausulas: Consejo[];
+  /** Las que convendría subir en cuanto se vuelva a cero. */
+  clausulasEnEspera: string[];
   vender: Consejo[];
   pujar: Consejo[];
   /** En venta por otro mánager y con la cláusula rentable a 7 días. */
@@ -136,6 +139,8 @@ const GANANCIA_MINIMA = 0.03;
 const OFERTAS_POR_VER = 3;
 /** Lo que se suele pagar de más para ganar una puja: 4,3 % en Forbes. */
 const SOBREPRECIO = 0.05;
+/** Por menos, subir la cláusula no echa atrás a nadie. */
+const SUBIDA_MINIMA = 100_000;
 const TITULAR_SEGURO = 0.8;
 const TITULAR_DUDOSO = 0.4;
 const MAX_POR_LISTA = 8;
@@ -219,7 +224,6 @@ export function analizar(
   // En negativo solo se puede pujar por los que vende LaLiga: ni robar ni subir cláusulas.
   const saldo = datos.miEquipo?.id === miEquipo ? datos.miEquipo.saldo : disponible;
   const enNegativo = saldo !== null && saldo < 0;
-  const AVISO_NEGATIVO = "Con el saldo en negativo no puedes subirla: antes tienes que volver a cero";
   const nombreEquipo = (id: string) => datos.equipos.find((e) => e.id === id)?.nombre ?? id;
   const enMercado = new Set(datos.mercado?.map((m) => m.id));
   const mios = datos.jugadores.filter((j) => j.equipoId === miEquipo);
@@ -233,7 +237,36 @@ export function analizar(
   const vuelven = cierra > ahora ? cierra : ahora + DIAS_AGENDA * DIA_MS;
   const conPeligro = enPeligro(datos, miEquipo, proy, ahora, estilo.protege).filter((e) => e.desde < vuelven);
   const cupo = libres ?? MAX_BLINDAJES;
-  const paraBlindar = conPeligro.slice(0, cupo);
+  /** Hasta dónde convendría subirla; null si es por tan poco que no cambia nada. */
+  const objetivoDe = (j: JugadorLiga): number | null => {
+    const objetivo = maximoEn14(j, proy!, 0.75);
+    return objetivo !== null && objetivo - (j.clausula ?? 0) >= SUBIDA_MINIMA ? objetivo : null;
+  };
+  /** Tuyo, abierto o a punto de abrirse, que a un rival le puede salir rentable y se puede permitir. */
+  const expuesto = (j: JugadorLiga): boolean => {
+    const robo = evaluarRobo(j, proy);
+    const p14 = robo?.proyeccion?.[14];
+    // Si baja de valor, que un rival pague la cláusula es buena noticia.
+    if (!robo || p14 == null || p14 < j.valor || (robo.prob14 ?? 0) < estilo.protege || abreEn(j, ahora) > ahora + AVISO_CLAUSULA_MS || objetivoDe(j) === null) return false;
+    // Y si a nadie le llega el dinero, no hay de qué protegerse.
+    const pagadores = quienPuedePagar(datos.saldos, robo.clausula);
+    return !pagadores || pagadores.seguro.length + pagadores.quiza.length > 0;
+  };
+  // En negativo no se puede subir la cláusula: si sobra un blindaje, también vale para un riesgo menor.
+  const deSobra: EnPeligro[] = enNegativo
+    ? mios
+        .filter((j) => expuesto(j) && !conPeligro.some((e) => e.robo.jugador.id === j.id))
+        .flatMap((j) => {
+          const robo = evaluarRobo(j, proy, ahora);
+          return robo?.proyeccion
+            ? [{ robo, desde: robableEn(j, datos.semana, ahora), perdida: robo.proyeccion[14] - robo.pagaras, pagadores: quienPuedePagar(datos.saldos, robo.pagaras) }]
+            : [];
+        })
+        .filter((e) => e.desde < vuelven)
+        .sort((a, b) => b.perdida - a.perdida)
+        .slice(0, Math.max(0, cupo - conPeligro.length))
+    : [];
+  const paraBlindar = [...conPeligro.slice(0, cupo), ...deSobra];
   const idsBlindar = new Set(paraBlindar.map((e) => e.robo.jugador.id));
   const inicios = [datos.semana?.empieza, ...Object.values(partidos?.inicios ?? {})].map((x) => Date.parse(x ?? "")).filter((t) => t > ahora);
   const proximaJornada = inicios.length ? Math.min(...inicios) : null;
@@ -247,7 +280,8 @@ export function analizar(
   ];
   const blindar = paraBlindar
     .filter((e) => e.desde <= ahora + AVISO_CLAUSULA_MS)
-    .map(({ robo, desde, pagadores }): Consejo => {
+    .map((e): Consejo => {
+      const { robo, desde, pagadores } = e;
       const j = robo.jugador;
       const plan = planBlindaje(j, datos.semana, proximaJornada, horas, ahora);
       const objetivo = maximoEn14(j, proy!, 0.75);
@@ -268,7 +302,9 @@ export function analizar(
             : objetivo && objetivo > robo.pagaras
               ? `Es gratis; subir la cláusula a unos ${millones(objetivo)} te costaría ${millones((objetivo - robo.pagaras) / 2)}`
               : "Es gratis",
-          `Un rival ganaría unos ${millones(robo.proyeccion![14] - robo.pagaras)} con él en 14 días`,
+          ...(deSobra.includes(e)
+            ? ["Menos urgente: te sobra un blindaje esta jornada", `Un rival recuperaría la cláusula en 14 días con un ${porciento(evaluarRobo(j, proy)!.prob14!)} de probabilidad`]
+            : [`Un rival ganaría unos ${millones(e.perdida)} con él en 14 días`]),
           ...pueden(pagadores),
         ],
         datos: [[desde ? "Cláusula al abrirse" : "Cláusula", robo.pagaras], ["Valor hoy", j.valor], ["Proyección 14 d", robo.proyeccion![14]]],
@@ -287,6 +323,7 @@ export function analizar(
     .sort((a, b) => a.robable - b.robable);
 
   const clausulas: (Consejo & { orden: number })[] = [];
+  const clausulasEnEspera: string[] = [];
   const renueva = proximaRenovacion(datos.mercado, ahora);
   const ultimaOferta = renueva && proximaJornada ? ultimaRenovacion(renueva, proximaJornada) : null;
   // En negativo hay que vender antes de la jornada: cada día queda una oferta menos.
@@ -304,13 +341,10 @@ export function analizar(
     const cambio = p14 === null ? null : p14 / j.valor - 1;
     const abre = abreEn(j, ahora);
 
-    // Si baja de valor, que un rival pague la cláusula es buena noticia.
-    // Y si a nadie le llega el dinero, no hay de qué protegerse.
-    const pagadores = robo && quienPuedePagar(datos.saldos, robo.clausula);
-    const nadieLlega = pagadores && pagadores.seguro.length + pagadores.quiza.length === 0;
-    if (robo && !idsBlindar.has(j.id) && !nadieLlega && cambio !== null && cambio >= 0 && (robo.prob14 ?? 0) >= estilo.protege && abre <= ahora + AVISO_CLAUSULA_MS) {
-      const objetivo = maximoEn14(j, proy!, 0.75);
-      if (objetivo !== null && objetivo > robo.clausula) {
+    if (robo && !idsBlindar.has(j.id) && expuesto(j)) {
+      const objetivo = objetivoDe(j)!;
+      if (enNegativo) clausulasEnEspera.push(j.nombre);
+      else {
         const coste = (objetivo - robo.clausula) / 2;
         clausulas.push({
           ...base(j),
@@ -318,11 +352,11 @@ export function analizar(
           motivos: [
             abre ? `Se desbloquea en ${textoRestante(abre - ahora)}` : "Ya la puede pagar cualquiera",
             `Un rival la recuperaría en 14 días con un ${porciento(robo.prob14!)} de probabilidad`,
-            ...pueden(pagadores),
+            ...pueden(quienPuedePagar(datos.saldos, robo.clausula)),
             ...(paraBlindar.length
               ? [`Los blindajes hacen más falta para ${paraBlindar.map((e) => e.robo.jugador.nombre).join(" y ")}`]
               : libres === 0 ? ["No te quedan blindajes esta jornada"] : []),
-            ...(enNegativo ? [AVISO_NEGATIVO] : llega(coste) ? [] : ["Ahora mismo no te llega el saldo"]),
+            ...(llega(coste) ? [] : ["Ahora mismo no te llega el saldo"]),
           ],
           datos: [["Cláusula", robo.clausula], ["Valor hoy", j.valor], ["Proyección 14 d", p14]],
           contexto,
@@ -333,12 +367,13 @@ export function analizar(
 
     // La cláusula que sigue al valor también baja con él; con la subida mínima se queda donde está.
     const baja7 = riesgoDePerder(j, proy).find((r) => r.dias === 7);
-    if (j.clausula && j.clausula === j.valor && baja7 && baja7.prob >= 0.5) {
+    const conviene = j.clausula && j.clausula === j.valor && baja7 && baja7.prob >= 0.5;
+    if (conviene && enNegativo) clausulasEnEspera.push(j.nombre);
+    else if (conviene) {
       clausulas.push({
         ...base(j),
         accion: "Sube la cláusula lo mínimo: te cuesta 1 €",
         motivos: [
-          ...(enNegativo ? [AVISO_NEGATIVO] : []),
           "Ahora es igual que su valor y baja con él; si la subes 1 €, ya no baja",
           `Probabilidad de que valga menos en 7 días: ${porciento(baja7.prob)}`,
           "Hazlo antes de medianoche: los valores cambian sobre las 00:30",
@@ -591,6 +626,7 @@ export function analizar(
     sinBlindaje: conPeligro.slice(cupo).map((e) => e.robo.jugador.nombre),
     blindajesLibres: libres,
     clausulas: recortar(clausulas),
+    clausulasEnEspera,
     vender: recortar(vender),
     pujar: recortar(pujar),
     robar: recortar(robar),
