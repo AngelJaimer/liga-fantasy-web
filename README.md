@@ -102,8 +102,12 @@ Los jugadores se emparejan por su valor y sus puntos exactos (`scripts/alineacio
 
 **Cuándo aceptar una oferta:** LaLiga ofrece cada día al azar entre un 10 % menos y un 10 % más
 del valor (medido en 727 ventas). Se acepta si supera lo que cabe esperar de las que quedan por
-llegar: un 3,9 % más del valor con tres por delante, menos si el jugador baja o si hay que salir
-del negativo antes de la jornada (`lib/ventas.ts`).
+llegar en una semana: un 6 % más del valor si no se mueve, más si el jugador sube y menos si baja o
+si hay que salir del negativo antes de la jornada (`lib/ventas.ts`). Contar con siete ofertas y no con
+tres da entre 7 y 10 puntos más sobre el valor con los que suben, probado en tres periodos.
+Si es probable que no sea titular, solo se cuentan las de antes de su partido: en 3.552 casos de
+jugadores que subían, esperar a después dio de media un 5 % sobre el valor a los que no jugaron (antes,
+un 7 %) y entre un 15 y un 19 % a los que sí (antes, un 10 %). El rival apenas cambió el resultado.
 
 **Cuándo fijar una cláusula:** si es igual que el valor del jugador, baja con él. Liga Intelligence
 avisa de los tuyos que probablemente bajen en 7 días, porque subirla 1 € la deja donde está. En
