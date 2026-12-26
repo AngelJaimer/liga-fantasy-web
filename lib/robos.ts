@@ -1,4 +1,5 @@
 import type { DatosLiga, EnMercado, JugadorLiga, Semana } from "../worker/src/laliga";
+import { umbralOferta } from "./ventas.ts";
 
 type Grupo = { casos: number; mediana: number;
   /** Faltan en las proyecciones publicadas antes de añadir el riesgo. */
@@ -240,19 +241,36 @@ export type Oferta = {
   jugador: EnMercado;
   cambioDiario: number | null;
   proyeccion: Proyeccion | null;
+  /** La última oferta de LaLiga dentro del plazo y su valor esperado entonces; null si no da tiempo o no se sabe. */
+  venta: { en: number; valor: number } | null;
   /**
-   * Lo que se recuperaría vendiéndolo a LaLiga dentro de 14 días: pagando más, se espera perder.
+   * Lo que se recuperaría vendiéndolo a LaLiga dentro del plazo: pagando más, se espera perder.
    * 0 = no compensa ni con la puja mínima; null = no hay datos para estimarlo.
    */
   puja: number | null;
   tendencia: Tendencia | null;
 };
 
-/** Ofertas aún abiertas, primero las que más margen dejan sobre el precio de salida. */
+/** Hasta cuándo se piensa tener: un mal partido puede cambiar la tendencia. */
+export type Plazo = "partido" | "7" | "14";
+
+/** La primera oferta llega un día después de comprarlo, y luego una al día. */
+function ultimaOferta(j: EnMercado, limite: number, ahora: number) {
+  const compra = j.cierra ? Date.parse(j.cierra) : ahora;
+  const cuantas = Math.max(0, Math.floor((limite - 1 - compra) / DIA_MS));
+  return { cuantas, en: compra + cuantas * DIA_MS };
+}
+
+/**
+ * Ofertas aún abiertas, primero las que más margen dejan sobre el precio de salida. Con el plazo
+ * "partido", `partidoDe` dice cuándo juega cada uno.
+ */
 export function evaluarMercado(
   mercado: EnMercado[],
   p: Proyecciones | null,
-  ahora: number
+  ahora: number,
+  plazo: Plazo = "14",
+  partidoDe: (id: string) => number | null = () => null
 ): Oferta[] {
   // La puja mínima es el valor, aunque el precio de salida sea menor.
   const minimo = (j: EnMercado) => Math.max(j.precio ?? 0, j.valor);
@@ -262,13 +280,21 @@ export function evaluarMercado(
     .map((jugador): Oferta => {
       const tendencia = p?.jugadores[jugador.id] ?? null;
       const cambioDiario = ultimoCambio(tendencia);
-      const oferta: Oferta = { jugador, cambioDiario, proyeccion: null, puja: null, tendencia };
+      const oferta: Oferta = { jugador, cambioDiario, proyeccion: null, venta: null, puja: null, tendencia };
       const modelos = p && modelosDe(p, jugador);
       if (!modelos || cambioDiario === null) return oferta;
       if (grupoDe(modelos["14"], cambioDiario).casos === 0) return oferta;
       const proyeccion = proyectar(modelos, jugador.valor, cambioDiario);
-      const puja = alVender(proyeccion[14]);
-      return { ...oferta, proyeccion, puja: puja >= minimo(jugador) ? puja : 0 };
+      const partido = plazo === "partido" ? partidoDe(jugador.id) : null;
+      if (plazo === "partido" && partido === null) return { ...oferta, proyeccion };
+      const { cuantas, en } = partido === null
+        ? { cuantas: Number(plazo), en: ahora + Number(plazo) * DIA_MS }
+        : ultimaOferta(jugador, partido, ahora);
+      if (cuantas === 0) return { ...oferta, proyeccion, puja: 0 };
+      const valor = valorDentroDe((en - ahora) / DIA_MS, jugador.valor, proyeccion);
+      // Con pocas ofertas entre las que elegir, no se llega a cobrar lo normal.
+      const puja = Math.min(alVender(valor), valor * umbralOferta(cuantas));
+      return { ...oferta, proyeccion, venta: { en, valor }, puja: puja >= minimo(jugador) ? puja : 0 };
     })
     .sort((a, b) => margenPuja(b) - margenPuja(a));
 }

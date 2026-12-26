@@ -3,12 +3,14 @@ import Dato from "@/components/Dato";
 import FichaJugador from "@/components/FichaJugador";
 import MiDinero from "@/components/MiDinero";
 import HistoricoValor from "@/components/HistoricoValor";
-import { Aviso, Cargando, Importe, Info, REJILLA, Segmentos, motivoSinDato } from "@/components/Ui";
+import { Aviso, Cargando, Importe, Info, REJILLA, Segmentos, Selector, motivoSinDato } from "@/components/Ui";
 import { useLiga } from "@/lib/LigaProvider";
-import { corto, eur } from "@/lib/formato";
+import { corto, diaMes, eur, fechaHora } from "@/lib/formato";
+import type { Partidos } from "@/lib/inteligencia";
 import { LIGA_API_URL, cargarMercado } from "@/lib/ligaViva";
-import type { Rendimiento } from "@/lib/rendimiento";
-import { evaluarMercado, textoRestante, type Oferta } from "@/lib/robos";
+import { proximoPartido, type Rendimiento } from "@/lib/rendimiento";
+import { evaluarMercado, textoRestante, type Oferta, type Plazo } from "@/lib/robos";
+import { useGuardado } from "@/lib/useGuardado";
 import type { MercadoPublico } from "@/worker/src/laliga";
 
 const REFRESCO_MS = 5 * 60_000;
@@ -22,20 +24,34 @@ const VENDEDORES: [Vendedor, string][] = [
 const vendidoPor = (o: Oferta, v: Vendedor) =>
   v === "todos" || o.jugador.deManager === (v === "managers");
 
-function TarjetaOferta({ o, ahora, rendimiento }: { o: Oferta; ahora: number; rendimiento: Rendimiento | null }) {
+const PLAZOS = [["partido", "Próx. partido"], ["7", "7 días"], ["14", "14 días"]] as const;
+const IDS_PLAZO = PLAZOS.map(([id]) => id);
+/** Cuánto fiarse de cada uno: un mal partido suele torcer a los que venían subiendo. */
+const PISTAS: Record<Plazo, string> = {
+  partido: "Lo más seguro: venderlo antes de que juegue.",
+  "7": "Orientativo: un mal partido puede hacer que baje.",
+  "14": "Si todo va bien: puede jugar uno o dos partidos.",
+};
+
+/** La cifra grande de la ficha. */
+function cifraDe(o: Oferta, plazo: Plazo) {
+  if (o.puja) return { valor: corto(o.puja), pie: "puja hasta" };
+  const [valor, pie] =
+    o.puja === null ? ["Sin dato", o.proyeccion ? "sin fecha de partido" : motivoSinDato(o.tendencia !== null)]
+    : !o.venta ? ["Sin tiempo", "juega antes de venderlo"]
+    : ["No rentable", plazo === "partido" ? "hasta su partido" : `a ${plazo} días`];
+  return { valor, pie, color: "text-neutral-400" };
+}
+
+function TarjetaOferta({ o, plazo, ahora, rendimiento }: { o: Oferta; plazo: Plazo; ahora: number; rendimiento: Rendimiento | null }) {
   const j = o.jugador;
+  const cuando = plazo === "partido" ? o.venta && `el ${diaMes(o.venta.en)}` : `en ${plazo} días`;
   return (
     <FichaJugador
       jugador={j}
       duenoTexto={j.deManager && "de un mánager"}
       rendimiento={rendimiento}
-      cifra={
-        o.puja === null
-          ? { valor: "Sin dato", pie: motivoSinDato(o.tendencia !== null), color: "text-neutral-400" }
-          : o.puja === 0
-            ? { valor: "No rentable", pie: "a 14 días", color: "text-neutral-400" }
-            : { valor: corto(o.puja), pie: "puja hasta" }
-      }
+      cifra={cifraDe(o, plazo)}
       primero={
         <Dato titulo="Sale por">
           <Importe n={j.precio} />
@@ -43,11 +59,12 @@ function TarjetaOferta({ o, ahora, rendimiento }: { o: Oferta; ahora: number; re
         </Dato>
       }
       valor={{ hoy: j.valor, cambio: o.cambioDiario, tendencia: o.tendencia }}
-      tercero={<Dato titulo="En 14 días"><Importe n={o.proyeccion?.[14] ?? null} /></Dato>}
+      tercero={<Dato titulo={cuando ? cuando[0].toUpperCase() + cuando.slice(1) : "Al venderlo"}><Importe n={o.venta?.valor ?? null} /></Dato>}
       detalle={() => (
         <HistoricoValor t={o.tendencia} proyeccion={o.proyeccion}>
           <Dato titulo="Precio exacto">{eur(j.precio)}</Dato>
-          {o.puja ? <Dato titulo="Puja rentable exacta">{eur(o.puja)}</Dato> : null}
+          {o.puja ? <Dato titulo={`Puja rentable ${plazo === "partido" ? `al ${diaMes(o.venta!.en)}` : `a ${plazo}d`}`}>{eur(o.puja)}</Dato> : null}
+          {plazo === "partido" && o.venta && <Dato titulo="Última oferta a tiempo">{fechaHora(o.venta.en)}</Dato>}
         </HistoricoValor>
       )}
     />
@@ -55,11 +72,12 @@ function TarjetaOferta({ o, ahora, rendimiento }: { o: Oferta; ahora: number; re
 }
 
 /** Los que están a la venta. Se ven sin clave. */
-export default function EnVenta({ rendimiento, leyenda }: { rendimiento: (id: string) => Rendimiento | null; leyenda: ReactNode }) {
+export default function EnVenta({ partidos, rendimiento, leyenda }: { partidos: Partidos | null; rendimiento: (id: string) => Rendimiento | null; leyenda: ReactNode }) {
   const { clave, ligaId, proy, ahora, vuelta, datos } = useLiga();
   // Con el id de su liga: al cambiar arriba, lo de la anterior deja de valer.
   const [leido, setLeido] = useState<{ ligaId: string; mercado?: MercadoPublico; error?: string } | null>(null);
   const [vendedor, setVendedor] = useState<Vendedor>("laliga");
+  const [plazo, setPlazo] = useGuardado<Plazo>("liga-fantasy-plazo-puja", IDS_PLAZO, "partido");
   const { mercado = null, error = null } = leido?.ligaId === ligaId ? leido! : {};
 
   useEffect(() => {
@@ -86,10 +104,17 @@ export default function EnVenta({ rendimiento, leyenda }: { rendimiento: (id: st
     };
   }, [clave, ligaId, vuelta]);
 
-  const ofertas = useMemo(
-    () => (mercado ? evaluarMercado(mercado.jugadores, proy, ahora) : []),
-    [mercado, proy, ahora]
-  );
+  // En negativo hay que vender antes de que empiece la jornada, aunque él juegue más tarde.
+  const empieza = datos?.semana?.empieza ? Date.parse(datos.semana.empieza) : 0;
+  const antesDeLaJornada = (datos?.miEquipo?.disponible ?? datos?.miEquipo?.saldo ?? 0) < 0 && empieza > ahora ? empieza : null;
+  const ofertas = useMemo(() => {
+    if (!mercado) return [];
+    const venderAntesDe = (id: string) => {
+      const juega = proximoPartido(id, partidos, ahora)?.fecha ?? null;
+      return juega === null ? null : Math.min(juega, antesDeLaJornada ?? Infinity);
+    };
+    return evaluarMercado(mercado.jugadores, proy, ahora, plazo, venderAntesDe);
+  }, [mercado, proy, ahora, plazo, partidos, antesDeLaJornada]);
   const visibles = ofertas.filter((o) => vendidoPor(o, vendedor));
 
   return (
@@ -114,12 +139,29 @@ export default function EnVenta({ rendimiento, leyenda }: { rendimiento: (id: st
             />
             <Info titulo="Hasta cuánto pujar">
               <p>
-                «Puja hasta» es lo que recuperarías vendiéndolo a LaLiga dentro de 14 días, con una venta normal: un 5 % sobre su
-                valor. Si pagas más, lo normal es perder dinero. Es una estimación propia, que no sabe de lesiones.
+                «Puja hasta» es lo que recuperarías vendiéndolo a LaLiga dentro del plazo que elijas. Si pagas más, lo normal es
+                perder dinero. Es una estimación propia, que no sabe de lesiones.
+              </p>
+              <ul className="space-y-1">
+                <li><strong>Próx. partido:</strong> con la última oferta antes de que juegue o, si estás en negativo, antes de la jornada. Es lo más seguro.</li>
+                <li><strong>7 días:</strong> orientativo, porque puede jugar entre medias.</li>
+                <li><strong>14 días:</strong> si todo va bien o no hay partidos.</li>
+              </ul>
+              <p>
+                Esta temporada, de los que venían subiendo, el 54 % acabó bajando tras un partido de 0 a 2 puntos, y solo el 5 % tras
+                uno de 7 o más.
+              </p>
+              <p>
+                Cuenta con vender un 5 % por encima de su valor. Si quedan menos de cinco ofertas antes del partido, con algo menos:
+                hay menos donde elegir.
               </p>
               <p>Por debajo de 1 M€ y con entrenadores acierta menos.</p>
               {leyenda}
             </Info>
+          </div>
+          <div className="space-y-1">
+            <Selector etiqueta="Puja rentable" opciones={PLAZOS} valor={plazo} onCambio={setPlazo} />
+            <p className="text-right text-xs text-neutral-400">{plazo === "partido" && antesDeLaJornada ? "Estás en negativo: cuenta con venderlo antes de la jornada." : PISTAS[plazo]}</p>
           </div>
           {visibles.length === 0 && (
             <p className="text-sm text-neutral-400">
@@ -128,7 +170,7 @@ export default function EnVenta({ rendimiento, leyenda }: { rendimiento: (id: st
           )}
           <ul className={REJILLA}>
             {visibles.map((o) => (
-              <TarjetaOferta key={o.jugador.id} o={o} ahora={ahora} rendimiento={rendimiento(o.jugador.id)} />
+              <TarjetaOferta key={o.jugador.id} o={o} plazo={plazo} ahora={ahora} rendimiento={rendimiento(o.jugador.id)} />
             ))}
           </ul>
         </>

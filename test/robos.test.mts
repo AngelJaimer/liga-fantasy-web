@@ -166,3 +166,20 @@ test("los baratos y los entrenadores tienen su propio modelo, y no entran en los
   assert.equal(evaluarRobo(barato, soloSeguros(con))!.proyeccion, null);
   assert.equal(evaluarRobo(jugador("mister"), soloSeguros(con))!.proyeccion, null);
 });
+
+test("puja según el plazo: hasta el partido solo cuentan las ofertas que caben", () => {
+  const j: EnMercado = { id: "sube", nombre: "sube", posicion: null, club: null, valor: 10e6, precio: 10e6, cierra: enHoras(24), deManager: false };
+  const puja = (plazo: "partido" | "7" | "14", partido: number | null = null) =>
+    evaluarMercado([j], p, AHORA, plazo, () => partido && AHORA + partido * 86_400_000)[0];
+  assert.equal(puja("7").puja, 11e6 * 1.05);
+  assert.equal(puja("14").puja, 13e6 * 1.05);
+  // Se compra en 1 día y juega en 8 y medio: siete ofertas, la última en el día 8.
+  const lejos = puja("partido", 8.5);
+  assert.equal(lejos.venta!.en, AHORA + 8 * 86_400_000);
+  assert.ok(Math.abs(lejos.puja! - (11e6 + 2e6 / 7) * 1.05) < 1);
+  // Una sola oferta puede ser buena o mala: de media, el valor. Con dos, un 2,5 % más.
+  assert.ok(Math.abs(puja("partido", 2.5).puja! - (10e6 + (1e6 * 2) / 7)) < 1);
+  assert.ok(Math.abs(puja("partido", 3.5).puja! - (10e6 + (1e6 * 3) / 7) * 1.025) < 1);
+  // Sin tiempo para venderlo, y sin saber cuándo juega.
+  assert.deepEqual([puja("partido", 1.5).puja, puja("partido", 1.5).venta, puja("partido").puja], [0, null, null]);
+});

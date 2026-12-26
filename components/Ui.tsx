@@ -132,6 +132,28 @@ export function Segmentos<T extends string>({ opciones, valor, onCambio, etiquet
   );
 }
 
+/** Cambia cómo se calcula lo que se ve, sin quitar nada: elegir uno. */
+export function Selector<T extends string>({ opciones, valor, onCambio, etiqueta }: Opciones<T>) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-sm">
+      <span className="text-neutral-400">{etiqueta}</span>
+      <div role="group" aria-label={etiqueta} className="flex shrink-0 rounded-full bg-neutral-900 p-1">
+        {opciones.map(([id, nombre]) => (
+          <button
+            key={id}
+            type="button"
+            aria-pressed={valor === id}
+            onClick={() => onCambio(id)}
+            className="min-h-9 whitespace-nowrap rounded-full px-3 text-neutral-300 hover:text-neutral-50 aria-pressed:bg-neutral-700 aria-pressed:font-medium aria-pressed:text-neutral-50"
+          >
+            {nombre}
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 /** Se enciende y se apaga solo. */
 export const Filtro = ({ activo, onCambio, children }: { activo: boolean; onCambio: () => void; children: ReactNode }) => (
   <button type="button" aria-pressed={activo} onClick={onCambio} className={CHIP}>{children}</button>

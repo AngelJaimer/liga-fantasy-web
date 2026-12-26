@@ -488,7 +488,7 @@ export function analizar(
       const tope = paraPujar === null ? o.puja : Math.min(o.puja, paraPujar);
       pujar.push({
         ...base(j),
-        accion: `Puja, sin pasar de ${millones(tope)}`,
+        accion: `Puja, sin pasar de ${millones(tope)}${tope === o.puja ? " (a 14 días)" : ""}`,
         motivos: [
           `Se espera que gane ${millones(p14 - minimo)} en 14 días`,
           ...(elegido === "agresivo" && !llega(tope) && ultimaOferta && alVender !== null
