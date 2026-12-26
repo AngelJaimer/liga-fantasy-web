@@ -1,11 +1,12 @@
 import type { ReactNode } from "react";
 import Dato from "@/components/Dato";
+import HistoricoValor from "@/components/HistoricoValor";
 import Rendimiento from "@/components/Rendimiento";
 import { Barra, Desplegable, Etiqueta, FILAS, Importe, Info, Jugador, useVerMas, type Tono } from "@/components/Ui";
 import { ESTADOS, clubCorto, fechaHora, pct } from "@/lib/formato";
 import type { Consejo, Contexto, Desbloqueo, Inteligencia, Plan } from "@/lib/inteligencia";
 import type { Rendimiento as DatosRendimiento } from "@/lib/rendimiento";
-import { textoRestante } from "@/lib/robos";
+import { textoRestante, type Tendencia } from "@/lib/robos";
 
 const TONO_PARTIDO: Record<string, Tono> = { favorable: "bien", normal: "neutro", "difícil": "mal" };
 const sinSigno = (n: number) => pct(n).replace("+", "");
@@ -26,7 +27,10 @@ const Motivos = ({ children }: { children: ReactNode }) => (
   <ul className="list-outside list-disc space-y-1 pl-4 text-sm text-neutral-300 marker:text-neutral-500">{children}</ul>
 );
 
-function FilaConsejo({ c, ahora, rendimiento }: { c: Consejo; ahora: number; rendimiento: DatosRendimiento | null }) {
+/** `clausula`: la que tiene hoy, si es de alguien de la liga. */
+export type Historico = { t: Tendencia | null; clausula?: number };
+
+function FilaConsejo({ c, ahora, rendimiento, historico }: { c: Consejo; ahora: number; rendimiento: DatosRendimiento | null; historico: Historico }) {
   const { estado } = c.contexto;
   return (
     <li>
@@ -64,6 +68,7 @@ function FilaConsejo({ c, ahora, rendimiento }: { c: Consejo; ahora: number; ren
         {/* El partido adelantado ya está en los motivos. */}
         <Rendimiento r={rendimiento && c.adelantado ? { ...rendimiento, adelantados: [] } : rendimiento} />
         <ProximoPartido c={c.contexto} ahora={ahora} />
+        <HistoricoValor {...historico} />
       </Desplegable>
     </li>
   );
@@ -103,8 +108,8 @@ export function Seccion({ icono, titulo, ayuda, urgente, n, children }: { icono:
   );
 }
 
-export const FilasConsejo = ({ lista, limite, ahora, rendimiento }: { lista: Consejo[]; limite: number; ahora: number; rendimiento: (id: string) => DatosRendimiento | null }) =>
-  lista.slice(0, limite).map((c) => <FilaConsejo key={c.id} c={c} ahora={ahora} rendimiento={rendimiento(c.id)} />);
+export const FilasConsejo = ({ lista, limite, ahora, rendimiento, historico }: { lista: Consejo[]; limite: number; ahora: number; rendimiento: (id: string) => DatosRendimiento | null; historico: (id: string) => Historico }) =>
+  lista.slice(0, limite).map((c) => <FilaConsejo key={c.id} c={c} ahora={ahora} rendimiento={rendimiento(c.id)} historico={historico(c.id)} />);
 
 export function FilaPlan({ p, disponible, limite }: { p: Plan; disponible: number; limite: Inteligencia["limite"] }) {
   const { robo, venta } = p;

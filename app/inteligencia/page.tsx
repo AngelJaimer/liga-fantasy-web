@@ -98,6 +98,10 @@ export default function InteligenciaPage() {
   const conIdeas = ideas ? SECCIONES.filter((x) => ideas[x.id].length > 0) : [];
   const sinIdeas = ideas ? SECCIONES.filter((x) => ideas[x.id].length === 0) : [];
 
+  const historico = (id: string) => ({
+    t: proy?.jugadores[id] ?? null,
+    clausula: datos?.jugadores.find((j) => j.id === id)?.clausula ?? undefined,
+  });
   const rendimiento = (id: string) => rendimientoDe(id, partidos, alineaciones, ahora);
   const esMio = miEquipo === propio;
 
@@ -126,7 +130,7 @@ export default function InteligenciaPage() {
           <div className="grid items-start gap-6 lg:grid-cols-2">
             {conIdeas.map((x) => (
               <Seccion key={x.id} icono={x.icono} titulo={x.titulo} urgente={x.urgente} ayuda={<p>{x.ayuda}</p>} n={ideas[x.id].length}>
-                {(limite) => <FilasConsejo lista={ideas[x.id]} limite={limite} ahora={ahora} rendimiento={rendimiento} />}
+                {(limite) => <FilasConsejo lista={ideas[x.id]} limite={limite} ahora={ahora} rendimiento={rendimiento} historico={historico} />}
               </Seccion>
             ))}
             {ideas.planes.length > 0 && disponible !== null && (

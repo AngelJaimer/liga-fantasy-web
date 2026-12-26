@@ -9,11 +9,11 @@ const DIAS_TABLA = 10;
 
 /** Lo que se espera, el gráfico de 30 días y, si se pide, el cambio de cada día. */
 export default function HistoricoValor({
-  t, clausula, proyeccion, children,
+  t, clausula, proyeccion = null, children,
 }: {
   t: Tendencia | null;
   clausula?: number;
-  proyeccion: Proyeccion | null;
+  proyeccion?: Proyeccion | null;
   /** Datos exactos de cada pestaña. */
   children?: ReactNode;
 }) {
@@ -31,7 +31,7 @@ export default function HistoricoValor({
           ))}
         </div>
       )}
-      <div className="grid grid-cols-2 gap-3">{children}</div>
+      {children && <div className="grid grid-cols-2 gap-3">{children}</div>}
       {t ? (
         <>
           <GraficoValor t={t} clausula={clausula} />
