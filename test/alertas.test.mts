@@ -28,7 +28,9 @@ const listos = (d: DatosLiga) => robosListos(aperturas(d, 0, AHORA), d, proy).ma
 
 test("solo avisa de robos rentables, pagables, de rivales y que jueguen", () => {
   assert.deepEqual(listos(datos([jugador("a"), jugador("b", { clausula: 10.5 * M })])), ["b", "a"]);
-  assert.deepEqual(listos(datos([jugador("a", { clausula: 12.5 * M })])), []);
+  // En 7 días valdrá 12, y vendido a LaLiga se cobrarían 12,6.
+  assert.deepEqual(listos(datos([jugador("a", { clausula: 12.5 * M })])), ["a"]);
+  assert.deepEqual(listos(datos([jugador("a", { clausula: 12.7 * M })])), []);
   assert.deepEqual(listos(datos([jugador("a")], 10 * M)), []);
   assert.deepEqual(listos(datos([jugador("a")], -72 * M)), []);
   assert.deepEqual(listos(datos([jugador("a", { estado: "injured" })])), []);
@@ -49,7 +51,7 @@ test("el mensaje dice cuánto falta y avisa si no se conoce el saldo", () => {
   const d = datos([jugador("a")], null);
   const texto = mensajeRobos(robosListos(aperturas(d, 0, AHORA), d, proy), d, AHORA);
   assert.match(texto, /Ja \(Rival\), en 5 min/);
-  assert.match(texto, /Cláusula 11,0 M€ · valor 10,0 M€ · en 7 días 12,0 M€ \(\+1,0 M€\)/);
+  assert.match(texto, /Cláusula 11,0 M€ · valor 10,0 M€ · vendido en 7 días, unos 12,6 M€ \(\+1,6 M€\)/);
   assert.match(texto, /comprueba si te llega/);
 });
 

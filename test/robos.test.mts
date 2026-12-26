@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  riesgoDePerder, abreEn, buscarRobos, cuentaAtras, evaluarMercado, evaluarRobo, margen, precioDe, textoRestante, ventanaCerradaHasta } from "../lib/robos.ts";
+  riesgoDePerder, abreEn, buscarRobos, cuentaAtras, evaluarMercado, evaluarRobo, margen, margenMaximo, precioDe, textoRestante, ventanaCerradaHasta } from "../lib/robos.ts";
 import type { Filtros, Proyecciones } from "../lib/robos.ts";
 import type { DatosLiga, EnMercado, JugadorLiga } from "../worker/src/laliga.ts";
 
@@ -121,11 +121,12 @@ test("a quien sigue bloqueado y sube se le calcula lo que costará al abrirse", 
   assert.equal(abre(7).pagaras, Math.round(proyeccion![7])); // la cláusula sube con el valor
   assert.equal(abre(7, { clausula: 90e6 }).pagaras, 90e6);
   assert.equal(abre(-1).pagaras, 10e6); // ya abierta: se paga lo de hoy
-  assert.equal(margen(abre(7)), proyeccion![14] - abre(7).pagaras);
+  assert.equal(margen(abre(7)), proyeccion![14] * 1.05 - abre(7).pagaras);
+  assert.equal(margenMaximo(abre(7)), proyeccion![14] * 1.1 - abre(7).pagaras);
 });
 
 test("buen precio: gana un 3 % o más, un chollo desde el 10 %, y el valor tiene que llegar", () => {
-  const robo = (futuro: number, x = {}) => ({ clausula: 10e6, pagaras: 10e6, prob14: 0.8, proyeccion: { 7: futuro, 14: futuro, 30: futuro }, ...x }) as never;
+  const robo = (cobro: number, x = {}, futuro = cobro / 1.05) => ({ clausula: 10e6, pagaras: 10e6, prob14: 0.8, proyeccion: { 7: futuro, 14: futuro, 30: futuro }, ...x }) as never;
   assert.equal(precioDe(robo(11e6)), "chollo");
   assert.equal(precioDe(robo(10.3e6)), "bueno");
   assert.equal(precioDe(robo(10.2e6)), null);
@@ -133,4 +134,15 @@ test("buen precio: gana un 3 % o más, un chollo desde el 10 %, y el valor tiene
   assert.equal(precioDe(robo(11e6, { pagaras: 10.8e6 })), null); // al abrirse costará más que hoy
   assert.equal(precioDe(robo(550_000, { pagaras: 500_000 })), null); // un 10 %, pero son 50.000 €
   assert.equal(precioDe(robo(0, { proyeccion: null })), null);
+});
+
+test("recuperar cuenta las ofertas de LaLiga, y sin ellas solo el valor", () => {
+  // Hoy vale 10; el valor no pasa de ahí, pero la mitad de las veces alguna oferta llega a 10,5.
+  const ofertas = Array.from({ length: 101 }, (_, i) => 1 + i / 1000);
+  const con = { ...modelo, grupos: modelo.grupos.map((g) => ({ ...g, maximos: Array(101).fill(1), ofertas })) };
+  const prob = (clausula: number, m: object) =>
+    evaluarRobo(jugador("sube", { clausula }), { ...p, modelos: { "7": m, "14": m, "30": m } } as Proyecciones)!.prob14!;
+  assert.ok(Math.abs(prob(10.5e6, con) - 0.5) < 0.02);
+  assert.equal(prob(11.5e6, con), 0);
+  assert.equal(prob(10.5e6, { ...con, grupos: con.grupos.map((g) => ({ ...g, ofertas: undefined })) }), 0);
 });

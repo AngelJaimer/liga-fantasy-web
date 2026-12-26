@@ -10,6 +10,7 @@ import {
   abreEn,
   buscarRobos,
   margen,
+  margenMaximo,
   textoRestante,
   type Filtros,
   type Orden,
@@ -86,7 +87,8 @@ function TarjetaRobo({ r, dueno, ahora }: { r: Robo; dueno: string; ahora: numbe
           </span>
           {m !== null && (
             <span className="block text-neutral-400">
-              Margen a 14 d: <span className={colorCambio(m)}>{corto(m)}</span>
+              Margen potencial 14D: <span className={colorCambio(margenMaximo(r))}>{corto(margenMaximo(r))}</span>
+              <span className="block text-xs leading-5">Con una venta normal: <span className={colorCambio(m)}>{corto(m)}</span></span>
             </span>
           )}
         </div>
@@ -139,7 +141,7 @@ export default function Robos({ datos }: { datos: DatosVivos }) {
         <Campo titulo="Ordenar por">
           <select className={CONTROL} value={f.orden} onChange={(e) => cambiar({ orden: e.target.value as Orden })}>
             <option value="prob">Recuperar en 14 d</option>
-            <option value="margen">Margen a 14 d</option>
+            <option value="margen">Margen potencial 14D</option>
             <option value="sobrecoste">Cláusula vs. valor</option>
             <option value="clausula">Más baratos</option>
           </select>
@@ -206,10 +208,18 @@ export default function Robos({ datos }: { datos: DatosVivos }) {
         </p>
         <Explicacion>
           <p>
-            Recuperar es que el valor llegue a lo que pagas de cláusula en algún momento de los 14 días que
-            dura el bloqueo, o en 7. La probabilidad y la proyección son estimaciones propias, según lo que
-            hicieron esta temporada los jugadores con un cambio diario parecido. No tienen en cuenta lesiones
-            ni partidos.
+            LaLiga ofrece cada día entre un 10 % menos y un 10 % más del valor por quien pones a la venta.
+            Recuperar es que alguna de esas ofertas llegue a lo que pagas de cláusula en los 14 días que dura
+            el bloqueo, o en 7.
+          </p>
+          <p>
+            El margen potencial es el valor esperado en 14 días más un 10 %, la oferta máxima de LaLiga, menos
+            lo que pagas. Esa oferta sale pocas veces: una venta normal es un 5 % por encima del valor, lo habitual
+            si esperas a una buena oferta.
+          </p>
+          <p>
+            Son estimaciones propias, según lo que hicieron esta temporada los jugadores con un cambio diario
+            parecido. No tienen en cuenta lesiones ni partidos.
           </p>
         </Explicacion>
       </div>

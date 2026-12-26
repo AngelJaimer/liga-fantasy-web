@@ -6,10 +6,10 @@ import { quienPuedePagar } from "./pagadores.ts";
 import {
   GANANCIA_MINIMA,
   NO_JUEGA,
-  abreEn,
+  abreEn, alVender as cobroDe,
   evaluarMercado,
   evaluarRobo, riesgoDePerder, type Riesgo,
-  maximoEn14,
+  margen, maximoEn14,
   textoRestante, valorDentroDe,
   type Proyecciones,
 } from "./robos.ts";
@@ -258,7 +258,7 @@ export function analizar(
         .flatMap((j) => {
           const robo = evaluarRobo(j, proy, ahora);
           return robo?.proyeccion
-            ? [{ robo, desde: robableEn(j, datos.semana, ahora), perdida: robo.proyeccion[14] - robo.pagaras, pagadores: quienPuedePagar(datos.saldos, robo.pagaras, miEquipo) }]
+            ? [{ robo, desde: robableEn(j, datos.semana, ahora), perdida: margen(robo)!, pagadores: quienPuedePagar(datos.saldos, robo.pagaras, miEquipo) }]
             : [];
         })
         .filter((e) => e.desde < vuelven)
@@ -509,15 +509,15 @@ export function analizar(
     const p7 = robo?.proyeccion?.[7] ?? null;
     const contexto = ctx(j);
     const juega = !NO_JUEGA.includes(contexto.estado ?? "");
-    if (enMercado.has(j.id) && !abre && juega && p7 !== null && p7 > j.clausula) {
-      const roi = p7 / j.clausula - 1;
+    if (enMercado.has(j.id) && !abre && juega && p7 !== null && cobroDe(p7) > j.clausula) {
+      const roi = cobroDe(p7) / j.clausula - 1;
       const cambio = robo?.cambioDiario ?? 0;
       const { buenos, malos } = motivosRendimiento(contexto);
       robar.push({
         ...base(j),
         accion: `Paga su cláusula: ${millones(j.clausula)}`,
         motivos: [
-          `En 7 días se espera que valga ${millones(p7 - j.clausula)} más de lo que pagas (+${decimal(roi * 100)}%)`,
+          `Vendiéndolo a LaLiga en 7 días ganarías unos ${millones(cobroDe(p7) - j.clausula)} (+${decimal(roi * 100)}%)`,
           `Su valor ${cambio >= 0 ? "subió" : "bajó"} un ${decimal(Math.abs(cambio) * 100)}% en el último cambio`,
           ...avisoDueno(j.equipoId),
           ...buenos,
@@ -550,7 +550,7 @@ export function analizar(
       if (!robo?.proyeccion || llega(robo.pagaras) || abre > ahora + DIAS_FICHAR * DIA_MS || NO_JUEGA.includes(contexto.estado ?? "")) return [];
       // Los 14 días de proyección cuentan desde hoy: si aún no se ha abierto, 7 se quedan cortos.
       const dias = abre ? 14 : 7;
-      const meta = robo.proyeccion[dias];
+      const meta = cobroDe(robo.proyeccion[dias]);
       const venta = meta > robo.pagaras ? ventasPara(robo.pagaras - disponible, plantilla) : null;
       if (!venta) return [];
       // Volver a cero hay que hacerlo igual: solo cuenta lo que cuestan las ventas de más.
