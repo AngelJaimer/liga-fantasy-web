@@ -91,12 +91,17 @@ negativo no se puede.
 **Lo que cuesta un jugador aún bloqueado:** su cláusula nunca está por debajo de su valor, así
 que el margen se calcula con lo que se espera que cueste el día que se abra.
 
+**Lo que se gana con un robo:** LaLiga ofrece cada día entre un 10 % menos y un 10 % más del valor
+por quien está a la venta. El margen potencial a 14 días cuenta con la oferta máxima. Para marcar
+los buenos precios y dar consejos y avisos se usa una venta normal, un 5 % por encima. En 79 robos
+reales vendidos luego a LaLiga se ganaron 140 M€: así salían 127 M€, y contando solo el valor, 22 M€.
+
 **Cómo se calcula la probabilidad de recuperar una cláusula:** se agrupan todos
 los casos de la temporada por el último cambio diario de valor y se mira en qué
-fracción el valor alcanzó el precio de la cláusula en los 7 o 14 días
-siguientes. Es una estimación propia: no sabe de lesiones, partidos ni
+fracción alguna de las ofertas diarias de LaLiga alcanzó el precio de la cláusula en
+los 7 o 14 días siguientes; las ofertas se simulan al azar sobre los valores reales. Es una estimación propia: no sabe de lesiones, partidos ni
 traspasos. Cada ejecución la valida entrenando con lo antiguo y midiendo el
-error en los 15 días más recientes (`validacion` en el JSON). El 24/12/2026 el
+error en los 15 días más recientes (`validacion` en el JSON, que mide hasta dónde llega el valor). El 24/12/2026 el
 error (Brier) a 14 días fue 0,10 frente a 0,17 sin modelo, y a 7 días 0,06 frente
 a 0,12. Es algo optimista en las
 probabilidades bajas.

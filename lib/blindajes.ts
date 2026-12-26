@@ -1,7 +1,7 @@
 import type { DatosLiga, JugadorLiga, Semana } from "../worker/src/laliga";
 import type { Rapidez } from "../worker/src/saldos";
 import { quienPuedePagar, type Pagadores } from "./pagadores.ts";
-import { abreEn, evaluarRobo, ventanaCerradaHasta, type Proyecciones, type Robo } from "./robos.ts";
+import { abreEn, evaluarRobo, margen, ventanaCerradaHasta, type Proyecciones, type Robo } from "./robos.ts";
 
 const HORA_MS = 3_600_000;
 /** Por menos no merece la pena gastar un blindaje. */
@@ -42,9 +42,10 @@ export function enPeligro(datos: DatosLiga, equipoId: string, proy: Proyecciones
       const robo = evaluarRobo(j, proy, ahora);
       const p14 = robo?.proyeccion?.[14];
       if (!robo || p14 == null || p14 < j.valor || (evaluarRobo(j, proy)?.prob14 ?? 0) < minimo) return [];
+      const perdida = margen(robo)!;
       const pagadores = quienPuedePagar(datos.saldos, robo.pagaras, equipoId);
-      if (p14 - robo.pagaras < PERDIDA_MINIMA || (pagadores && pagadores.seguro.length + pagadores.quiza.length === 0)) return [];
-      return [{ robo, desde: robableEn(j, datos.semana, ahora), perdida: p14 - robo.pagaras, pagadores }];
+      if (perdida < PERDIDA_MINIMA || (pagadores && pagadores.seguro.length + pagadores.quiza.length === 0)) return [];
+      return [{ robo, desde: robableEn(j, datos.semana, ahora), perdida, pagadores }];
     })
     .sort((a, b) => b.perdida - a.perdida);
 }

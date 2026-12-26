@@ -4,7 +4,7 @@ import { Aviso, Cambio, Explicacion, Importe, Jugador, Segmentos } from "@/compo
 import { colorCambio, fechaHora } from "@/lib/formato";
 import { useLiga } from "@/lib/LigaProvider";
 import type { DatosVivos } from "@/lib/ligaViva";
-import { cuentaAtras, evaluarRobo, margen, precioDe, textoRestante, type Precio } from "@/lib/robos";
+import { cuentaAtras, evaluarRobo, margen, margenMaximo, precioDe, textoRestante, type Precio } from "@/lib/robos";
 
 const ETIQUETA: Record<Precio, [string, string]> = {
   chollo: ["Chollo", "bg-emerald-400 text-neutral-950"],
@@ -41,9 +41,13 @@ export default function CuentaAtras({ datos }: { datos: DatosVivos }) {
         />
         <Explicacion titulo="Qué es un buen precio">
           <p>
-            Se compara lo que costará al abrirse con lo que se espera que valga dentro de 14 días. Con un 3 % de ganancia o
-            más es un buen precio, y con un 10 % o más, un chollo, siempre que en al menos la mitad de los casos parecidos el
-            valor llegara a la cláusula. «Goloso» marca a los tuyos que a un rival le saldrían a buen precio.
+            Se compara lo que costará al abrirse con lo que cobrarías al venderlo a LaLiga en 14 días. Con un 3 % de ganancia o
+            más es un buen precio, y con un 10 % o más, un chollo, siempre que en al menos la mitad de los casos parecidos
+            alguna oferta llegara a la cláusula. «Goloso» marca a los tuyos que a un rival le saldrían a buen precio.
+          </p>
+          <p>
+            LaLiga ofrece cada día entre un 10 % menos y un 10 % más del valor. El margen cuenta con vender un 5 % por
+            encima, que es lo normal, y el potencial, con la oferta máxima.
           </p>
           <p>
             La cláusula sube con el jugador si su valor la supera, y su dueño también puede subirla o blindarlo. Es una
@@ -83,8 +87,11 @@ export default function CuentaAtras({ datos }: { datos: DatosVivos }) {
                       <span className="block text-xs leading-5 text-neutral-400">al abrirse, unos <Importe n={robo.pagaras} /></span>
                     )}
                   </Dato>
-                  <Dato titulo={tuyo ? "Ganaría un rival" : "Ganas en 14 d"}>
+                  <Dato titulo={tuyo ? "Ganaría un rival" : "Margen 14D"}>
                     <span className={gana == null ? "text-neutral-400" : tuyo ? "" : colorCambio(gana)}><Importe n={gana} /></span>
+                    {robo && margenMaximo(robo) !== null && (
+                      <span className="block text-xs leading-5 text-neutral-400">potencial <Importe n={margenMaximo(robo)} /></span>
+                    )}
                     {precio && (
                       <span className="block">
                         <span className={`inline-block whitespace-nowrap rounded px-1.5 text-xs font-semibold leading-5 ${tuyo ? "bg-amber-300/15 text-amber-200" : ETIQUETA[precio][1]}`}>

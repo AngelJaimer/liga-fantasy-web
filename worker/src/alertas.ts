@@ -1,5 +1,5 @@
 import { blindajesLibres, enPeligro, esRapido, robableEn, type EnPeligro } from "../../lib/blindajes.ts";
-import { NO_JUEGA, abreEn, evaluarRobo, type Proyecciones, type Robo } from "../../lib/robos.ts";
+import { NO_JUEGA, abreEn, alVender, evaluarRobo, type Proyecciones, type Robo } from "../../lib/robos.ts";
 import type { DatosLiga, JugadorLiga } from "./laliga.ts";
 
 const MINUTO = 60_000;
@@ -33,7 +33,7 @@ export function robosListos(lista: Apertura[], datos: DatosLiga, p: Proyecciones
     .filter(({ jugador: j }) => disponible === null || j.clausula! <= disponible)
     .flatMap(({ jugador, abre }) => {
       const robo = evaluarRobo(jugador, p);
-      const ganancia = robo?.proyeccion ? robo.proyeccion[7] - robo.clausula : 0;
+      const ganancia = robo?.proyeccion ? alVender(robo.proyeccion[7]) - robo.clausula : 0;
       return robo && ganancia > 0 ? [{ ...robo, abre, ganancia }] : [];
     })
     .sort((a, b) => b.ganancia - a.ganancia);
@@ -53,7 +53,7 @@ export function mensajeRobos(robos: RoboListo[], datos: DatosLiga, ahora: number
   const lineas = robos.slice(0, MAX_ROBOS).map(
     (r) =>
       `${r.jugador.nombre} (${equipo(r.jugador.equipoId)}), en ${Math.max(1, Math.round((r.abre - ahora) / MINUTO))} min\n` +
-      `Cláusula ${millones(r.clausula)} · valor ${millones(r.jugador.valor)} · en 7 días ${millones(r.proyeccion![7])} (+${millones(r.ganancia)})` +
+      `Cláusula ${millones(r.clausula)} · valor ${millones(r.jugador.valor)} · vendido en 7 días, unos ${millones(alVender(r.proyeccion![7]))} (+${millones(r.ganancia)})` +
       (blindajesLibres(datos, r.jugador.equipoId) === 0 ? "\nA su mánager no le quedan blindajes" : "") +
       (r.jugador.estado === "doubtful" ? "\nOjo: es duda" : "")
   );

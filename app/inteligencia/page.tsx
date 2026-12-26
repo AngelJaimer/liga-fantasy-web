@@ -109,7 +109,7 @@ function TarjetaPlan({ p, disponible, limite }: { p: Plan; disponible: number; l
       {robo && (
         <div className="grid grid-cols-3 gap-3">
           <Dato titulo="Cláusula"><Importe n={robo.precio} /></Dato>
-          <Dato titulo={`Proyección ${robo.dias} d`}><Importe n={robo.meta} /></Dato>
+          <Dato titulo={`Lo venderías en ${robo.dias} d`}><Importe n={robo.meta} /></Dato>
           <Dato titulo="Ganas"><Importe n={p.gana} /></Dato>
         </div>
       )}

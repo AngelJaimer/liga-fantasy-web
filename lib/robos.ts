@@ -3,7 +3,9 @@ import type { DatosLiga, EnMercado, JugadorLiga, Semana } from "../worker/src/la
 type Grupo = { casos: number; mediana: number;
   /** Faltan en las proyecciones publicadas antes de añadir el riesgo. */
   cae?: number;
-  peor?: number; maximos: number[] };
+  peor?: number; maximos: number[];
+  /** La mejor oferta de LaLiga en el plazo. Falta en las proyecciones antiguas. */
+  ofertas?: number[] };
 type Modelo = { bordes: number[]; grupos: Grupo[] };
 
 export type Tendencia = {
@@ -34,8 +36,8 @@ export type Robo = {
   cambioDiario: number | null;
   proyeccion: Proyeccion | null;
   /**
-   * Probabilidad (0-1) de que el valor llegue a la cláusula en ese plazo. El
-   * principal es 14 días: lo que dura el bloqueo de una cláusula.
+   * Probabilidad (0-1) de que alguna oferta de LaLiga llegue a la cláusula en ese plazo.
+   * El principal es 14 días: lo que dura el bloqueo de una cláusula.
    */
   prob7: number | null;
   prob14: number | null;
@@ -68,9 +70,9 @@ function grupoDe(modelo: Modelo, cambio: number): Grupo {
 }
 
 function probabilidad(grupo: Grupo, multiplo: number): number | null {
-  if (multiplo <= 1) return 1;
-  if (grupo.maximos.length === 0) return null;
-  return grupo.maximos.filter((m) => m >= multiplo).length / grupo.maximos.length;
+  const topes = grupo.ofertas ?? grupo.maximos;
+  if (topes.length === 0 || (!grupo.ofertas && multiplo <= 1)) return multiplo <= 1 ? 1 : null;
+  return topes.filter((m) => m >= multiplo).length / topes.length;
 }
 
 function ultimoCambio(t: Tendencia | null): number | null {
@@ -155,9 +157,23 @@ export type Filtros = {
   orden: Orden;
 };
 
-/** Lo que se ganaría a 14 días según la proyección, pagando lo que cueste al abrirse. */
+/**
+ * LaLiga ofrece cada día entre un 10 % menos y un 10 % más del valor, y se puede esperar a una
+ * buena. En 727 ventas reales se cobró de media un 4,8 % más.
+ */
+const VENTA_NORMAL = 1.05;
+const VENTA_MAXIMA = 1.1;
+/** Lo que se suele cobrar al vender a LaLiga a quien vale `valor`. */
+export const alVender = (valor: number) => valor * VENTA_NORMAL;
+
+/** Lo que se ganaría vendiéndolo a LaLiga dentro de 14 días, pagando lo que cueste al abrirse. */
 export function margen(r: Robo): number | null {
-  return r.proyeccion === null ? null : r.proyeccion[14] - r.pagaras;
+  return r.proyeccion === null ? null : alVender(r.proyeccion[14]) - r.pagaras;
+}
+
+/** Margen potencial: lo mismo, si toca la oferta más alta que hace LaLiga. */
+export function margenMaximo(r: Robo): number | null {
+  return r.proyeccion === null ? null : r.proyeccion[14] * VENTA_MAXIMA - r.pagaras;
 }
 
 /** Lo que tiene que ganar, sobre lo que cuesta, para que compense. */
@@ -168,7 +184,7 @@ const GANANCIA_SUELO = 100_000;
 
 export type Precio = "chollo" | "bueno";
 
-/** Si sale a cuenta pagar su cláusula cuando se abra, contando con que el valor llegue al menos la mitad de las veces. */
+/** Si sale a cuenta pagar su cláusula cuando se abra, contando con que se recupere al menos la mitad de las veces. */
 export function precioDe(r: Robo): Precio | null {
   const gana = margen(r);
   if (gana === null || gana < GANANCIA_SUELO || (r.prob14 ?? 0) < 0.5) return null;
@@ -185,7 +201,7 @@ export function buscarRobos(
   const nulosAlFinal = (n: number | null) => n ?? -Infinity;
   const clave: Record<Orden, (r: Robo) => number> = {
     prob: (r) => nulosAlFinal(r.prob14),
-    margen: (r) => nulosAlFinal(margen(r)),
+    margen: (r) => nulosAlFinal(margenMaximo(r)),
     sobrecoste: (r) => -r.sobrecoste,
     clausula: (r) => -r.clausula,
   };

@@ -5,8 +5,9 @@
  *
  * No es una predicción oficial. Se agrupan todos los casos de la temporada por
  * su cambio diario (en 8 grupos iguales) y se mira qué pasó después: hasta dónde
- * llegó el valor en 7, 14 y 30 días. La probabilidad de recuperar una cláusula es
- * la fracción de casos parecidos cuyo valor alcanzó ese múltiplo.
+ * llegó el valor en 7, 14 y 30 días, y hasta dónde la mejor de las ofertas que LaLiga
+ * hace cada día por quien está a la venta. La probabilidad de recuperar una cláusula es
+ * la fracción de casos parecidos en los que alguna oferta alcanzó ese múltiplo.
  */
 import { writeFileSync } from "node:fs";
 import path from "node:path";
@@ -21,6 +22,8 @@ const GRUPOS = 8;
 const VALOR_MINIMO = 1_000_000;
 const DIAS_VALIDACION = 15;
 const DIAS_GRAFICO = 31;
+/** LaLiga ofrece cada día al azar entre un 10 % menos y un 10 % más del valor. */
+const MARGEN_OFERTA = 0.1;
 
 const dia = (fecha) => Math.round(Date.parse(fecha) / 86_400_000);
 const redondear = (n) => Math.round(n * 10_000) / 10_000;
@@ -29,19 +32,32 @@ function cuantil(ordenados, p) {
   return ordenados[Math.min(ordenados.length - 1, Math.floor(p * ordenados.length))];
 }
 
+/** Siempre los mismos números, para que el resultado solo cambie si cambian los datos. */
+function azar(semilla) {
+  let s = semilla;
+  return () => (s = (s * 48_271) % 2_147_483_647) / 2_147_483_647;
+}
+
 function casos(historicos, horizonte) {
   const salida = [];
+  const al = azar(horizonte);
   for (const { valores } of historicos) {
     for (let i = 1; i + horizonte < valores.length; i++) {
       const v = valores[i].valor;
       if (v < VALOR_MINIMO) continue;
       if (dia(valores[i + horizonte].fecha) - dia(valores[i - 1].fecha) !== horizonte + 1) continue;
       let max = 0;
-      for (let k = 1; k <= horizonte; k++) max = Math.max(max, valores[i + k].valor);
+      let oferta = 0;
+      for (let k = 1; k <= horizonte; k++) {
+        const ese = valores[i + k].valor;
+        max = Math.max(max, ese);
+        oferta = Math.max(oferta, ese * (1 - MARGEN_OFERTA + 2 * MARGEN_OFERTA * al()));
+      }
       salida.push({
         dia: dia(valores[i].fecha),
         cambio: v / valores[i - 1].valor - 1,
         max: max / v,
+        oferta: oferta / v,
         final: valores[i + horizonte].valor / v,
       });
     }
@@ -64,6 +80,8 @@ function entrenar(muestra) {
     grupos: grupos.map((g) => {
       const max = g.map((c) => c.max).sort((a, b) => a - b);
       const final = g.map((c) => c.final).sort((a, b) => a - b);
+      const oferta = g.map((c) => c.oferta).sort((a, b) => a - b);
+      const percentiles = (xs) => (g.length ? Array.from({ length: 101 }, (_, p) => redondear(cuantil(xs, p / 100))) : []);
       return {
         casos: g.length,
         mediana: g.length ? redondear(cuantil(final, 0.5)) : 1,
@@ -71,9 +89,9 @@ function entrenar(muestra) {
         cae: g.length ? redondear(final.filter((f) => f < 1).length / g.length) : 0,
         peor: g.length ? redondear(cuantil(final, 0.1)) : 1,
         // Percentiles 0..100 del máximo alcanzado, como múltiplo del valor inicial.
-        maximos: g.length
-          ? Array.from({ length: 101 }, (_, p) => redondear(cuantil(max, p / 100)))
-          : [],
+        maximos: percentiles(max),
+        // Lo mismo con la mejor oferta de LaLiga de esos días.
+        ofertas: percentiles(oferta),
       };
     }),
   };
