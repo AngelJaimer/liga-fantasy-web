@@ -50,6 +50,27 @@ export function enPeligro(datos: DatosLiga, equipoId: string, proy: Proyecciones
     .sort((a, b) => b.perdida - a.perdida);
 }
 
+export type NivelDeRobo = "alto" | "bajo";
+
+/**
+ * Probabilidad de que se lleven a un jugador en la semana en que se le abre la cláusula, aunque
+ * no sea negocio: también se roba para alinear. Sale de 365 cláusulas que se abrieron esta
+ * temporada en una liga de nueve, y se comprobó con las que vinieron después.
+ */
+export function riesgoDeRobo(j: JugadorLiga, cambioDiario: number | null, ultimas: (number | null)[]): number | null {
+  if (!j.clausula || !j.valor || cambioDiario === null || ultimas.length === 0) return null;
+  const sobrecoste = Math.min(1, Math.log(Math.max(1, j.clausula / j.valor)));
+  /** De 0 a 1: con 3 puntos de media ya interesa para alinear. */
+  const juega = Math.min(1, Math.max(0, ultimas.reduce<number>((n, p) => n + (p ?? 0), 0) / ultimas.length / 3));
+  const subida = Math.max(-3, Math.min(3, cambioDiario * 100));
+  // Ser barato solo tienta si además juega.
+  const x = -1.27 - 1.43 * sobrecoste + 0.41 * subida + juega * (0.9 - 0.29 * Math.log(Math.max(j.clausula, j.valor) / 1e7));
+  return 1 / (1 + Math.exp(-x));
+}
+
+/** De los de riesgo alto se llevaron al 54 % en una semana; de los demás, al 16 %. */
+export const nivelDeRiesgo = (p: number): NivelDeRobo => (p >= 0.35 ? "alto" : "bajo");
+
 export type PlanBlindaje = {
   /** Cuándo ponerlo; 0 si ya. */
   cuando: number;

@@ -46,7 +46,7 @@ const SECCIONES = [
   },
   {
     id: "pujar", corto: "pujas", titulo: "Puja", icono: "pujar", urgente: false,
-    ayuda: "Los vende LaLiga, te los puedes permitir y se espera que suban en 14 días.",
+    ayuda: "Los vende LaLiga, te los puedes permitir y se espera que suban. La puja máxima depende de tu estilo: Prudente cuenta con vender antes de su partido, Equilibrado en 7 días y Agresivo en 14 (con deuda, antes de la jornada).",
   },
   {
     id: "robar", corto: "robos", titulo: "Roba", icono: "robar", urgente: false,
@@ -147,6 +147,10 @@ export default function InteligenciaPage() {
                 ayuda={
                   <>
                     <p>Los tuyos que te podrán quitar en los próximos días, y desde cuándo.</p>
+                    <p>
+                      El riesgo mira el precio, los puntos y si sube, porque también se roba para alinear. En una liga real se
+                      llevaron en una semana a la mitad de los de riesgo alto y a uno de cada seis de los demás.
+                    </p>
                     <p>
                       Tienes 2 blindajes por jornada, que vuelven al cerrarse, de madrugada
                       {ideas.blindajesLibres !== null && `: te quedan ${ideas.blindajesLibres}`}

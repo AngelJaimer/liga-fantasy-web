@@ -99,9 +99,11 @@ const DESCANSO_WEB = 2 * MINUTO;
 const DESCANSO_GRUPO = 10 * MINUTO;
 /** Cuentas que se actualizan a la vez en cada repaso. */
 const CUENTAS_A_LA_VEZ = 3;
+/** Cambios del saldo propio que se guardan: de sobra para una temporada. */
+const MAX_SALDOS_REALES = 3000;
 /** Lo que se guarda de cada liga; lo demás (sesión, avisos, fichas) es común. */
 const CLAVES_LIGA = [
-  "datos", "saldosGrupo", "jornadas", "tablon", "usuarios", "subidas", "subidasPagadas", "partidas", "premium", "aperturasEn", "iniciales", "revisadoHasta", "ultimoError",
+  "datos", "saldosGrupo", "jornadas", "tablon", "usuarios", "subidas", "subidasPagadas", "partidas", "saldosReales", "premium", "aperturasEn", "iniciales", "revisadoHasta", "ultimoError",
 ] as const;
 type ClaveLiga = (typeof CLAVES_LIGA)[number];
 type Resultado<T> = { ok: true; datos: T } | { ok: false; status: number; error: string };
@@ -248,6 +250,7 @@ export class Liga extends DurableObject<Env> {
       saldos: datos.saldos,
       subidas: subidasDe(kv),
       partidas: kv.get<Record<string, Partida>>("partidas") ?? {},
+      saldosReales: kv.get<Partida[]>("saldosReales") ?? [],
       jornadas: kv.get<JornadasGuardadas>("jornadas") ?? {},
       inicios: this.kv.get<{ fechas: Record<string, string> }>("inicios")?.fechas ?? {},
       iniciales: kv.get<Inicial[]>("iniciales") ?? [],
@@ -378,6 +381,9 @@ export class Liga extends DurableObject<Env> {
     // real de cada momento dice si el seguimiento funciona.
     const partidas = { ...kv.get<Record<string, Partida>>("partidas") };
     if (miEquipo?.saldo != null) partidas[miEquipo.id] ??= { saldo: miEquipo.saldo, en: dineroEn };
+    // Con el saldo real de cada momento se puede comprobar después qué señales delatan un negativo.
+    const saldosReales = kv.get<Partida[]>("saldosReales") ?? (miEquipo && partidas[miEquipo.id] ? [partidas[miEquipo.id]] : []);
+    if (miEquipo?.saldo != null && saldosReales.at(-1)?.saldo !== miEquipo.saldo) saldosReales.push({ saldo: miEquipo.saldo, en: dineroEn });
     const base = {
       ...tablon,
       usuarios,
@@ -413,6 +419,7 @@ export class Liga extends DurableObject<Env> {
     kv.put("subidasPagadas", subidas);
     kv.delete("subidas");
     kv.put("partidas", partidas);
+    kv.put("saldosReales", saldosReales.slice(-MAX_SALDOS_REALES));
     if (jornadas) kv.put("jornadas", jornadas);
     kv.delete("ultimoError");
     this.kv.delete("ultimoError");

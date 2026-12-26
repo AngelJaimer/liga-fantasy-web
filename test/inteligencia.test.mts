@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { analizar, contextoDe, type Partidos } from "../lib/inteligencia.ts";
-import { planBlindaje } from "../lib/blindajes.ts";
+import { nivelDeRiesgo, planBlindaje, riesgoDeRobo } from "../lib/blindajes.ts";
 import type { Proyecciones } from "../lib/robos.ts";
 import type { DatosLiga, EnMercado, JugadorLiga } from "../worker/src/laliga.ts";
 
@@ -72,6 +72,18 @@ test("blindar: primero quien más se perdería, y los demás suben la cláusula"
   assert.deepEqual(r.desbloqueos.map((d) => [d.id, d.plan]), [["sube2", "blindar"], ["sube3", "blindar"]]);
   assert.deepEqual([ids(con({ Y: 1 }).blindar), ids(con({ Y: 2 }).blindar)], [[], []]);
   assert.match(con({}, [jugador("sube", "Y")]).blindar[0].accion, /^Blíndalo ya$/);
+});
+
+test("riesgo de robo: un barato que juega corre peligro aunque no sea negocio", () => {
+  const j = (valor: number, clausula: number) => jugador("x", "Y", { valor, clausula });
+  const riesgo = (...p: Parameters<typeof riesgoDeRobo>) => nivelDeRiesgo(riesgoDeRobo(...p)!);
+  assert.equal(riesgo(j(745_253, 1e6), 0.005, [7, -3, null, 6]), "alto");
+  assert.equal(riesgo(j(30e6, 34e6), 0.02, [2, 9, 14, 8]), "alto");
+  assert.equal(riesgo(j(864_678, 1e6), 0.005, [0, 0, 0, 4]), "bajo"); // barato, pero no juega
+  assert.equal(riesgo(j(37e6, 61e6), 0, [7, -1, 6, 4]), "bajo");
+  assert.ok(riesgoDeRobo(j(5e6, 6e6), 0.01, [6, 6])! > riesgoDeRobo(j(5e6, 6e6), 0.01, [0, null])!);
+  assert.equal(riesgoDeRobo(j(5e6, 6e6), null, [6]), null); // recién llegado al juego
+  assert.equal(riesgoDeRobo(j(5e6, 6e6), 0.01, []), null);
 });
 
 test("blindar: el plan busca acabar con las cláusulas cerradas", () => {
@@ -281,4 +293,22 @@ test("estilos: el prudente no se endeuda, el equilibrado hasta lo que cubren los
   assert.deepEqual([con("equilibrado", 2e6), con("agresivo", 2e6)], [[], ["sube2"]]);
   // Lo comprado hoy ya no se podría vender antes de la jornada.
   assert.deepEqual(con("agresivo", 20e6, 1), []);
+});
+
+test("estilos: cada uno puja a su plazo, y lo que se paga con deuda, hasta la jornada", () => {
+  const a = (mediana: number) => ({ ...modelo, grupos: modelo.grupos.map((g) => ({ ...g, mediana })) });
+  const plazos = { ...proy, modelos: { "7": a(1.14), "14": a(1.4), "30": a(1.5) } };
+  const d = { ...datos([], [venta("sube2", { cierra: enDias(0.5) })]), semana: { numero: 18, enJuego: false, empieza: enDias(3), cierra: enDias(6) } };
+  const con = (estilo: "prudente" | "equilibrado" | "agresivo", disponible = 50e6) =>
+    analizar(d, "Y", disponible, plazos, partidos, AHORA, 50e6, null, estilo).pujar[0];
+  // Juega en 5 días: la última oferta llega en 4 y medio, cuando valdría un 9 % más, y hay cuatro para elegir.
+  assert.match(con("prudente").accion, /sin pasar de 11,4 M€ \(vendiendo el 29 dic\)/);
+  assert.match(con("equilibrado").accion, /sin pasar de 12 M€ \(vendiendo en 7 días\)/);
+  assert.match(con("agresivo").accion, /sin pasar de 14,7 M€ \(vendiendo en 14 días\)/);
+  // La jornada empieza en 3 días: con deuda caben dos ofertas, la última a los dos días y medio.
+  const deuda = con("agresivo", 1e6);
+  assert.match(deuda.accion, /sin pasar de 10,8 M€ \(vendiendo el 27 dic\)/);
+  assert.match(deuda.motivos.join(), /Con deuda: véndelo/);
+  // Con saldo para algo más, se queda en el saldo.
+  assert.match(con("agresivo", 12e6).accion, /sin pasar de 12 M€/);
 });
