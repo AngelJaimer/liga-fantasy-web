@@ -41,6 +41,9 @@ export const fechaHora = (ms: number) =>
     minute: "2-digit",
   });
 
+/** "2 ene" */
+export const diaMes = (ms: number) => new Date(ms).toLocaleDateString("es-ES", { day: "numeric", month: "short" });
+
 export const ESTADOS: Record<string, string> = {
   injured: "Lesionado",
   doubtful: "Duda",
