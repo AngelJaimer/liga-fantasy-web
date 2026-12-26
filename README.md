@@ -77,8 +77,10 @@ vuelvan, y se intenta que acaben cuando las cláusulas ya están cerradas (`lib/
 con partido asequible; el equilibrado se endeuda hasta lo que cubrirían los suplentes; el agresivo
 usa toda la deuda y vende con la última oferta antes de la jornada. La web dice cuál conviene
 comparando lo que daría endeudarse con lo que se perdería si los rivales con dinero se llevan a
-los que quedan sin blindaje: en negativo no se pueden subir cláusulas. Por eso en negativo no
-recomienda subir ninguna: usa un blindaje si sobra, y si no, dice cuáles subir al volver a cero.
+los que quedan sin blindaje: en negativo no se pueden subir cláusulas. El estilo también decide el
+plazo de la puja máxima: hasta el partido del jugador, 7 o 14 días. Lo que el agresivo compra con
+deuda se calcula hasta la jornada, que es cuando tiene que venderlo. En negativo no se recomienda
+subir ninguna cláusula: usa un blindaje si sobra, y si no, dice cuáles subir al volver a cero.
 
 **Quién va a ser titular:** las alineaciones probables de FútbolFantasy. Las lee
 `.github/workflows/alineaciones.yml` cada media hora si el partido está cerca, y si no una o varias
@@ -121,7 +123,7 @@ La **puja rentable** de `/mercado` sale del mismo modelo: es el valor esperado a
 un 5 %, lo que se suele cobrar al vender a LaLiga (`alVender`, igual que el margen de los robos). El
 plazo se elige: hasta el próximo partido del jugador (por defecto), 7 o 14 días. Hasta el partido
 cuenta solo las ofertas diarias que caben, y con menos de cinco el extra es menor (`umbralOferta`): con
-una sola, 0 %. Liga Intelligence usa 14 días. Probado con periodos que el modelo no había visto, pagando
+una sola, 0 %. En Liga Intelligence lo decide el estilo. Probado con periodos que el modelo no había visto, pagando
 justo esa cifra se queda cerca del equilibrio: entre +0,2 % y −0,9 % de media con ventas de 2 a 6 días. La regla anterior usaba el valor más
 alto de esos 14 días y se recuperaba solo un 33 % de las veces.
 

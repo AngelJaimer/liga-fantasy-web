@@ -1,7 +1,7 @@
 import type { DatosLiga, JugadorLiga } from "../worker/src/laliga";
 import { MAX_BLINDAJES, blindajesLibres, enPeligro, esRapido, planBlindaje, robableEn, type EnPeligro } from "./blindajes.ts";
 import { ESTILOS, comparar, type Balance, type Estilo } from "./estilos.ts";
-import { fechaHora } from "./formato.ts";
+import { diaMes as diaCorto, fechaHora } from "./formato.ts";
 import { quienPuedePagar } from "./pagadores.ts";
 import {
   GANANCIA_MINIMA,
@@ -13,7 +13,7 @@ import {
   soloSeguros, textoRestante, valorDentroDe,
   type Proyecciones,
 } from "./robos.ts";
-import { adelantadosDe, type Adelantado } from "./rendimiento.ts";
+import { adelantadosDe, proximoPartido, type Adelantado } from "./rendimiento.ts";
 import { mejorOferta, proximaRenovacion, ultimaRenovacion, umbralOferta, ventasPara, type Vendible, type Venta } from "./ventas.ts";
 
 /** Probabilidad de ser titular en el próximo partido (0-1), según las alineaciones probables. */
@@ -470,7 +470,13 @@ export function analizar(
   const pujar: (Consejo & { orden: number })[] = [];
   const robar: (Consejo & { orden: number })[] = [];
   const candidatos: { j: JugadorLiga | NonNullable<DatosLiga["mercado"]>[number]; precio: number; via: string; p14: number | null }[] = [];
-  for (const o of evaluarMercado(datos.mercado ?? [], proy, ahora)) {
+  // Sin fecha de partido, como si jugara en una semana.
+  const juegaEn = (id: string) => proximoPartido(id, partidos, ahora)?.fecha ?? ahora + 7 * DIA_MS;
+  // Lo que el agresivo compra con deuda lo vende antes de la jornada: ahí no valen 14 días.
+  const conDeuda = elegido === "agresivo"
+    ? new Map(evaluarMercado(datos.mercado ?? [], proy, ahora, "partido", (id) => Math.min(juegaEn(id), proximaJornada ?? Infinity)).map((o) => [o.jugador.id, o]))
+    : null;
+  for (const o of evaluarMercado(datos.mercado ?? [], proy, ahora, estilo.plazo, juegaEn)) {
     const j = o.jugador;
     // Un mánager casi nunca acepta una oferta: a los suyos solo se llega por la cláusula.
     if (idsMios.has(j.id) || j.deManager) continue;
@@ -483,16 +489,28 @@ export function analizar(
     if ((paraPujar !== null && minimo > paraPujar) || NO_JUEGA.includes(contexto.estado ?? "")) continue;
     const p14 = o.proyeccion?.[14] ?? null;
     const seguro = elegido !== "prudente" || contexto.dificultad !== "difícil";
-    if (o.puja && o.puja > minimo && p14 !== null && p14 > minimo && seguro && (contexto.titular ?? 1) >= estilo.titular) {
+    let { puja, venta } = o;
+    let hastaFecha = estilo.plazo === "partido";
+    const corta = conDeuda?.get(j.id);
+    if (corta && puja !== null && disponible !== null && puja > disponible) {
+      // Se llega con el saldo a más de lo que compensa endeudándose: se queda ahí.
+      if (disponible >= minimo && disponible > (corta.puja ?? 0)) puja = disponible;
+      else {
+        ({ puja, venta } = corta);
+        hastaFecha = true;
+      }
+    }
+    if (puja && puja > minimo && venta && venta.valor > minimo && seguro && (contexto.titular ?? 1) >= estilo.titular) {
       const { buenos, malos } = motivosRendimiento(contexto);
-      const tope = paraPujar === null ? o.puja : Math.min(o.puja, paraPujar);
+      const tope = paraPujar === null ? puja : Math.min(puja, paraPujar);
+      const plazo = hastaFecha ? `el ${diaCorto(venta.en)}` : `en ${estilo.plazo} días`;
       pujar.push({
         ...base(j),
-        accion: `Puja, sin pasar de ${millones(tope)}${tope === o.puja ? " (a 14 días)" : ""}`,
+        accion: `Puja, sin pasar de ${millones(tope)}${tope === puja ? ` (vendiendo ${plazo})` : ""}`,
         motivos: [
-          `Se espera que gane ${millones(p14 - minimo)} en 14 días`,
-          ...(elegido === "agresivo" && !llega(tope) && ultimaOferta && alVender !== null
-            ? [`Con deuda: véndelo con la oferta del ${fechaHora(ultimaOferta)}, cuando valdría unos ${millones(alVender)}`]
+          `Se espera que gane ${millones(venta.valor - minimo)} ${hastaFecha ? `hasta el ${diaMes(venta.en)}` : plazo}`,
+          ...(elegido === "agresivo" && !llega(tope)
+            ? [`Con deuda: véndelo con la oferta del ${fechaHora(venta.en)}, cuando valdría unos ${millones(venta.valor)}`]
             : []),
           ...buenos,
           ...malos.map((m) => `Ojo: ${m.charAt(0).toLowerCase()}${m.slice(1)}`),
@@ -503,12 +521,12 @@ export function analizar(
               : []),
           ]),
         ],
-        datos: [["Puja mínima", minimo], ["Valor hoy", j.valor], ["Proyección 14 d", p14]],
+        datos: [["Puja mínima", minimo], ["Valor hoy", j.valor], [`Valor ${plazo}`, venta.valor]],
         contexto,
         orden:
           elegido === "prudente" ? -(contexto.puntos ?? 0) * (contexto.titular ?? 0.7)
-          : elegido === "agresivo" ? -(alVender ?? p14) / minimo
-          : -(p14 - minimo),
+          : elegido === "agresivo" ? -venta.valor / minimo
+          : -(venta.valor - minimo),
       });
     } else {
       candidatos.push({ j, precio: minimo, via: "Puja en el mercado", p14 });

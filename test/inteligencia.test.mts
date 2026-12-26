@@ -282,3 +282,21 @@ test("estilos: el prudente no se endeuda, el equilibrado hasta lo que cubren los
   // Lo comprado hoy ya no se podría vender antes de la jornada.
   assert.deepEqual(con("agresivo", 20e6, 1), []);
 });
+
+test("estilos: cada uno puja a su plazo, y lo que se paga con deuda, hasta la jornada", () => {
+  const a = (mediana: number) => ({ ...modelo, grupos: modelo.grupos.map((g) => ({ ...g, mediana })) });
+  const plazos = { ...proy, modelos: { "7": a(1.14), "14": a(1.4), "30": a(1.5) } };
+  const d = { ...datos([], [venta("sube2", { cierra: enDias(0.5) })]), semana: { numero: 18, enJuego: false, empieza: enDias(3), cierra: enDias(6) } };
+  const con = (estilo: "prudente" | "equilibrado" | "agresivo", disponible = 50e6) =>
+    analizar(d, "Y", disponible, plazos, partidos, AHORA, 50e6, null, estilo).pujar[0];
+  // Juega en 5 días: la última oferta llega en 4 y medio, cuando valdría un 9 % más, y hay cuatro para elegir.
+  assert.match(con("prudente").accion, /sin pasar de 11,4 M€ \(vendiendo el 29 dic\)/);
+  assert.match(con("equilibrado").accion, /sin pasar de 12 M€ \(vendiendo en 7 días\)/);
+  assert.match(con("agresivo").accion, /sin pasar de 14,7 M€ \(vendiendo en 14 días\)/);
+  // La jornada empieza en 3 días: con deuda caben dos ofertas, la última a los dos días y medio.
+  const deuda = con("agresivo", 1e6);
+  assert.match(deuda.accion, /sin pasar de 10,8 M€ \(vendiendo el 27 dic\)/);
+  assert.match(deuda.motivos.join(), /Con deuda: véndelo/);
+  // Con saldo para algo más, se queda en el saldo.
+  assert.match(con("agresivo", 12e6).accion, /sin pasar de 12 M€/);
+});

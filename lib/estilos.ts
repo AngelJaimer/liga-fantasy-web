@@ -1,4 +1,5 @@
 import { esRapido, type EnPeligro } from "./blindajes.ts";
+import type { Plazo } from "./robos";
 import type { DatosLiga } from "../worker/src/laliga";
 
 /** Cuánto riesgo se quiere correr: cambia la deuda, a quién se ficha y cuándo se protege. */
@@ -15,18 +16,20 @@ export const ESTILOS: Record<Estilo, {
   cobro: number;
   /** Probabilidad mínima de ser titular para ficharlo. */
   titular: number;
+  /** Hasta cuándo cuenta con tener a quien compra: de ahí sale la puja máxima. */
+  plazo: Plazo;
 }> = {
   prudente: {
-    nombre: "Prudente", deuda: "nada", protege: 0.35, cobro: 0.9, titular: 0.6,
-    explicacion: "Sin deuda. Ficha a titulares con partido asequible, protege antes a los tuyos y cuenta con la peor oferta al vender.",
+    nombre: "Prudente", deuda: "nada", protege: 0.35, cobro: 0.9, titular: 0.6, plazo: "partido",
+    explicacion: "Sin deuda. Ficha a titulares con partido asequible, puja solo lo que recuperarías antes de que jueguen, protege antes a los tuyos y cuenta con la peor oferta al vender.",
   },
   equilibrado: {
-    nombre: "Equilibrado", deuda: "suplentes", protege: 0.5, cobro: 1, titular: 0.4,
-    explicacion: "Se endeuda solo hasta lo que podrías devolver vendiendo a tus suplentes.",
+    nombre: "Equilibrado", deuda: "suplentes", protege: 0.5, cobro: 1, titular: 0.4, plazo: "7",
+    explicacion: "Se endeuda solo hasta lo que podrías devolver vendiendo a tus suplentes, y puja a 7 días vista.",
   },
   agresivo: {
-    nombre: "Agresivo", deuda: "toda", protege: 0.65, cobro: 1, titular: 0,
-    explicacion: "Usa toda la deuda para comprar a los que más van a subir y venderlos justo antes de la jornada.",
+    nombre: "Agresivo", deuda: "toda", protege: 0.65, cobro: 1, titular: 0, plazo: "14",
+    explicacion: "Puja a 14 días vista con tu saldo. Además usa toda la deuda para comprar a los que más van a subir y venderlos justo antes de la jornada.",
   },
 };
 

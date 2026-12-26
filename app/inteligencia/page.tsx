@@ -46,7 +46,7 @@ const SECCIONES = [
   },
   {
     id: "pujar", corto: "pujas", titulo: "Puja", icono: "pujar", urgente: false,
-    ayuda: "Los vende LaLiga, te los puedes permitir y se espera que suban en 14 días.",
+    ayuda: "Los vende LaLiga, te los puedes permitir y se espera que suban. La puja máxima depende de tu estilo: Prudente cuenta con vender antes de su partido, Equilibrado en 7 días y Agresivo en 14 (con deuda, antes de la jornada).",
   },
   {
     id: "robar", corto: "robos", titulo: "Roba", icono: "robar", urgente: false,
