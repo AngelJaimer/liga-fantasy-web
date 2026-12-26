@@ -69,6 +69,13 @@ La web enseña la liga real: plantillas, cláusulas, mercado y clasificación. T
   rivales y rendimiento). La fórmula de puntos esperados y cómo se probó están
   en la cabecera del script.
 
+**Modo Cabrón:** a quién robar para que un rival no llegue a un once completo (`lib/cabron.ts`). LaLiga
+anula la jornada a quien alinea a menos de 11, y en la liga real que se usó para medir ya había
+pasado cuatro veces. Prueba hasta 3 robos por rival contra todas las formaciones de la API: 7 en las
+ligas normales y 5 más en las premium que las tengan activadas (`masFormaciones`). También busca
+cómo obligarlo a alinear a lesionados, sancionados o suplentes. Solo cuenta con quien se puede
+quitar antes de que cierren las cláusulas, 24 horas antes de la jornada.
+
 **Riesgo de robo:** en «Se abren pronto», los que no hace falta proteger por dinero dicen si corren
 riesgo alto o bajo de que se los lleven, porque también se roba para alinear. Cuentan la cláusula
 frente al valor, los puntos de las 4 últimas jornadas, si sube y lo que cuesta. Medido en una liga

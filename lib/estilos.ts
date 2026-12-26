@@ -4,6 +4,8 @@ import type { DatosLiga } from "../worker/src/laliga";
 
 /** Cuánto riesgo se quiere correr: cambia la deuda, a quién se ficha y cuándo se protege. */
 export type Estilo = "prudente" | "equilibrado" | "agresivo";
+/** «Cabrón» no cambia los consejos: enseña otros, para dejar a un rival sin puntuar. */
+export type Modo = Estilo | "cabron";
 
 export const ESTILOS: Record<Estilo, {
   nombre: string;

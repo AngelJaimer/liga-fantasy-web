@@ -1,17 +1,42 @@
-import { Importe, Info, Segmentos } from "@/components/Ui";
-import { ESTILOS, type Balance, type Estilo } from "@/lib/estilos";
+import { Importe, Info } from "@/components/Ui";
+import { ESTILOS, type Balance, type Estilo, type Modo } from "@/lib/estilos";
 
 const IDS = Object.keys(ESTILOS) as Estilo[];
-const OPCIONES = IDS.map((id) => [id, ESTILOS[id].nombre] as const);
+const OPCIONES: (readonly [Modo, string])[] = [...IDS.map((id) => [id, ESTILOS[id].nombre] as const), ["cabron", "Cabrón"]];
 
-/** Elegir cuánto riesgo correr, y cuál conviene ahora mismo. */
-export default function EstiloRiesgo({ estilo, onCambio, balance }: { estilo: Estilo; onCambio: (e: Estilo) => void; balance: Balance | null }) {
+/** Elegir cuánto riesgo correr o ir a por un rival, y qué riesgo conviene ahora mismo. */
+export default function EstiloRiesgo({ modo, onCambio, balance }: { modo: Modo; onCambio: (m: Modo) => void; balance: Balance | null }) {
   return (
     <section aria-label="Estilo de juego">
-      <div className="flex items-center justify-between gap-2">
-        <Segmentos opciones={OPCIONES} valor={estilo} onCambio={onCambio} etiqueta="Cuánto te quieres arriesgar" />
-        <Info titulo="Cuánto te quieres arriesgar">
+      {/* Los cuatro a la vista, también en un móvil estrecho. */}
+      <div role="group" aria-label="Modo" className="flex rounded-full bg-neutral-900 p-1 text-sm sm:w-fit">
+        {OPCIONES.map(([id, nombre]) => (
+          <button
+            key={id}
+            type="button"
+            aria-pressed={modo === id}
+            onClick={() => onCambio(id)}
+            className="min-h-10 grow whitespace-nowrap rounded-full px-1.5 text-neutral-300 hover:text-neutral-50 aria-pressed:bg-neutral-100 aria-pressed:font-medium aria-pressed:text-neutral-950 sm:px-5"
+          >
+            {nombre}
+          </button>
+        ))}
+      </div>
+      {/* El modo Cabrón trae su propia línea y su ayuda. */}
+      {modo !== "cabron" && <div className="flex items-center justify-between gap-2 pt-1">
+        <p className="text-sm text-neutral-400">
+          {!balance ? "Cuánto te quieres arriesgar" : balance.conviene === modo ? "Es lo que más te conviene ahora" : (
+            <>
+              Ahora te conviene más{" "}
+              <button type="button" onClick={() => onCambio(balance.conviene)} className="py-1 text-neutral-100 underline underline-offset-4">
+                {ESTILOS[balance.conviene].nombre.toLowerCase()}
+              </button>
+            </>
+          )}
+        </p>
+        <Info titulo="Modos">
           {IDS.map((id) => <p key={id}><b>{ESTILOS[id].nombre}.</b> {ESTILOS[id].explicacion}</p>)}
+          <p><b>Cabrón.</b> En vez de mirar por tu equipo, busca a quién robar para que un rival no pueda alinear un once completo.</p>
           {balance && (
             <>
               <h3 className="pt-2 font-semibold text-neutral-100">Ahora te conviene {ESTILOS[balance.conviene].nombre.toLowerCase()}</h3>
@@ -33,15 +58,7 @@ export default function EstiloRiesgo({ estilo, onCambio, balance }: { estilo: Es
             </>
           )}
         </Info>
-      </div>
-      {balance && balance.conviene !== estilo && (
-        <p className="pt-1 text-sm text-neutral-400">
-          Ahora te conviene más{" "}
-          <button type="button" onClick={() => onCambio(balance.conviene)} className="py-1 text-neutral-100 underline underline-offset-4">
-            {ESTILOS[balance.conviene].nombre.toLowerCase()}
-          </button>
-        </p>
-      )}
+      </div>}
     </section>
   );
 }

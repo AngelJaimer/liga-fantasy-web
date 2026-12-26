@@ -261,6 +261,8 @@ export type DatosLiga = {
   blindajes?: Blindajes | null;
   /** Lo que tarda cada equipo en robar a quien se abre. */
   rapidez?: Record<string, Rapidez> | null;
+  /** Si la liga deja usar las 5 formaciones premium; null si no se sabe. */
+  masFormaciones?: boolean | null;
 };
 
 export type MiEquipo = {
@@ -331,6 +333,13 @@ export function esPremium(crudo: unknown, id: string): boolean | null {
   const liga = lista(crudo, "ligas").find((l) => texto(l.id) === id);
   const funciones = objeto(objeto(liga?.config).premiumFeatures);
   return Object.keys(funciones).length ? Object.values(funciones).some(Boolean) : null;
+}
+
+/** Si deja usar las formaciones premium; null si la respuesta no lo dice. */
+export function conMasFormaciones(crudo: unknown, id: string): boolean | null {
+  const liga = lista(crudo, "ligas").find((l) => texto(l.id) === id);
+  const activas = objeto(objeto(liga?.config).premiumFeatures).formations;
+  return typeof activas === "boolean" ? activas : null;
 }
 
 /** Cuánto da y cuántas veces al día se cobra la recompensa por ver un anuncio. */
