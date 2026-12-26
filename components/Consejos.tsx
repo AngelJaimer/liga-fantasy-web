@@ -125,7 +125,7 @@ export function FilaPlan({ p, disponible, limite }: { p: Plan; disponible: numbe
         {robo && (
           <div className="grid grid-cols-3 gap-3">
             <Dato titulo="Cláusula"><Importe n={robo.precio} /></Dato>
-            <Dato titulo={`Venta en ${robo.dias} d`}><Importe n={robo.meta} /></Dato>
+            <Dato titulo="Venta en 7 d"><Importe n={robo.meta} /></Dato>
             <Dato titulo="Ganas"><Importe n={p.gana} /></Dato>
           </div>
         )}
