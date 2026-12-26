@@ -83,10 +83,17 @@ export function Segmentos<T extends string>({
 const SIGLAS: Record<string, string> = { Portero: "POR", Defensa: "DEF", Centrocampista: "CEN", Delantero: "DEL" };
 
 /** Posición, nombre y, debajo, club y lo que haga falta. */
+export const colorTitular = (p: number) => (p >= 0.7 ? "text-emerald-400" : p < 0.4 ? "text-red-400" : "text-neutral-100");
+
+/** Por qué no se puede estimar: `tieneHistorico` es si se conoce cómo se ha movido su valor. */
+export const motivoSinDato = (tieneHistorico: boolean) => (tieneHistorico ? "sin casos parecidos" : "aún sin histórico");
+
 export function Jugador({
-  nombre, club, posicion, estado, children,
+  nombre, club, posicion, estado, titular, children,
 }: {
   nombre: string; club?: string | null; posicion: string | null; estado?: string | null; children?: ReactNode;
+  /** Probabilidad (0-1) de ser titular; null si no se sabe, y sin poner si no se quiere enseñar. */
+  titular?: number | null;
 }) {
   return (
     <div className="flex min-w-0 items-center gap-3">
@@ -103,6 +110,11 @@ export function Jugador({
           {children}
           {estado && estado !== "ok" && <span className="text-amber-300"> · {ESTADOS[estado] ?? estado}</span>}
         </div>
+        {titular !== undefined && (
+          <div className="text-sm text-neutral-400">
+            Titular: {titular === null ? "sin dato" : <span className={`font-medium tabular-nums ${colorTitular(titular)}`}>{Math.round(titular * 100)}%</span>}
+          </div>
+        )}
       </div>
     </div>
   );

@@ -1,5 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
-import type { Proyecciones } from "../../lib/robos.ts";
+import { soloSeguros, type Proyecciones } from "../../lib/robos.ts";
 import { PAGINA_ADMIN } from "./admin.ts";
 import { ANTELACION, aperturas, buscarChat, chatDelCodigo, enlaceBot, enviar, defensasListas, mensajeDefensas, mensajeRobos, robosListos, type TelegramGuardado } from "./alertas.ts";
 import { partir, type Amigo, type Registro } from "./registro.ts";
@@ -530,7 +530,7 @@ export class Liga extends DurableObject<Env> {
     await this.avisar(async () => {
       const res = await fetch(new URL("proyecciones.json", this.env.VALORES_URL), { signal: AbortSignal.timeout(15_000) });
       if (!res.ok) throw new Error(`No se pudieron leer las proyecciones: HTTP ${res.status}.`);
-      const proy = (await res.json()) as Proyecciones;
+      const proy = soloSeguros((await res.json()) as Proyecciones);
       const robos = robosListos(lista, datos, proy);
       const defensas = defensasListas(lista, datos, proy, ahora);
       const partes = [

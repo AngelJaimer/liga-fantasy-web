@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  riesgoDePerder, abreEn, buscarRobos, cuentaAtras, evaluarMercado, evaluarRobo, margen, margenMaximo, precioDe, textoRestante, ventanaCerradaHasta } from "../lib/robos.ts";
+  riesgoDePerder, abreEn, buscarRobos, cuentaAtras, evaluarMercado, evaluarRobo, margen, margenMaximo, precioDe, soloSeguros, textoRestante, ventanaCerradaHasta } from "../lib/robos.ts";
 import type { Filtros, Proyecciones } from "../lib/robos.ts";
 import type { DatosLiga, EnMercado, JugadorLiga } from "../worker/src/laliga.ts";
 
@@ -145,4 +145,21 @@ test("recuperar cuenta las ofertas de LaLiga, y sin ellas solo el valor", () => 
   assert.ok(Math.abs(prob(10.5e6, con) - 0.5) < 0.02);
   assert.equal(prob(11.5e6, con), 0);
   assert.equal(prob(10.5e6, { ...con, grupos: con.grupos.map((g) => ({ ...g, ofertas: undefined })) }), 0);
+});
+
+test("los baratos y los entrenadores tienen su propio modelo, y no entran en los consejos", () => {
+  const de = (mediana: number) => {
+    const m = { bordes: [], grupos: [{ casos: 9, mediana, maximos: [mediana] }] };
+    return { "7": m, "14": m, "30": m };
+  };
+  const con: Proyecciones = {
+    ...p, baratos: de(1.02), entrenadores: de(0.7),
+    jugadores: { ...p.jugadores, mister: { ...tendencia([9e6, 10e6]), entrenador: true } },
+  };
+  const barato = jugador("sube", { valor: 5e5, clausula: 6e5 });
+  assert.equal(evaluarRobo(barato, con)!.proyeccion![14], 5.1e5);
+  assert.equal(evaluarRobo(jugador("mister"), con)!.proyeccion![14], 7e6);
+  assert.equal(evaluarRobo(jugador("sube"), con)!.proyeccion![14], 13e6);
+  assert.equal(evaluarRobo(barato, soloSeguros(con))!.proyeccion, null);
+  assert.equal(evaluarRobo(jugador("mister"), soloSeguros(con))!.proyeccion, null);
 });
