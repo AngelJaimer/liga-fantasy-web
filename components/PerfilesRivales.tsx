@@ -4,36 +4,36 @@ import { useEffect, useMemo, useState } from "react";
 import Dato from "@/components/Dato";
 import { esRapido } from "@/lib/blindajes";
 import type { Partidos } from "@/lib/inteligencia";
-import { Aviso, Cargando, Explicacion, Importe, REJILLA, TARJETA } from "@/components/Ui";
+import { Aviso, Barra, Cargando, Desplegable, Etiqueta, FILAS, Cambio, Importe, Info, type Tono } from "@/components/Ui";
 import { colorCambio, corto, pct } from "@/lib/formato";
 import { cargarOperaciones, cargarValores, type DatosVivos } from "@/lib/ligaViva";
 import { crearPerfiles, type FichajeDetallado, type Nivel, type Perfil } from "@/lib/perfiles";
 import type { Operaciones, SaldoRival, ValoresDiarios } from "@/worker/src/saldos";
 
-const COLOR: Record<Nivel, string> = {
-  Peligroso: "bg-red-400/15 text-red-300",
-  "A vigilar": "bg-amber-300/15 text-amber-200",
-  "No peligroso": "bg-emerald-400/15 text-emerald-300",
+const TONO: Record<Nivel, [Tono, string]> = {
+  Peligroso: ["mal", "bg-red-400"],
+  "A vigilar": ["cuidado", "bg-amber-300"],
+  "No peligroso": ["bien", "bg-emerald-400"],
 };
 
 const lectura = (n: number) =>
-  n >= 90 ? "difícilmente es suerte" : n >= 70 ? "parece estrategia" : n > 30 ? "no se distingue de la suerte" : n > 10 ? "elige algo peor que al azar" : "elige peor que al azar";
+  n >= 90 ? "Sabe elegir" : n >= 70 ? "Parece que sabe elegir" : n > 30 ? "Ni mejor ni peor que al azar" : "Elige peor que al azar";
 
 const fecha = (ms: number) => new Date(ms).toLocaleDateString("es-ES", { day: "numeric", month: "short" });
 
-function claves(p: Perfil, saldo: SaldoRival | undefined): string[] {
+/** Lo que lo define, en un vistazo; y lo que implica, al abrirlo. */
+function claves(p: Perfil, saldo: SaldoRival | undefined): [string, string][] {
   const h = saldo?.habitos;
   const subidas = h && h.desbloqueados >= 4 ? h.subidos / h.desbloqueados : null;
-  return [
-    p.aMi > 0 && `Te ha fichado ${p.aMi} ${p.aMi === 1 ? "jugador" : "jugadores"} esta temporada.`,
+  const lista: ([string, string] | false)[] = [
     esRapido(p.rapidez ?? undefined) &&
-      `Roba en cuanto se abren: ${p.rapidez!.enHora} de sus ${p.rapidez!.robos} robos fueron en la primera hora, y ${p.rapidez!.en5min} en los 5 primeros minutos. Ten el blindaje preparado.`,
-    p.pujaAlta !== null &&
-      `Para ganarle una puja, ofrece más de un ${pct(Math.max(0, p.pujaAlta), 1).replace("+", "")} sobre el valor: cubre 8 de cada 10 de las que ganó en 60 días.`,
-    subidas !== null && subidas >= 0.7 && "Suele subir las cláusulas: si quieres a uno suyo, no esperes a que siga abierto.",
-    subidas !== null && subidas <= 0.3 && "Sube pocas cláusulas: vigila sus desbloqueos en Mercado, «Cuenta atrás».",
-    p.diasMediana !== null && p.diasMediana < 7 && "Compra y vende rápido: la mitad de sus fichajes le duran menos de una semana.",
-  ].filter((t): t is string => !!t);
+      ["Roba al instante", `${p.rapidez!.enHora} de sus ${p.rapidez!.robos} robos fueron en la primera hora, y ${p.rapidez!.en5min} en los 5 primeros minutos: ten el blindaje preparado.`],
+    p.aMi > 0 && [`Te quitó ${p.aMi}`, `Te ha fichado ${p.aMi} ${p.aMi === 1 ? "jugador" : "jugadores"} esta temporada.`],
+    subidas !== null && subidas >= 0.7 && ["Sube cláusulas", "Si quieres a uno suyo, no esperes a que siga abierto: suele subirlas."],
+    subidas !== null && subidas <= 0.3 && ["No sube cláusulas", "Vigila sus desbloqueos en Mercado, «Cuenta atrás»."],
+    p.diasMediana !== null && p.diasMediana < 7 && ["Compra y vende rápido", "La mitad de sus fichajes le duran menos de una semana."],
+  ];
+  return lista.filter((t): t is [string, string] => !!t);
 }
 
 function Fila({ f, nombres }: { f: FichajeDetallado; nombres: Map<string, string> }) {
@@ -56,78 +56,75 @@ function Fila({ f, nombres }: { f: FichajeDetallado; nombres: Map<string, string
   );
 }
 
-function Tarjeta({ p, saldo, nombres }: { p: Perfil; saldo?: SaldoRival; nombres: Map<string, string> }) {
+function Rival({ p, saldo, nombres }: { p: Perfil; saldo?: SaldoRival; nombres: Map<string, string> }) {
   const buenos = p.ultimos.filter((f) => (f.resultado ?? 0) > 0).length;
+  const rasgos = claves(p, saldo);
+  const [tono, barra] = TONO[p.nivel];
   return (
-    <li className={`${TARJETA} space-y-4`}>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="min-w-0 truncate font-cifra text-2xl font-semibold">{nombres.get(p.equipoId) ?? "—"}</h2>
-        <span className={`rounded-lg px-2.5 py-1 text-sm font-semibold ${COLOR[p.nivel]}`}>
-          {p.nivel} · {p.peligro}/100
-        </span>
-      </div>
-      {p.estrategia === null || p.ventaja === null ? (
-        <p className="text-sm text-neutral-400">Pocos fichajes para saber si acierta por suerte o por estrategia.</p>
-      ) : (
-        <div className="space-y-1.5 text-sm">
-          <p className="flex justify-between gap-3">
-            <span>Suerte o estrategia: {lectura(p.estrategia)}</span>
-            <span className="font-semibold tabular-nums">{p.estrategia}/100</span>
-          </p>
-          {/* La marca del centro es fichar al azar. */}
-          <div aria-hidden className="relative h-1.5 rounded-full bg-neutral-800">
-            <div className="h-full rounded-full bg-neutral-300" style={{ width: `${p.estrategia}%` }} />
-            <div className="absolute -top-1 left-1/2 h-3.5 w-0.5 bg-neutral-500" />
-          </div>
-          <p className="text-neutral-400">
-            En 7 días, sus fichajes rinden un {pct(p.ventaja, 1)} frente a jugadores de valor parecido.
-          </p>
-        </div>
-      )}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-        <Dato titulo="Fichajes rentables">
-          {p.total.enPositivo} de {p.total.conResultado}
-        </Dato>
-        <Dato titulo="Resultado total">
-          <span className={colorCambio(p.total.resultado)}>{corto(p.total.resultado)}</span>
-        </Dato>
-        <Dato titulo="Puntos, últimas 5 j.">
-          {p.forma === null ? "—" : p.forma.toLocaleString("es-ES", { maximumFractionDigits: 1 })}
-        </Dato>
-        <Dato titulo="Quitados en 30 días">{p.aManagersMes}</Dato>
-        {p.rapidez && (
-          <Dato titulo="Tarda en robar">
-            {p.rapidez.mediana < 48 ? `${Math.round(p.rapidez.mediana)} h` : `${Math.round(p.rapidez.mediana / 24)} días`}
-          </Dato>
-        )}
-        <Dato titulo="Aguanta un fichaje">{p.diasMediana === null ? "—" : `${Math.round(p.diasMediana)} días`}</Dato>
-      </div>
-      <ul className="list-outside list-disc space-y-0.5 pl-4 text-sm text-neutral-300">
-        {claves(p, saldo).map((t) => (
-          <li key={t}>{t}</li>
-        ))}
-      </ul>
-      <details className="text-sm">
-        <summary className="cursor-pointer py-1 text-neutral-300">
-          Últimos {p.ultimos.length} fichajes: {buenos} en positivo
-        </summary>
-        <ul className="divide-y divide-neutral-800">
-          {p.ultimos.map((f) => (
-            <Fila key={`${f.jugador}-${f.en}`} f={f} nombres={nombres} />
-          ))}
-        </ul>
-      </details>
-      <details className="text-sm text-neutral-400">
-        <summary className="cursor-pointer py-1">Por qué esta nota</summary>
-        <dl className="grid grid-cols-[1fr_auto] gap-x-3 tabular-nums">
-          {p.notas.map((n) => (
-            <div key={n.titulo} className="contents">
-              <dt>{n.titulo}</dt>
-              <dd className="text-right">{n.nota === null ? "sin datos" : `${n.nota}/100`}</dd>
+    <li>
+      <Desplegable
+        resumen={
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-3">
+              <span className="min-w-0 truncate font-medium">{nombres.get(p.equipoId) ?? "—"}</span>
+              <span className="flex shrink-0 items-center gap-2">
+                <Etiqueta tono={tono}>{p.nivel}</Etiqueta>
+                <span className="w-7 text-right font-cifra text-xl font-semibold leading-none tabular-nums">{p.peligro}</span>
+              </span>
             </div>
-          ))}
-        </dl>
-      </details>
+            <Barra n={p.peligro / 100} className={barra} />
+            {rasgos.length > 0 && <div className="flex flex-wrap gap-1">{rasgos.slice(0, 3).map(([t]) => <Etiqueta key={t}>{t}</Etiqueta>)}</div>}
+          </div>
+        }
+      >
+        <div className="grid grid-cols-3 gap-3">
+          <Dato titulo="Ha ganado"><span className={colorCambio(p.total.resultado)}>{corto(p.total.resultado)}</span></Dato>
+          <Dato titulo="Aciertos">{p.total.enPositivo} de {p.total.conResultado}</Dato>
+          <Dato titulo="Puntos (5 j.)">{p.forma === null ? "—" : p.forma.toLocaleString("es-ES", { maximumFractionDigits: 1 })}</Dato>
+          <Dato titulo="Robos (30 d)">{p.aManagersMes}</Dato>
+          <Dato titulo="Tarda en robar">
+            {!p.rapidez ? "—" : p.rapidez.mediana < 48 ? `${Math.round(p.rapidez.mediana)} h` : `${Math.round(p.rapidez.mediana / 24)} días`}
+          </Dato>
+          <Dato titulo="Aguanta">{p.diasMediana === null ? "—" : `${Math.round(p.diasMediana)} días`}</Dato>
+        </div>
+        {p.estrategia !== null && p.ventaja !== null && (
+          <div className="space-y-1.5 text-sm">
+            <p className="flex justify-between gap-3">
+              <span>{lectura(p.estrategia)}</span>
+              <span className="text-neutral-400"><Cambio n={p.ventaja} /> en 7 días</span>
+            </p>
+            {/* La marca del centro es fichar al azar. */}
+            <div aria-hidden className="relative">
+              <Barra n={p.estrategia / 100} />
+              <div className="absolute -top-1 left-1/2 h-3.5 w-0.5 bg-neutral-500" />
+            </div>
+            <p className="flex justify-between text-xs text-neutral-400"><span>Suerte</span><span>Estrategia</span></p>
+          </div>
+        )}
+        {(rasgos.length > 0 || p.pujaAlta !== null) && (
+          <ul className="list-outside list-disc space-y-1 pl-4 text-sm text-neutral-300 marker:text-neutral-500">
+            {p.pujaAlta !== null && <li>Para ganarle una puja, ofrece más de un {pct(Math.max(0, p.pujaAlta), 1).replace("+", "")} sobre el valor.</li>}
+            {rasgos.map(([t, texto]) => <li key={t}>{texto}</li>)}
+          </ul>
+        )}
+        <details className="text-sm">
+          <summary className="py-2 text-neutral-300">Últimos {p.ultimos.length} fichajes · {buenos} en positivo</summary>
+          <ul className="divide-y divide-neutral-800">
+            {p.ultimos.map((f) => <Fila key={`${f.jugador}-${f.en}`} f={f} nombres={nombres} />)}
+          </ul>
+        </details>
+        <details className="text-sm text-neutral-400">
+          <summary className="py-2">Por qué esta nota</summary>
+          <dl className="grid grid-cols-[1fr_auto] gap-x-3 gap-y-0.5 tabular-nums">
+            {p.notas.map((n) => (
+              <div key={n.titulo} className="contents">
+                <dt>{n.titulo}</dt>
+                <dd className="text-right">{n.nota === null ? "sin datos" : `${n.nota}/100`}</dd>
+              </div>
+            ))}
+          </dl>
+        </details>
+      </Desplegable>
     </li>
   );
 }
@@ -165,7 +162,7 @@ export default function PerfilesRivales({
   const nombres = new Map(datos.equipos.map((e) => [e.id, e.nombre]));
 
   if (error) return <Aviso>No se pudieron cargar los fichajes de la liga: {error}</Aviso>;
-  if (!miEquipo) return <Aviso>Elige tu equipo para ver a tus rivales.</Aviso>;
+  if (!miEquipo) return null;
   if (cargado && !cargado.operaciones.completo) {
     return <p className="text-sm text-neutral-400">El historial de la liga aún se está descargando.</p>;
   }
@@ -174,20 +171,32 @@ export default function PerfilesRivales({
   }
   if (!perfiles) return <Cargando que="los perfiles" />;
   return (
-    <div className="space-y-3">
-      <Explicacion titulo="Cómo se calcula el peligro">
-       <p>
-        El peligro compara a tus rivales entre sí: forma (25 %), acierto al fichar (25 %), fichajes a otros mánagers (20 %),
-        clasificación (15 %) y dinero estimado (15 %). El resultado de cada fichaje es la venta, o su valor de hoy, menos el
-        precio; no incluye subidas de cláusula de jugadores que ya vendió. Los puntos son los que hizo mientras era suyo, lo
-        alineara o no.
-       </p>
-      </Explicacion>
-      <ul className={REJILLA}>
+    <section>
+      <div className="flex items-center justify-between">
+        <h2 className="font-cifra text-xl font-semibold">De más a menos peligro</h2>
+        <Info titulo="Cómo se mide el peligro">
+          <p>Compara a tus rivales entre sí:</p>
+          <ul className="space-y-1">
+            <li><b>25 %</b> puntos recientes</li>
+            <li><b>25 %</b> acierto al fichar</li>
+            <li><b>20 %</b> robos a otros mánagers</li>
+            <li><b>15 %</b> clasificación</li>
+            <li><b>15 %</b> dinero estimado</li>
+          </ul>
+          <p>
+            <b>Suerte o estrategia:</b> cuánto suben sus fichajes en 7 días frente a jugadores de valor parecido. En el centro, como
+            elegir al azar.
+          </p>
+          <p>
+            Lo ganado es la venta, o el valor de hoy, menos el precio. No incluye lo que subió la cláusula a jugadores que ya vendió.
+          </p>
+        </Info>
+      </div>
+      <ul className={FILAS}>
         {perfiles.map((p) => (
-          <Tarjeta key={p.equipoId} p={p} saldo={datos.saldos?.equipos.find((s) => s.equipoId === p.equipoId)} nombres={nombres} />
+          <Rival key={p.equipoId} p={p} saldo={datos.saldos?.equipos.find((s) => s.equipoId === p.equipoId)} nombres={nombres} />
         ))}
       </ul>
-    </div>
+    </section>
   );
 }

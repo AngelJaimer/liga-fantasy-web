@@ -1,13 +1,14 @@
 "use client";
 
-import { useState } from "react";
 import CuentaAtras from "@/components/CuentaAtras";
 import EnVenta from "@/components/EnVenta";
 import EstadoLiga from "@/components/EstadoLiga";
+import { Leyenda } from "@/components/Rendimiento";
 import Robos from "@/components/Robos";
-import { Aviso, Segmentos, Titulo } from "@/components/Ui";
+import { Aviso, Pestanas } from "@/components/Ui";
 import { hace } from "@/lib/formato";
 import { useLiga } from "@/lib/LigaProvider";
+import { rendimientoDe } from "@/lib/rendimiento";
 import { textoRestante, ventanaCerradaHasta } from "@/lib/robos";
 import { useAlineaciones } from "@/lib/useAlineaciones";
 import { usePestana } from "@/lib/usePestana";
@@ -17,37 +18,24 @@ const PESTANAS = [["venta", "En venta"], ["robos", "Robos"], ["cuenta", "Cuenta 
 const IDS = PESTANAS.map(([id]) => id);
 
 export default function MercadoPage() {
-  const { datos, proy, ahora } = useLiga();
-  const { alineaciones, sinOnces } = useAlineaciones(ahora);
+  const { datos, ahora } = useLiga();
+  const { partidos, alineaciones } = useAlineaciones(ahora);
   const [pestana, setPestana] = usePestana(IDS, "venta");
-  const [leido, setLeido] = useState<string>();
-  // Los entrenadores no juegan, y mientras no se lean las alineaciones no se enseña nada.
-  const titular = (id: string) =>
-    alineaciones && !proy?.jugadores[id]?.entrenador ? (alineaciones.jugadores[id] ?? null) : undefined;
+  const rendimiento = (id: string) => rendimientoDe(id, partidos, alineaciones, ahora);
+  const leyenda = <Leyenda leido={alineaciones && hace(ahora - Date.parse(alineaciones.actualizadoEn))} />;
   const cerrada = datos ? ventanaCerradaHasta(datos.semana, ahora) : null;
   return (
-    <div className="space-y-5">
-      <Titulo actualizado={pestana === "venta" ? leido : datos?.actualizadoEn} ahora={ahora}>Mercado</Titulo>
-      <Segmentos opciones={PESTANAS} valor={pestana} onCambio={setPestana} etiqueta="Vista" />
+    <div className="space-y-4">
+      <h1 className="sr-only">Mercado</h1>
+      <Pestanas opciones={PESTANAS} valor={pestana} onCambio={setPestana} etiqueta="Vista" />
       {pestana === "venta" ? (
-        <EnVenta alLeer={setLeido} titular={titular} />
+        <EnVenta rendimiento={rendimiento} leyenda={leyenda} />
       ) : (
         <>
           <EstadoLiga />
-          {cerrada && (
-            <Aviso>
-              No se pueden pagar cláusulas hasta que empiece la jornada: faltan {textoRestante(cerrada - ahora)}.
-            </Aviso>
-          )}
-          {datos && (pestana === "robos" ? <Robos datos={datos} titular={titular} /> : <CuentaAtras datos={datos} titular={titular} />)}
+          {cerrada && <Aviso>Cláusulas cerradas: vuelven en {textoRestante(cerrada - ahora)}, al empezar la jornada.</Aviso>}
+          {datos && (pestana === "robos" ? <Robos datos={datos} rendimiento={rendimiento} leyenda={leyenda} /> : <CuentaAtras datos={datos} rendimiento={rendimiento} leyenda={leyenda} />)}
         </>
-      )}
-      {(alineaciones || sinOnces) && (
-        <p className="text-xs text-neutral-400">
-          {alineaciones
-            ? `Titular: probabilidad de salir de inicio en su próximo partido, según las alineaciones probables de FútbolFantasy, leídas ${hace(ahora - Date.parse(alineaciones.actualizadoEn))}.`
-            : "Ahora mismo no se pudieron leer las alineaciones probables: falta el % de titular."}
-        </p>
       )}
     </div>
   );

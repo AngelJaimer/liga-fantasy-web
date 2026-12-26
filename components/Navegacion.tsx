@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import type { ReactNode } from "react";
+import Actualizar from "@/components/Actualizar";
 import { useLiga } from "@/lib/LigaProvider";
 
 const PAGINAS: { href: string; nombre: string; corto: string; beta?: boolean; icono: ReactNode }[] = [
@@ -29,15 +30,15 @@ function SelectorLiga() {
   const { ligas, ligaId, elegirLiga, datos } = useLiga();
   if (ligas.length < 2) {
     const nombre = datos?.liga ?? ligas[0]?.nombre;
-    return nombre ? <span className="truncate text-sm text-neutral-300">{nombre}</span> : null;
+    return nombre ? <span className="ml-1 truncate border-l border-neutral-700 pl-3 text-sm text-neutral-300">{nombre}</span> : null;
   }
   return (
-    <div className="relative min-w-0">
+    <div className="relative ml-1 min-w-0 border-l border-neutral-700 pl-1">
       <select
         aria-label="Liga"
         value={ligaId ?? ""}
         onChange={(e) => elegirLiga(e.target.value)}
-        className="h-10 w-full max-w-56 appearance-none truncate rounded-lg border border-neutral-700 bg-neutral-900 pl-3 pr-9 text-sm font-medium text-neutral-100 hover:border-neutral-500"
+        className="h-11 w-full max-w-56 appearance-none truncate rounded-lg bg-transparent pl-2 pr-7 text-sm font-medium text-neutral-100 hover:bg-neutral-900"
       >
         {ligas.map((l, i) => (
           <option key={l.id} value={i === 0 ? "" : l.id}>
@@ -45,7 +46,7 @@ function SelectorLiga() {
           </option>
         ))}
       </select>
-      <svg viewBox="0 0 20 20" aria-hidden className="pointer-events-none absolute right-3 top-3 size-4 fill-none stroke-neutral-300 stroke-2">
+      <svg viewBox="0 0 20 20" aria-hidden className="pointer-events-none absolute right-2 top-3.5 size-4 fill-none stroke-neutral-300 stroke-2">
         <path d="m5 8 5 5 5-5" />
       </svg>
     </div>
@@ -56,11 +57,12 @@ export function Cabecera() {
   const ruta = usePathname();
   return (
     <header className="sticky top-0 z-20 border-b border-neutral-800 bg-neutral-950/95 backdrop-blur">
-      <div className="mx-auto flex h-14 max-w-6xl items-center gap-4 px-4">
+      <div className="relative mx-auto flex h-14 max-w-6xl items-center gap-2 px-4">
         <Link href="/" className="shrink-0 font-cifra text-xl font-semibold tracking-wide">
           Liga Fantasy
         </Link>
         <SelectorLiga />
+        <div className="ml-auto md:order-last md:ml-0"><Actualizar /></div>
         <nav aria-label="Páginas" className="ml-auto hidden h-full md:flex">
           {PAGINAS.map((p) => (
             <Link

@@ -17,9 +17,7 @@ export default function PedirClave() {
     <form onSubmit={enviar} className={`${TARJETA} max-w-md space-y-3`}>
       <div>
         <h2 className="font-cifra text-2xl font-semibold">Entra con el enlace de tu liga</h2>
-        <p className="text-sm text-neutral-400">
-          Pídeselo a quien lleva la liga. Sirve en el móvil y no necesitas cuenta. Ábrelo o pégalo aquí.
-        </p>
+        <p className="text-sm text-neutral-400">Pídeselo a quien lleva la liga y pégalo aquí. No necesitas cuenta.</p>
       </div>
       {error && <p role="alert" className="text-sm text-red-300">{error}</p>}
       <Campo titulo="Enlace de la liga o clave">

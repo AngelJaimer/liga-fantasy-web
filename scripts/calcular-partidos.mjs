@@ -9,7 +9,7 @@
  * jugador, 13,0 con sus últimos 5 partidos y 15,3 con la media de la liga.
  * Solo vale si el jugador juega: no sabe de alineaciones.
  */
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -28,6 +28,14 @@ async function leer(url) {
   if (!res.ok) throw new Error(`HTTP ${res.status} en ${url}`);
   return res.json();
 }
+/** Lo publicado la última vez: las tarjetas solo se vuelven a pedir si el jugador ha jugado desde entonces. */
+function anterior() {
+  try {
+    return JSON.parse(readFileSync(SALIDA, "utf8"));
+  } catch {
+    return null;
+  }
+}
 const redondear = (n) => Math.round(n * 100) / 100;
 const media = (ns) => (ns.length ? ns.reduce((a, b) => a + b, 0) / ns.length : 0);
 
@@ -36,6 +44,14 @@ const partidos = [];
 for (let n = 1; n <= Math.min(JORNADAS, semana.weekNumber + PROXIMOS); n++) {
   for (const p of await leer(`${CMP}/calendar?weekNumber=${n}&x-lang=es`)) partidos.push({ ...p, jornada: n });
   await new Promise((r) => setTimeout(r, 200));
+}
+const plantillas = await leer(`${CMP}/players?x-lang=es`);
+// Partidos adelantados de una jornada lejana (por la Supercopa, por ejemplo): sus puntos ya se saben,
+// y de esas jornadas solo hace falta la fecha.
+const lejanos = [];
+for (const n of new Set(plantillas.flatMap((j) => (j.weekPoints ?? []).map((w) => w.weekNumber)))) {
+  if (n <= semana.weekNumber + PROXIMOS) continue;
+  for (const p of await leer(`${CMP}/calendar?weekNumber=${n}&x-lang=es`)) lejanos.push({ ...p, jornada: n });
 }
 const jugados = partidos.filter((p) => p.matchState === TERMINADO && p.localScore !== null);
 
@@ -82,8 +98,9 @@ for (const p of futuros) {
 // Comienzo de cada jornada. Un partido adelantado no cuenta: hacen falta 4 en 3 días.
 const TRES_DIAS = 3 * 86_400_000;
 const inicios = {};
-for (const n of new Set(partidos.map((p) => p.jornada))) {
-  const horas = partidos.filter((p) => p.jornada === n).map((p) => Date.parse(p.matchDate)).sort((a, b) => a - b);
+const conFecha = [...partidos, ...lejanos];
+for (const n of new Set(conFecha.map((p) => p.jornada))) {
+  const horas = conFecha.filter((p) => p.jornada === n).map((p) => Date.parse(p.matchDate)).sort((a, b) => a - b);
   const primero = horas.find((h, i) => horas[i + 3] - h <= TRES_DIAS);
   if (primero) inicios[n] = new Date(primero).toISOString();
 }
@@ -93,7 +110,7 @@ const jugadores = {};
 const todos = [];
 // Nombre y puntos en cada jornada, entrenadores incluidos: para los perfiles de rivales.
 const historial = {};
-for (const j of await leer(`${CMP}/players?x-lang=es`)) {
+for (const j of plantillas) {
   const semanas = j.weekPoints ?? [];
   const porJornada = Array(Math.max(0, ...semanas.map((w) => w.weekNumber))).fill(null);
   for (const w of semanas) porJornada[w.weekNumber - 1] = w.points;
@@ -112,8 +129,44 @@ for (const j of await leer(`${CMP}/players?x-lang=es`)) {
 }
 if (todos.length < 1000 && semana.weekNumber > 5) throw new Error("Muy pocos datos de puntos");
 
+/**
+ * Amarillas de la temporada. Solo están en la ficha de cada jugador, así que se va despacio y, si
+ * LaLiga corta, se publica sin las que falten. Una doble amarilla no cuenta para el ciclo de sanción.
+ */
+const antes = anterior();
+const jugadas = (id, de) => (de?.historial?.[id]?.puntos ?? []).filter((p) => p !== null).length;
+const pendientes = [];
+for (const [id, j] of Object.entries(jugadores)) {
+  const n = historial[id].puntos.filter((p) => p !== null).length;
+  const ya = antes?.jugadores?.[id]?.amarillas;
+  if (n === 0) j.amarillas = 0;
+  else if (ya !== undefined && jugadas(id, antes) === n) j.amarillas = ya;
+  else pendientes.push(id);
+}
+const pedidas = pendientes.length;
+let cortado = false;
+await Promise.all(
+  [0, 1, 2].map(async () => {
+    while (pendientes.length && !cortado) {
+      const id = pendientes.shift();
+      try {
+        const res = await fetch(`${CMP}/player/${id}?x-lang=es`, { signal: AbortSignal.timeout(20_000) });
+        if (res.status === 403 || res.status === 429) cortado = true;
+        if (res.ok) {
+          const { playerStats = [] } = await res.json();
+          jugadores[id].amarillas = playerStats.reduce((n, s) => n + (s.stats?.yellow_card?.[0] ?? 0), 0);
+        }
+      } catch {
+        // Sin su dato esta vez: se vuelve a pedir en la próxima publicación.
+      }
+      await new Promise((r) => setTimeout(r, 200));
+    }
+  })
+);
+const sinTarjetas = Object.values(jugadores).filter((j) => j.amarillas === undefined).length;
+
 writeFileSync(
   SALIDA,
   JSON.stringify({ actualizadoEn: new Date().toISOString(), mediaLiga: redondear(media(todos)), inicios, clubes, jugadores, historial })
 );
-console.log(`Guardado: ${Object.keys(jugadores).length} jugadores, ${futuros.length} partidos por jugar`);
+console.log(`Guardado: ${Object.keys(jugadores).length} jugadores, ${futuros.length} partidos por jugar, tarjetas pedidas de ${pedidas} (faltan ${sinTarjetas})`);

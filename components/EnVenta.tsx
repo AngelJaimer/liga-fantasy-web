@@ -1,11 +1,13 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import Dato from "@/components/Dato";
+import FichaJugador from "@/components/FichaJugador";
 import MiDinero from "@/components/MiDinero";
 import HistoricoValor from "@/components/HistoricoValor";
-import { Aviso, BOTON_SUAVE, Cambio, Cargando, Explicacion, Importe, Jugador, REJILLA, Segmentos, TARJETA, ValorFuturo, motivoSinDato } from "@/components/Ui";
+import { Aviso, Cargando, Importe, Info, REJILLA, Segmentos, motivoSinDato } from "@/components/Ui";
 import { useLiga } from "@/lib/LigaProvider";
 import { corto, eur } from "@/lib/formato";
 import { LIGA_API_URL, cargarMercado } from "@/lib/ligaViva";
+import type { Rendimiento } from "@/lib/rendimiento";
 import { evaluarMercado, textoRestante, type Oferta } from "@/lib/robos";
 import type { MercadoPublico } from "@/worker/src/laliga";
 
@@ -20,48 +22,40 @@ const VENDEDORES: [Vendedor, string][] = [
 const vendidoPor = (o: Oferta, v: Vendedor) =>
   v === "todos" || o.jugador.deManager === (v === "managers");
 
-function TarjetaOferta({ o, ahora, titular }: { o: Oferta; ahora: number; titular: number | null | undefined }) {
-  const [abierto, setAbierto] = useState(false);
+function TarjetaOferta({ o, ahora, rendimiento }: { o: Oferta; ahora: number; rendimiento: Rendimiento | null }) {
   const j = o.jugador;
   return (
-    <li className={`${TARJETA} space-y-4`}>
-      <div className="flex items-start justify-between gap-3">
-        <Jugador nombre={j.nombre} club={j.club} posicion={j.posicion} titular={titular}>
-          {j.deManager && " · lo vende un mánager"}
-        </Jugador>
-        <div className="shrink-0 text-right">
-          <div className={`font-cifra text-2xl font-semibold leading-none ${o.puja ? "" : "text-neutral-400"}`}>
-            {o.puja === null ? "Sin dato" : o.puja === 0 ? "No rentable" : corto(o.puja)}
-          </div>
-          <div className="mt-1 text-xs text-neutral-400">{o.puja === null ? motivoSinDato(o.tendencia !== null) : o.puja ? "puja hasta" : "a 14 días"}</div>
-        </div>
-      </div>
-      <div className="grid grid-cols-3 gap-3">
-        <Dato titulo="Sale por"><Importe n={j.precio} /></Dato>
-        <Dato titulo="Valor hoy">
-          <Importe n={j.valor} />
-          <span className="block"><Cambio n={o.cambioDiario} /></span>
+    <FichaJugador
+      jugador={j}
+      duenoTexto={j.deManager && "de un mánager"}
+      rendimiento={rendimiento}
+      cifra={
+        o.puja === null
+          ? { valor: "Sin dato", pie: motivoSinDato(o.tendencia !== null), color: "text-neutral-400" }
+          : o.puja === 0
+            ? { valor: "No rentable", pie: "a 14 días", color: "text-neutral-400" }
+            : { valor: corto(o.puja), pie: "puja hasta" }
+      }
+      primero={
+        <Dato titulo="Sale por">
+          <Importe n={j.precio} />
+          {j.cierra && <span className="block whitespace-nowrap text-xs leading-5 text-neutral-400">quedan {textoRestante(Date.parse(j.cierra) - ahora)}</span>}
         </Dato>
-        <Dato titulo="En 14 días"><ValorFuturo p={o.proyeccion} /></Dato>
-      </div>
-      <div className="flex items-center justify-between gap-2 border-t border-neutral-800 pt-3 text-sm text-neutral-300">
-        <span>{j.cierra && `Cierra en ${textoRestante(Date.parse(j.cierra) - ahora)}`}</span>
-        <button type="button" aria-expanded={abierto} onClick={() => setAbierto(!abierto)} className={BOTON_SUAVE}>
-          {abierto ? "Cerrar" : "Detalle"}
-        </button>
-      </div>
-      {abierto && (
-        <HistoricoValor t={o.tendencia}>
+      }
+      valor={{ hoy: j.valor, cambio: o.cambioDiario, tendencia: o.tendencia }}
+      tercero={<Dato titulo="En 14 días"><Importe n={o.proyeccion?.[14] ?? null} /></Dato>}
+      detalle={() => (
+        <HistoricoValor t={o.tendencia} proyeccion={o.proyeccion}>
           <Dato titulo="Precio exacto">{eur(j.precio)}</Dato>
           {o.puja ? <Dato titulo="Puja rentable exacta">{eur(o.puja)}</Dato> : null}
         </HistoricoValor>
       )}
-    </li>
+    />
   );
 }
 
 /** Los que están a la venta. Se ven sin clave. */
-export default function EnVenta({ alLeer, titular }: { alLeer: (actualizadoEn: string) => void; titular: (id: string) => number | null | undefined }) {
+export default function EnVenta({ rendimiento, leyenda }: { rendimiento: (id: string) => Rendimiento | null; leyenda: ReactNode }) {
   const { clave, ligaId, proy, ahora, vuelta, datos } = useLiga();
   // Con el id de su liga: al cambiar arriba, lo de la anterior deja de valer.
   const [leido, setLeido] = useState<{ ligaId: string; mercado?: MercadoPublico; error?: string } | null>(null);
@@ -76,7 +70,6 @@ export default function EnVenta({ alLeer, titular }: { alLeer: (actualizadoEn: s
         (m) => {
           if (!vigente) return;
           setLeido({ ligaId, mercado: m });
-          alLeer(m.actualizadoEn);
         },
         (e) =>
           vigente &&
@@ -91,7 +84,7 @@ export default function EnVenta({ alLeer, titular }: { alLeer: (actualizadoEn: s
       vigente = false;
       clearInterval(refresco);
     };
-  }, [clave, ligaId, vuelta, alLeer]);
+  }, [clave, ligaId, vuelta]);
 
   const ofertas = useMemo(
     () => (mercado ? evaluarMercado(mercado.jugadores, proy, ahora) : []),
@@ -100,45 +93,42 @@ export default function EnVenta({ alLeer, titular }: { alLeer: (actualizadoEn: s
   const visibles = ofertas.filter((o) => vendidoPor(o, vendedor));
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-4">
       {!LIGA_API_URL && <Aviso>Falta conectar esta página con LaLiga Fantasy.</Aviso>}
       {error && <Aviso tono="error">No se pudo leer el mercado: {error}</Aviso>}
       <MiDinero datos={datos} />
       {LIGA_API_URL && !mercado && !error && <Cargando que="el mercado" />}
       {mercado && ofertas.length === 0 && (
         <p className="text-sm text-neutral-400">
-          No hay jugadores en el mercado ahora mismo. Si acaba de cambiar, los nuevos tardan hasta media hora en
-          aparecer.
+          El mercado está vacío. Si acaba de cambiar, los nuevos tardan hasta media hora en salir.
         </p>
       )}
       {ofertas.length > 0 && (
         <>
-          <div className="space-y-2 sm:flex sm:items-start sm:justify-between sm:gap-4 sm:space-y-0">
+          <div className="flex items-center justify-between gap-2">
             <Segmentos
               etiqueta="Quién vende"
               opciones={VENDEDORES.map(([id, nombre]) => [id, nombre, ofertas.filter((o) => vendidoPor(o, id)).length] as const)}
               valor={vendedor}
               onCambio={setVendedor}
             />
-            <Explicacion titulo="Qué es la puja rentable">
+            <Info titulo="Hasta cuánto pujar">
               <p>
-                Lo máximo que podrías pagar con un 50% de probabilidad estimada de que el valor llegue a esa cifra en
-                14 días. Es una estimación propia, sin contar lesiones ni partidos.
+                «Puja hasta» es lo máximo que podrías pagar con un 50 % de probabilidad de que el valor llegue a esa cifra en 14
+                días. Es una estimación propia, que no sabe de lesiones.
               </p>
-              <p>
-                Con los que valen menos de 1 M€ y con los entrenadores acierta menos. Sale «sin dato» si acaba de entrar en
-                el juego y aún no tiene histórico.
-              </p>
-            </Explicacion>
+              <p>Por debajo de 1 M€ y con entrenadores acierta menos.</p>
+              {leyenda}
+            </Info>
           </div>
           {visibles.length === 0 && (
             <p className="text-sm text-neutral-400">
-              {vendedor === "laliga" ? "LaLiga no vende a nadie ahora mismo." : "Ningún mánager vende a nadie ahora mismo."}
+              {vendedor === "laliga" ? "LaLiga no vende a nadie ahora." : "Ningún mánager vende a nadie ahora."}
             </p>
           )}
           <ul className={REJILLA}>
             {visibles.map((o) => (
-              <TarjetaOferta key={o.jugador.id} o={o} ahora={ahora} titular={titular(o.jugador.id)} />
+              <TarjetaOferta key={o.jugador.id} o={o} ahora={ahora} rendimiento={rendimiento(o.jugador.id)} />
             ))}
           </ul>
         </>

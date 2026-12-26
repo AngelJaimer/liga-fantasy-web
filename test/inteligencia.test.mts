@@ -191,6 +191,25 @@ test("lo que vende un mánager no se puja: se roba si está abierto y gana en 7 
   assert.deepEqual(ver(datos([suyo("sube")])).robar, []);
 });
 
+test("asegurados: puntos ya hechos en una jornada futura, si te llega el dinero", () => {
+  const con = (puntos: number): Partidos => ({
+    ...partidos,
+    inicios: { 17: enDias(-3), 18: enDias(5), 23: enDias(40) },
+    historial: Object.fromEntries(["sube", "baja", "lesion", "crack"].map((id) => [id, { nombre: id, puntos: [...Array(16).fill(2), 3, null, null, null, null, null, puntos] }])),
+  });
+  const d = datos([jugador("baja", "Y"), jugador("lesion", "X", { clausula: 12e6 }), jugador("crack", "X", { clausula: 90e6 })], [venta("sube")]);
+  const r = analizar(d, "Y", 50e6, proy, con(14), AHORA);
+  // El de LaLiga y el lesionado, que ya puntuó; crack no se puede pagar.
+  assert.deepEqual(ids(r.asegurados), ["lesion", "sube"]);
+  assert.deepEqual(ids(r.pujar), []); // no sale dos veces
+  assert.match(r.asegurados[1].accion, /^Puja, sin pasar de/);
+  assert.match(r.asegurados[1].motivos[0], /^Ya tiene 14 puntos en la jornada 23, hacia el 2 de febrero/);
+  assert.equal(r.asegurados[0].adelantado?.puntos, 14);
+  assert.ok(r.vender[0].motivos.some((m) => m.startsWith("En contra de vender: ya tiene 14 puntos")));
+  const pocos = analizar(d, "Y", 50e6, proy, con(4), AHORA);
+  assert.deepEqual([ids(pocos.asegurados), ids(pocos.pujar)], [[], ["sube"]]);
+});
+
 test("fichar: mejora a los míos y la cláusula se puede pagar pronto", () => {
   const mio = jugador("sube", "Y");
   assert.deepEqual(ids(ver(datos([mio, jugador("crack", "X")])).fichar), ["crack"]);

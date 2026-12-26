@@ -34,7 +34,13 @@
     outline: 2px solid var(--color-neutral-100);
     outline-offset: 2px;
   }
-  summary {
+  summary,
+  button,
+  select {
     cursor: pointer;
+  }
+  /* Con una hoja abierta, lo de detrás no se mueve. */
+  html:has(dialog[open]) {
+    overflow: hidden;
   }
 }

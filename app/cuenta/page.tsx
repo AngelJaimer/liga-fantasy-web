@@ -32,8 +32,8 @@ function Paso({ titulo, hecho, children }: { titulo: string; hecho?: string | fa
   return (
     <section className={`${TARJETA} space-y-3`}>
       <div className="flex flex-wrap items-baseline justify-between gap-x-3">
-        <h2 className="font-cifra text-2xl font-semibold">{titulo}</h2>
-        {hecho && <span className="text-sm text-emerald-400">{hecho}</span>}
+        <h2 className="font-cifra text-xl font-semibold">{titulo}</h2>
+        {hecho && <span className="text-sm text-emerald-400">✓ {hecho}</span>}
       </div>
       {children}
     </section>
@@ -66,8 +66,7 @@ function Extension({ puesta }: { puesta: boolean }) {
   return (
     <div className="space-y-2 text-sm text-neutral-300">
       <p>
-        Necesitas un ordenador con Chrome y una pequeña extensión, solo para conectar. Después puedes quitarla y usar la
-        web también en el móvil.
+        Hazlo en un ordenador con Chrome. Solo hace falta esta vez: después, también en el móvil.
       </p>
       <ol className="list-outside list-decimal space-y-1 pl-5">
         <li>
@@ -204,7 +203,7 @@ export default function CuentaPage() {
       });
     return (
       <div className="max-w-xl space-y-5">
-        <Titulo ahora={ahora}>Te han invitado</Titulo>
+        <Titulo>Te han invitado</Titulo>
         <p className="text-neutral-300">
           Conecta tu cuenta de LaLiga Fantasy y verás qué rivales puedes robar, a quién vender, por quién pujar y cuánto
           dinero tienen los demás.
@@ -223,11 +222,11 @@ export default function CuentaPage() {
     if (!clave) return null;
     return (
       <div className="max-w-xl space-y-5">
-        <Titulo ahora={ahora}>Ya tienes acceso aquí</Titulo>
+        <Titulo>Ya tienes acceso aquí</Titulo>
         <p className="text-neutral-300">
           Este enlace enseña una liga sin cuenta, y este navegador ya tiene una, que ve más cosas. No hace falta que lo uses.
         </p>
-        <Link href="/inteligencia" onClick={() => setEntrada(null)} className={`${BOTON} inline-block`}>Seguir con mi cuenta</Link>
+        <Link href="/inteligencia" onClick={() => setEntrada(null)} className={`${BOTON} inline-flex items-center`}>Seguir con mi cuenta</Link>
         <p className="text-sm text-neutral-400">
           Si aun así quieres usarlo, sal primero de tu cuenta en esta misma página y vuelve a abrirlo.
         </p>
@@ -238,7 +237,7 @@ export default function CuentaPage() {
   if (entrada?.tipo === "clave" && esPersonal(entrada.valor) && entrada.valor !== clave) {
     return (
       <div className="max-w-xl space-y-5">
-        <Titulo ahora={ahora}>Usar tu cuenta aquí</Titulo>
+        <Titulo>Usar tu cuenta aquí</Titulo>
         <p className="text-neutral-300">
           Este enlace abre una cuenta en este navegador. Sigue solo si lo has creado tú desde otro dispositivo.
         </p>
@@ -260,7 +259,7 @@ export default function CuentaPage() {
   if (!personal && entrada?.tipo === "login") {
     return (
       <div className="max-w-xl space-y-5">
-        <Titulo ahora={ahora}>Login hecho</Titulo>
+        <Titulo>Login hecho</Titulo>
         <p className="text-neutral-300">
           Este navegador no tiene una cuenta de invitado. Si estabas en la página de administración, copia esta dirección y
           pégala allí. No la compartas con nadie.
@@ -282,14 +281,13 @@ export default function CuentaPage() {
   if (!personal) {
     return (
       <div className="max-w-xl space-y-5">
-        <Titulo ahora={ahora}>Cuenta</Titulo>
+        <Titulo>Cuenta</Titulo>
         {avisos}
         {clave ? (
           <>
             <p className="text-neutral-300">
-              Estás usando una clave de lectura. Esa cuenta se gestiona en la{" "}
-              <a href={`${LIGA_API_URL}/admin`} className="text-neutral-50 underline underline-offset-4">página de administración</a>, y
-              desde ahí también puedes compartir tu liga con un enlace.
+              Entras con una clave de lectura. Para compartir tu liga, invitar o cambiar los avisos, ve a la{" "}
+              <a href={`${LIGA_API_URL}/admin`} className="text-neutral-50 underline underline-offset-4">página de administración</a>.
             </p>
             <button type="button" onClick={salir} className={BOTON_SUAVE}>Quitar la clave de este navegador</button>
           </>
@@ -297,8 +295,7 @@ export default function CuentaPage() {
           <>
             <PedirClave />
             <p className="text-sm text-neutral-400">
-              Si te han mandado una invitación personal, para conectar tu cuenta de LaLiga Fantasy, ábrela en un ordenador
-              con Chrome.
+              ¿Tienes una invitación personal? Ábrela en un ordenador con Chrome.
             </p>
           </>
         )}
@@ -306,7 +303,7 @@ export default function CuentaPage() {
     );
   }
 
-  if (!cuenta) return <div className="space-y-5"><Titulo ahora={ahora}>Cuenta</Titulo>{avisos}{!mensaje && <Cargando que="tu cuenta" />}</div>;
+  if (!cuenta) return <div className="space-y-5"><Titulo>Cuenta</Titulo>{avisos}{!mensaje && <Cargando que="tu cuenta" />}</div>;
 
   const mia = cuentaDe(personal);
   const entrar = () => {
@@ -350,7 +347,7 @@ export default function CuentaPage() {
 
   return (
     <div className="max-w-2xl space-y-5">
-      <Titulo ahora={ahora}>Hola, {cuenta.nombre}</Titulo>
+      <Titulo>Hola, {cuenta.nombre}</Titulo>
       {avisos}
       {cuenta.loginCaducado && <Aviso>Tu sesión de LaLiga ha caducado: vuelve a conectarla.</Aviso>}
       {cuenta.enPausaHasta && <Aviso>LaLiga ha rechazado las últimas peticiones. Se volverá a probar en unas horas.</Aviso>}
@@ -408,10 +405,9 @@ export default function CuentaPage() {
           {cuenta.ligas.length > 0 && (
             <>
               <p className="text-sm text-neutral-400">
-                Se actualizan cada media hora. Los saldos de los rivales salen cuando se descarga todo el historial: puede
-                tardar unas horas.
+                Se actualizan cada media hora. Los saldos de los rivales pueden tardar unas horas en salir.
               </p>
-              <Link href="/inteligencia" className={`${BOTON} inline-block`}>Ver qué hacer ahora</Link>
+              <Link href="/inteligencia" className={`${BOTON} inline-flex items-center`}>Ver qué hacer ahora</Link>
             </>
           )}
         </Paso>
@@ -420,9 +416,7 @@ export default function CuentaPage() {
       {cuenta.ligas.length > 0 && (
         <Paso titulo="3. Avisos en el móvil" hecho={cuenta.avisos && `Activados para ${cuenta.avisos}`}>
           <p className="text-sm text-neutral-300">
-            Un mensaje de Telegram unos 5 minutos antes de que se abra la cláusula de un rival, solo si te llega el saldo y
-            se espera ganar dinero en 7 días. También antes de que te puedan quitar a un jugador que a un rival le
-            convenga pagar, para que lo blindes.
+            Por Telegram, 5 minutos antes de un robo rentable que puedes pagar y antes de que te puedan quitar a alguien importante.
           </p>
           {cuenta.ultimoFalloAviso && <Aviso>El último aviso no llegó: {cuenta.ultimoFalloAviso}</Aviso>}
           {cuenta.avisos ? (
@@ -474,8 +468,8 @@ export default function CuentaPage() {
       {cuenta.enlaces && cuenta.ligas.length > 0 && (
         <Paso titulo="Comparte tu liga">
           <p className="text-sm text-neutral-300">
-            Los demás mánagers pueden verla desde el móvil, sin conectar nada: abren el enlace y eligen su equipo. No ven tu
-            saldo, tus pujas ni tus ofertas. Sí ven los mismos consejos que tú, incluido a quién robarte.
+            Los demás la ven en el móvil sin conectar nada. No ven tu saldo real, tus pujas ni tus ofertas; sí los mismos consejos
+            que tú, incluido a quién robarte.
           </p>
           <ul className="divide-y divide-neutral-800">
             {cuenta.ligas.map((l) => {
@@ -522,8 +516,7 @@ export default function CuentaPage() {
 
       <Paso titulo="Usarla en otro dispositivo">
         <p className="text-sm text-neutral-300">
-          Tu cuenta vive en este navegador. Para abrirla en el móvil, mándate este enlace. Quien lo tenga entra en tu cuenta,
-          así que no lo compartas.
+          Mándate este enlace al móvil. No lo compartas: quien lo tenga entra en tu cuenta.
         </p>
         <button
           type="button"
@@ -540,7 +533,10 @@ export default function CuentaPage() {
       </Paso>
 
       <Paso titulo="Tus datos">
-        <Privacidad />
+        <details>
+          <summary className="w-fit py-1 text-sm text-neutral-300">Qué se guarda y quién puede verlo</summary>
+          <div className="pt-2"><Privacidad /></div>
+        </details>
         <div className="flex flex-wrap gap-2">
           <button type="button" onClick={salir} className={BOTON_SUAVE}>Salir en este navegador</button>
           <button
@@ -554,7 +550,7 @@ export default function CuentaPage() {
                 return "Cuenta borrada.";
               });
             }}
-            className="rounded-lg border border-red-400/50 px-3 py-2 text-sm text-red-300 hover:bg-red-400/10"
+            className="min-h-11 rounded-xl border border-red-400/50 px-4 text-sm text-red-300 hover:bg-red-400/10"
           >
             Borrar mi cuenta
           </button>
