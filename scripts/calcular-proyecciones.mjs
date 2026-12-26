@@ -18,8 +18,10 @@ import { valoresDiarios } from "./valores-diarios.mjs";
 const SALIDA = path.join(path.dirname(fileURLToPath(import.meta.url)), "../public/proyecciones.json");
 const HORIZONTES = [7, 14, 30];
 const GRUPOS = 8;
-// Por debajo de 1M manda el suelo de precio del juego y la tendencia no dice nada.
+// Por debajo de 1M manda el suelo de precio del juego y el valor se mueve mucho menos: van aparte.
 const VALOR_MINIMO = 1_000_000;
+/** Son pocos: con más grupos, cada uno tendría muy pocos casos. */
+const GRUPOS_ENTRENADORES = 4;
 const DIAS_VALIDACION = 15;
 const DIAS_GRAFICO = 31;
 /** LaLiga ofrece cada día al azar entre un 10 % menos y un 10 % más del valor. */
@@ -38,13 +40,13 @@ function azar(semilla) {
   return () => (s = (s * 48_271) % 2_147_483_647) / 2_147_483_647;
 }
 
-function casos(historicos, horizonte) {
+function casos(historicos, horizonte, entra) {
   const salida = [];
   const al = azar(horizonte);
   for (const { valores } of historicos) {
     for (let i = 1; i + horizonte < valores.length; i++) {
       const v = valores[i].valor;
-      if (v < VALOR_MINIMO) continue;
+      if (!entra(v)) continue;
       if (dia(valores[i + horizonte].fecha) - dia(valores[i - 1].fecha) !== horizonte + 1) continue;
       let max = 0;
       let oferta = 0;
@@ -70,10 +72,11 @@ function grupoDe(bordes, cambio) {
   return i === -1 ? bordes.length : i;
 }
 
-function entrenar(muestra) {
+function entrenar(muestra, n = GRUPOS) {
   const cambios = muestra.map((c) => c.cambio).sort((a, b) => a - b);
-  const bordes = Array.from({ length: GRUPOS - 1 }, (_, i) => cuantil(cambios, (i + 1) / GRUPOS));
-  const grupos = Array.from({ length: GRUPOS }, () => []);
+  // Sin repetir: entre los baratos hay muchos cambios idénticos, y saldrían grupos vacíos.
+  const bordes = [...new Set(Array.from({ length: n - 1 }, (_, i) => cuantil(cambios, (i + 1) / n)))];
+  const grupos = Array.from({ length: bordes.length + 1 }, () => []);
   for (const c of muestra) grupos[grupoDe(bordes, c.cambio)].push(c);
   return {
     bordes,
@@ -127,17 +130,22 @@ const todos = await descargarHistoricos((hechos, total) => {
   if (hechos % 100 === 0) console.log(`  ${hechos}/${total}`);
 });
 const historicos = todos.filter((h) => !h.entrenador);
+const banquillo = todos.filter((h) => h.entrenador);
 
 const modelos = {};
+const baratos = {};
+const entrenadores = {};
 for (const h of HORIZONTES) {
-  const muestra = casos(historicos, h);
+  const muestra = casos(historicos, h, (v) => v >= VALOR_MINIMO);
   if (muestra.length < 5000) throw new Error(`Muy pocos casos a ${h} días: ${muestra.length}`);
   modelos[h] = { ...entrenar(muestra), validacion: validar(muestra, h) };
   console.log(`${h} días: ${muestra.length} casos, validación`, modelos[h].validacion);
+  baratos[h] = entrenar(casos(historicos, h, (v) => v < VALOR_MINIMO));
+  entrenadores[h] = entrenar(casos(banquillo, h, () => true), GRUPOS_ENTRENADORES);
 }
 
 const jugadores = {};
-for (const { id, valores } of historicos) {
+for (const { id, entrenador, valores } of todos) {
   let max = valores[0];
   let min = valores[0];
   for (const v of valores) {
@@ -149,13 +157,14 @@ for (const { id, valores } of historicos) {
     valores: valores.slice(-DIAS_GRAFICO).map((v) => v.valor),
     max: [max.valor, max.fecha],
     min: [min.valor, min.fecha],
+    ...(entrenador && { entrenador }),
   };
 }
 
 writeFileSync(
   SALIDA,
-  JSON.stringify({ actualizadoEn: new Date().toISOString(), valorMinimo: VALOR_MINIMO, modelos, jugadores })
+  JSON.stringify({ actualizadoEn: new Date().toISOString(), valorMinimo: VALOR_MINIMO, modelos, baratos, entrenadores, jugadores })
 );
 // No se comitea (pesa cerca de 1 MB y cambia entero cada día): solo se publica con la web.
 writeFileSync(new URL("../public/valores.json", import.meta.url), JSON.stringify(valoresDiarios(todos)));
-console.log(`Guardado: ${historicos.length} jugadores`);
+console.log(`Guardado: ${todos.length} jugadores, ${banquillo.length} de ellos entrenadores`);

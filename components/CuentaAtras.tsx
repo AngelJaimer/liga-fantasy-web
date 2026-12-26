@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import Dato from "@/components/Dato";
-import { Aviso, Cambio, Explicacion, Importe, Jugador, Segmentos } from "@/components/Ui";
+import { Aviso, Cambio, Explicacion, Importe, Jugador, Segmentos, motivoSinDato } from "@/components/Ui";
 import { colorCambio, fechaHora } from "@/lib/formato";
 import { useLiga } from "@/lib/LigaProvider";
 import type { DatosVivos } from "@/lib/ligaViva";
@@ -14,7 +14,7 @@ const ETIQUETA: Record<Precio, [string, string]> = {
 type Vista = "todos" | "buenos";
 
 /** Todas las cláusulas bloqueadas de la liga, de la que antes se abre a la que más tarda, y cuáles interesan. */
-export default function CuentaAtras({ datos }: { datos: DatosVivos }) {
+export default function CuentaAtras({ datos, titular }: { datos: DatosVivos; titular: (id: string) => number | null | undefined }) {
   const { ahora, proy, sinProyecciones } = useLiga();
   const [vista, setVista] = useState<Vista>("todos");
   const propio = datos.miEquipo?.id;
@@ -66,7 +66,7 @@ export default function CuentaAtras({ datos }: { datos: DatosVivos }) {
             return (
               <li key={j.id} className={`space-y-2 border-l-2 px-4 py-3 ${precio && !tuyo ? "border-l-emerald-400" : "border-l-transparent"}`}>
                 <div className="flex items-center justify-between gap-3">
-                  <Jugador nombre={j.nombre} posicion={j.posicion}>
+                  <Jugador nombre={j.nombre} posicion={j.posicion} titular={titular(j.id)}>
                     {tuyo ? <span className="text-neutral-100">Tuyo</span> : (duenos.get(j.equipoId) ?? "—")}
                   </Jugador>
                   <div className="shrink-0 text-right">
@@ -89,6 +89,7 @@ export default function CuentaAtras({ datos }: { datos: DatosVivos }) {
                   </Dato>
                   <Dato titulo={tuyo ? "Ganaría un rival" : "Margen 14D"}>
                     <span className={gana == null ? "text-neutral-400" : tuyo ? "" : colorCambio(gana)}><Importe n={gana} /></span>
+                    {gana === null && <span className="block text-xs leading-5 text-neutral-400">{motivoSinDato(robo?.tendencia != null)}</span>}
                     {robo && margenMaximo(robo) !== null && (
                       <span className="block text-xs leading-5 text-neutral-400">potencial <Importe n={margenMaximo(robo)} /></span>
                     )}

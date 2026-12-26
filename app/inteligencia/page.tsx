@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo } from "react";
 import Bloqueado from "@/components/Bloqueado";
 import Campo, { CONTROL } from "@/components/Campo";
 import Dato from "@/components/Dato";
@@ -9,12 +9,12 @@ import EstiloRiesgo from "@/components/EstiloRiesgo";
 import MiDinero from "@/components/MiDinero";
 import PerfilesRivales from "@/components/PerfilesRivales";
 import SaldosRivales from "@/components/SaldosRivales";
-import { Aviso, Explicacion, Importe, Jugador, REJILLA, Segmentos, TARJETA, Titulo } from "@/components/Ui";
+import { Aviso, Explicacion, Importe, Jugador, REJILLA, Segmentos, TARJETA, Titulo, colorTitular } from "@/components/Ui";
 import { useLiga } from "@/lib/LigaProvider";
 import { ESTILOS, type Estilo } from "@/lib/estilos";
 import { fechaHora, hace, pct } from "@/lib/formato";
-import { alineacionesDe, analizar, type Consejo, type Contexto, type Desbloqueo, type Inteligencia, type Partidos, type Plan } from "@/lib/inteligencia";
-import { cargarAlineaciones, cargarPartidos, type FicheroAlineaciones } from "@/lib/ligaViva";
+import { analizar, type Consejo, type Contexto, type Desbloqueo, type Inteligencia, type Plan } from "@/lib/inteligencia";
+import { useAlineaciones } from "@/lib/useAlineaciones";
 import { margenDeuda } from "@/lib/pagadores";
 import { textoRestante, ventanaCerradaHasta } from "@/lib/robos";
 import { useGuardado } from "@/lib/useGuardado";
@@ -33,7 +33,7 @@ function ProximoPartido({ c, ahora }: { c: Contexto; ahora: number }) {
         <> · {c.puntos.toLocaleString("es-ES", { maximumFractionDigits: 1 })} puntos esperados si juega</>
       )}
       {c.titular !== null && (
-        <span className={c.titular >= 0.7 ? "text-emerald-400" : c.titular < 0.4 ? "text-red-400" : "text-neutral-300"}>
+        <span className={colorTitular(c.titular)}>
           {" "}· {pct(c.titular).replace("+", "")} de ser titular
         </span>
       )}
@@ -207,22 +207,13 @@ export default function InteligenciaPage() {
   const liga = useLiga();
   const { datos, proy, sinProyecciones, ahora, miEquipo, invitado } = liga;
   const propio = datos?.miEquipo?.id ?? "";
-  const [partidos, setPartidos] = useState<Partidos | null>(null);
   const [pestana, setPestana] = usePestana(IDS, "hacer");
-  const [sinPartidos, setSinPartidos] = useState(false);
   const [estilo, setEstilo] = useGuardado("liga-fantasy-estilo", IDS_ESTILO, "equilibrado");
-  const [onces, setOnces] = useState<FicheroAlineaciones | null>(null);
-  const [sinOnces, setSinOnces] = useState(false);
-
-  useEffect(() => {
-    cargarPartidos().then(setPartidos, () => setSinPartidos(true));
-    cargarAlineaciones().then(setOnces, () => setSinOnces(true));
-  }, []);
+  const { partidos, sinPartidos, onces, sinOnces, alineaciones } = useAlineaciones(ahora);
 
   // El saldo solo se conoce para el equipo de la cuenta conectada.
   const disponible = propio === miEquipo ? (datos?.miEquipo?.disponible ?? null) : null;
   const deudaMaxima = margenDeuda(datos?.equipos.find((e) => e.id === miEquipo)?.valor) ?? 0;
-  const alineaciones = useMemo(() => alineacionesDe(onces, partidos, ahora), [onces, partidos, ahora]);
   const ideas = useMemo(
     () =>
       datos && miEquipo

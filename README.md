@@ -106,6 +106,11 @@ error (Brier) a 14 días fue 0,10 frente a 0,17 sin modelo, y a 7 días 0,06 fre
 a 0,12. Es algo optimista en las
 probabilidades bajas.
 
+**Los que valen menos de 1 M€ y los entrenadores** tienen cada uno su modelo (`baratos` y
+`entrenadores` en el JSON), porque su valor se mueve distinto. Aciertan menos, sobre todo cuando la
+cláusula queda lejos del valor, así que se enseñan en Mercado pero no entran en los consejos ni en
+los avisos (`soloSeguros`, en `lib/robos.ts`). «Sin dato» queda para quien aún no tiene histórico.
+
 La **puja rentable** de `/mercado` sale del mismo modelo: es el precio que el
 valor llegó a alcanzar en 14 días en la mitad de los casos parecidos.
 

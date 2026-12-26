@@ -7,6 +7,7 @@ type Grupo = { casos: number; mediana: number;
   /** La mejor oferta de LaLiga en el plazo. Falta en las proyecciones antiguas. */
   ofertas?: number[] };
 type Modelo = { bordes: number[]; grupos: Grupo[] };
+type Modelos = Record<"7" | "14" | "30", Modelo>;
 
 export type Tendencia = {
   hasta: string;
@@ -14,12 +15,17 @@ export type Tendencia = {
   valores: number[];
   max: [number, string];
   min: [number, string];
+  entrenador?: boolean;
 };
 
 export type Proyecciones = {
   actualizadoEn: string;
+  /** Desde aquí se usa `modelos`; por debajo, `baratos`. */
   valorMinimo: number;
-  modelos: Record<"7" | "14" | "30", Modelo>;
+  modelos: Modelos;
+  /** Con menos aciertos que el principal. Faltan en las proyecciones antiguas. */
+  baratos?: Modelos;
+  entrenadores?: Modelos;
   jugadores: Record<string, Tendencia>;
 };
 
@@ -80,8 +86,15 @@ function ultimoCambio(t: Tendencia | null): number | null {
   return previo && ultimo ? ultimo / previo - 1 : null;
 }
 
-function proyectar(p: Proyecciones, valor: number, cambio: number): Proyeccion {
-  const a = (dias: 7 | 14 | 30) => valor * grupoDe(p.modelos[dias], cambio).mediana;
+/** El de los que se mueven como él; undefined si no hay. */
+const modelosDe = (p: Proyecciones, j: { id: string; valor: number }): Modelos | undefined =>
+  p.jugadores[j.id]?.entrenador ? p.entrenadores : j.valor < p.valorMinimo ? p.baratos : p.modelos;
+
+/** Para dar consejos: sin los entrenadores ni los que valen tan poco que no cambian nada. */
+export const soloSeguros = (p: Proyecciones): Proyecciones => ({ ...p, baratos: undefined, entrenadores: undefined });
+
+function proyectar(modelos: Modelos, valor: number, cambio: number): Proyeccion {
+  const a = (dias: 7 | 14 | 30) => valor * grupoDe(modelos[dias], cambio).mediana;
   return { 7: a(7), 14: a(14), 30: a(30) };
 }
 
@@ -109,15 +122,16 @@ export function evaluarRobo(jugador: JugadorLiga, p: Proyecciones | null, ahora?
     casos: 0,
     tendencia,
   };
-  if (!p || cambioDiario === null || valor < p.valorMinimo) return robo;
-  const g14 = grupoDe(p.modelos["14"], cambioDiario);
-  const proyeccion = proyectar(p, valor, cambioDiario);
+  const modelos = p && modelosDe(p, jugador);
+  if (!modelos || cambioDiario === null) return robo;
+  const g14 = grupoDe(modelos["14"], cambioDiario);
+  const proyeccion = proyectar(modelos, valor, cambioDiario);
   const abre = ahora === undefined ? 0 : abreEn(jugador, ahora);
   return {
     ...robo,
     proyeccion,
     pagaras: abre ? Math.max(clausula, Math.round(valorDentroDe((abre - ahora!) / DIA_MS, valor, proyeccion))) : clausula,
-    prob7: probabilidad(grupoDe(p.modelos["7"], cambioDiario), multiplo),
+    prob7: probabilidad(grupoDe(modelos["7"], cambioDiario), multiplo),
     prob14: probabilidad(g14, multiplo),
     casos: g14.casos,
   };
@@ -126,8 +140,9 @@ export function evaluarRobo(jugador: JugadorLiga, p: Proyecciones | null, ahora?
 /** Valor que en 14 días solo supera el `1 - p` de los casos parecidos. */
 export function maximoEn14(j: JugadorLiga, p: Proyecciones, cuantil: number): number | null {
   const cambio = ultimoCambio(p.jugadores[j.id] ?? null);
-  if (cambio === null || j.valor < p.valorMinimo) return null;
-  const { maximos } = grupoDe(p.modelos["14"], cambio);
+  const modelos = modelosDe(p, j);
+  if (cambio === null || !modelos) return null;
+  const { maximos } = grupoDe(modelos["14"], cambio);
   return maximos.length ? j.valor * maximos[Math.floor(cuantil * (maximos.length - 1))] : null;
 }
 
@@ -136,9 +151,10 @@ export type Riesgo = { dias: 7 | 14; prob: number; perdida: number };
 /** Riesgo de quedarse a un jugador: probabilidad de que valga menos y pérdida en el peor 10% de los casos. */
 export function riesgoDePerder(j: JugadorLiga, p: Proyecciones | null): Riesgo[] {
   const cambio = ultimoCambio(p?.jugadores[j.id] ?? null);
-  if (!p || cambio === null || j.valor < p.valorMinimo) return [];
+  const modelos = p && modelosDe(p, j);
+  if (cambio === null || !modelos) return [];
   return ([7, 14] as const).flatMap((dias) => {
-    const { cae, peor } = grupoDe(p.modelos[dias], cambio);
+    const { cae, peor } = grupoDe(modelos[dias], cambio);
     return cae === undefined || peor === undefined
       ? []
       : [{ dias, prob: cae, perdida: Math.max(0, j.valor * (1 - peor)) }];
@@ -246,13 +262,14 @@ export function evaluarMercado(
       const tendencia = p?.jugadores[jugador.id] ?? null;
       const cambioDiario = ultimoCambio(tendencia);
       const oferta: Oferta = { jugador, cambioDiario, proyeccion: null, puja: null, tendencia };
-      if (!p || cambioDiario === null || jugador.valor < p.valorMinimo) return oferta;
-      const grupo = grupoDe(p.modelos["14"], cambioDiario);
+      const modelos = p && modelosDe(p, jugador);
+      if (!modelos || cambioDiario === null) return oferta;
+      const grupo = grupoDe(modelos["14"], cambioDiario);
       if (grupo.maximos.length === 0) return oferta;
       const puja = jugador.valor * grupo.maximos[Math.floor(grupo.maximos.length / 2)];
       return {
         ...oferta,
-        proyeccion: proyectar(p, jugador.valor, cambioDiario),
+        proyeccion: proyectar(modelos, jugador.valor, cambioDiario),
         puja: puja >= (jugador.precio ?? jugador.valor) ? puja : 0,
       };
     })

@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import Campo, { CONTROL } from "@/components/Campo";
 import Dato from "@/components/Dato";
 import HistoricoValor from "@/components/HistoricoValor";
-import { Aviso, BOTON_SUAVE, Cambio, Explicacion, Importe, Jugador, REJILLA, TARJETA, ValorFuturo } from "@/components/Ui";
+import { Aviso, BOTON_SUAVE, Cambio, Explicacion, Importe, Jugador, REJILLA, TARJETA, ValorFuturo, motivoSinDato } from "@/components/Ui";
 import { colorCambio, corto, eur } from "@/lib/formato";
 import { useLiga } from "@/lib/LigaProvider";
 import type { DatosVivos } from "@/lib/ligaViva";
@@ -46,7 +46,7 @@ function Detalle({ r }: { r: Robo }) {
   );
 }
 
-function TarjetaRobo({ r, dueno, ahora }: { r: Robo; dueno: string; ahora: number }) {
+function TarjetaRobo({ r, dueno, ahora, titular }: { r: Robo; dueno: string; ahora: number; titular: number | null | undefined }) {
   const [abierto, setAbierto] = useState(false);
   const j = r.jugador;
   const abre = abreEn(j, ahora);
@@ -54,13 +54,15 @@ function TarjetaRobo({ r, dueno, ahora }: { r: Robo; dueno: string; ahora: numbe
   return (
     <li className={`${TARJETA} space-y-4`}>
       <div className="flex items-start justify-between gap-3">
-        <Jugador nombre={j.nombre} club={j.club} posicion={j.posicion} estado={j.estado}>
+        <Jugador nombre={j.nombre} club={j.club} posicion={j.posicion} estado={j.estado} titular={titular}>
           {" "}· {dueno}
         </Jugador>
         <div className="shrink-0 text-right">
           <div className="font-cifra text-2xl font-semibold leading-none tabular-nums">{prob(r.prob14)}</div>
-          <div className="mt-1 text-xs text-neutral-400">recuperas en 14 d</div>
-          <div className="text-xs text-neutral-400">en 7 d, {prob(r.prob7)}</div>
+          <div className="mt-1 text-xs text-neutral-400">
+            {r.prob14 === null ? motivoSinDato(r.tendencia !== null) : "recuperas en 14 d"}
+          </div>
+          {r.prob14 !== null && <div className="text-xs text-neutral-400">en 7 d, {prob(r.prob7)}</div>}
         </div>
       </div>
       <div className="grid grid-cols-3 gap-3">
@@ -104,7 +106,7 @@ function TarjetaRobo({ r, dueno, ahora }: { r: Robo; dueno: string; ahora: numbe
 const SIN_FILTROS = { posicion: "", clausulaMax: null, probMin: 0, abreEnDias: null };
 
 /** Los jugadores de otros mánagers, con lo que cuesta su cláusula y si se recupera. */
-export default function Robos({ datos }: { datos: DatosVivos }) {
+export default function Robos({ datos, titular }: { datos: DatosVivos; titular: (id: string) => number | null | undefined }) {
   const { proy, sinProyecciones, ahora, miEquipo, elegirEquipo } = useLiga();
   const [filtrando, setFiltrando] = useState(false);
   const [limite, setLimite] = useState(POR_PAGINA);
@@ -221,11 +223,15 @@ export default function Robos({ datos }: { datos: DatosVivos }) {
             Son estimaciones propias, según lo que hicieron esta temporada los jugadores con un cambio diario
             parecido. No tienen en cuenta lesiones ni partidos.
           </p>
+          <p>
+            Con los que valen menos de 1 M€ y con los entrenadores acierta menos. Sale «sin dato» si acaba de entrar en
+            el juego y aún no tiene histórico.
+          </p>
         </Explicacion>
       </div>
       <ul className={REJILLA}>
         {robos.slice(0, limite).map((r) => (
-          <TarjetaRobo key={r.jugador.id} r={r} ahora={ahora} dueno={duenos.get(r.jugador.equipoId) ?? "—"} />
+          <TarjetaRobo key={r.jugador.id} r={r} ahora={ahora} titular={titular(r.jugador.id)} dueno={duenos.get(r.jugador.equipoId) ?? "—"} />
         ))}
       </ul>
       {robos.length > limite && (

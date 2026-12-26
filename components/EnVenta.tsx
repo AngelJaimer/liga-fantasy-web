@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import Dato from "@/components/Dato";
 import MiDinero from "@/components/MiDinero";
 import HistoricoValor from "@/components/HistoricoValor";
-import { Aviso, BOTON_SUAVE, Cambio, Cargando, Explicacion, Importe, Jugador, REJILLA, Segmentos, TARJETA, ValorFuturo } from "@/components/Ui";
+import { Aviso, BOTON_SUAVE, Cambio, Cargando, Explicacion, Importe, Jugador, REJILLA, Segmentos, TARJETA, ValorFuturo, motivoSinDato } from "@/components/Ui";
 import { useLiga } from "@/lib/LigaProvider";
 import { corto, eur } from "@/lib/formato";
 import { LIGA_API_URL, cargarMercado } from "@/lib/ligaViva";
@@ -20,20 +20,20 @@ const VENDEDORES: [Vendedor, string][] = [
 const vendidoPor = (o: Oferta, v: Vendedor) =>
   v === "todos" || o.jugador.deManager === (v === "managers");
 
-function TarjetaOferta({ o, ahora }: { o: Oferta; ahora: number }) {
+function TarjetaOferta({ o, ahora, titular }: { o: Oferta; ahora: number; titular: number | null | undefined }) {
   const [abierto, setAbierto] = useState(false);
   const j = o.jugador;
   return (
     <li className={`${TARJETA} space-y-4`}>
       <div className="flex items-start justify-between gap-3">
-        <Jugador nombre={j.nombre} club={j.club} posicion={j.posicion}>
+        <Jugador nombre={j.nombre} club={j.club} posicion={j.posicion} titular={titular}>
           {j.deManager && " · lo vende un mánager"}
         </Jugador>
         <div className="shrink-0 text-right">
           <div className={`font-cifra text-2xl font-semibold leading-none ${o.puja ? "" : "text-neutral-400"}`}>
             {o.puja === null ? "Sin dato" : o.puja === 0 ? "No rentable" : corto(o.puja)}
           </div>
-          <div className="mt-1 text-xs text-neutral-400">{o.puja ? "puja hasta" : "a 14 días"}</div>
+          <div className="mt-1 text-xs text-neutral-400">{o.puja === null ? motivoSinDato(o.tendencia !== null) : o.puja ? "puja hasta" : "a 14 días"}</div>
         </div>
       </div>
       <div className="grid grid-cols-3 gap-3">
@@ -61,7 +61,7 @@ function TarjetaOferta({ o, ahora }: { o: Oferta; ahora: number }) {
 }
 
 /** Los que están a la venta. Se ven sin clave. */
-export default function EnVenta({ alLeer }: { alLeer: (actualizadoEn: string) => void }) {
+export default function EnVenta({ alLeer, titular }: { alLeer: (actualizadoEn: string) => void; titular: (id: string) => number | null | undefined }) {
   const { clave, ligaId, proy, ahora, vuelta, datos } = useLiga();
   // Con el id de su liga: al cambiar arriba, lo de la anterior deja de valer.
   const [leido, setLeido] = useState<{ ligaId: string; mercado?: MercadoPublico; error?: string } | null>(null);
@@ -125,6 +125,10 @@ export default function EnVenta({ alLeer }: { alLeer: (actualizadoEn: string) =>
                 Lo máximo que podrías pagar con un 50% de probabilidad estimada de que el valor llegue a esa cifra en
                 14 días. Es una estimación propia, sin contar lesiones ni partidos.
               </p>
+              <p>
+                Con los que valen menos de 1 M€ y con los entrenadores acierta menos. Sale «sin dato» si acaba de entrar en
+                el juego y aún no tiene histórico.
+              </p>
             </Explicacion>
           </div>
           {visibles.length === 0 && (
@@ -134,7 +138,7 @@ export default function EnVenta({ alLeer }: { alLeer: (actualizadoEn: string) =>
           )}
           <ul className={REJILLA}>
             {visibles.map((o) => (
-              <TarjetaOferta key={o.jugador.id} o={o} ahora={ahora} />
+              <TarjetaOferta key={o.jugador.id} o={o} ahora={ahora} titular={titular(o.jugador.id)} />
             ))}
           </ul>
         </>

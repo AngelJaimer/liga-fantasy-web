@@ -10,7 +10,7 @@ import {
   evaluarMercado,
   evaluarRobo, riesgoDePerder, type Riesgo,
   margen, maximoEn14,
-  textoRestante, valorDentroDe,
+  soloSeguros, textoRestante, valorDentroDe,
   type Proyecciones,
 } from "./robos.ts";
 import { mejorOferta, proximaRenovacion, ultimaRenovacion, umbralOferta, ventasPara, type Vendible, type Venta } from "./ventas.ts";
@@ -200,7 +200,7 @@ export function analizar(
   datos: DatosLiga,
   miEquipo: string,
   disponible: number | null,
-  proy: Proyecciones | null,
+  proyecciones: Proyecciones | null,
   partidos: Partidos | null,
   ahora: number,
   /** Lo que se puede deber al pujar; las cláusulas, en cambio, se pagan al contado. */
@@ -208,6 +208,7 @@ export function analizar(
   alineaciones: Alineaciones | null = null,
   elegido: Estilo = "equilibrado"
 ): Inteligencia {
+  const proy = proyecciones && soloSeguros(proyecciones);
   const estilo = ESTILOS[elegido];
   const ctx = (j: { id: string; posicion: string | null; estado?: string | null }): Contexto => ({
     ...contextoDe(j.id, j.posicion, j.estado ?? null, partidos, ahora),
