@@ -17,6 +17,7 @@ import {
   jornadasCerradas,
   leer,
   normalizarActividad,
+  conMasFormaciones,
   esPremium,
   normalizarRecompensa,
   normalizarClasificacion,
@@ -392,7 +393,7 @@ export class Liga extends DurableObject<Env> {
       propio: miEquipo?.saldo != null ? { equipoId: miEquipo.id, saldo: miEquipo.saldo } : null,
       jornadas: await this.jornadasEmpezadas(jornadas ?? {}, ahora),
       recompensas,
-      esPremium: premium,
+      esPremium: premium.si,
       // Las guardadas antes de saber con qué cláusula empiezan no sirven.
       iniciales: kv.get<Inicial[]>("iniciales")?.filter((i) => i.clausula),
       vigilada: miEquipo ? partidas[miEquipo.id]?.en : undefined,
@@ -411,6 +412,7 @@ export class Liga extends DurableObject<Env> {
       saldos: conSaldos ? saldos : null,
       blindajes: blindajesDe(base),
       rapidez: rapidezDe(base),
+      masFormaciones: premium.formaciones,
     };
     kv.put("datos", datos);
     kv.put("saldosGrupo", conSaldos ? paraGrupo : null);
@@ -721,14 +723,19 @@ export class Liga extends DurableObject<Env> {
     return [...RECOMPENSAS, ...nuevos];
   }
 
-  private async leerPremium(ligaId: string): Promise<boolean> {
+  private async leerPremium(ligaId: string): Promise<{ si: boolean; formaciones: boolean | null }> {
     const kv = this.de(ligaId);
-    const previo = kv.get<{ en: number; si: boolean }>("premium");
-    if (previo && Date.now() - previo.en < RELEER_JORNADA) return previo.si;
-    const si = await this.opcional("si la liga es premium", async () => esPremium(await this.leerConSesion(RUTAS.ligas), ligaId));
-    if (si == null) return previo?.si ?? false;
-    kv.put("premium", { en: Date.now(), si });
-    return si;
+    const previo = kv.get<{ en: number; si: boolean; formaciones?: boolean | null }>("premium");
+    // Lo guardado antes de mirar las formaciones se vuelve a leer.
+    if (previo?.formaciones !== undefined && Date.now() - previo.en < RELEER_JORNADA) return { si: previo.si, formaciones: previo.formaciones };
+    const leido = await this.opcional("si la liga es premium", async () => {
+      const ligas = await this.leerConSesion(RUTAS.ligas);
+      return { si: esPremium(ligas, ligaId), formaciones: conMasFormaciones(ligas, ligaId) };
+    });
+    if (leido?.si == null) return { si: previo?.si ?? false, formaciones: previo?.formaciones ?? null };
+    const premium = { si: leido.si, formaciones: leido.formaciones };
+    kv.put("premium", { en: Date.now(), ...premium });
+    return premium;
   }
 
   /** Cuándo empezó cada jornada y quién puntuó. Un extra: sin ello, el rango es más ancho. */

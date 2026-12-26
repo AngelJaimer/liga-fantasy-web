@@ -43,7 +43,7 @@ function rutas(ruta) {
     "/api/v4/user/me": { id: "u2" },
     [`${C}/teams/T2/money`]: { teamMoney: dinero, teamInvestment: 1200 },
     [`${C}/daily-reward`]: [{ leagueType: "private", money: 100000, dailyLimit: 2 }, { leagueType: "premium", money: 200000, dailyLimit: 2 }],
-    [`${C}/leagues`]: [{ id: "L1", name: "Los amigos", config: { premiumFeatures: { coach: true, bench: false } } }, { id: "L2", name: "La oficina" }],
+    [`${C}/leagues`]: [{ id: "L1", name: "Los amigos", config: { premiumFeatures: { coach: true, bench: false, formations: true } } }, { id: "L2", name: "La oficina" }],
     [`${C}/teams/T8/money`]: { teamMoney: dinero, teamInvestment: 0 },
     [`${C}/leagues/L2/standing`]: [
       { id: "T8", manager: "Yo", points: 7, position: 1, team: { id: "T8", manager: { id: "u2" } } },
@@ -225,6 +225,7 @@ test("elige liga, renueva el token y publica los datos", async () => {
     ofertas: [{ jugadorId: "11", importe: 84, de: null }, { jugadorId: "11", importe: 90, de: "T1" }], // sin la rechazada
   });
   assert.ok([24, 48].includes(d.blindajes.horas));
+  assert.equal(d.masFormaciones, true);
   assert.equal(typeof d.rapidez, "object");
   assert.equal(d.jugadores[0].club, "FC Barcelona");
   assert.equal(d.jugadores[0].bloqueadaHasta, "2098-12-31T23:00:00.000Z");

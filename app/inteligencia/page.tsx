@@ -2,6 +2,7 @@
 
 import { useMemo } from "react";
 import Bloqueado from "@/components/Bloqueado";
+import Cabron from "@/components/Cabron";
 import { FilaDesbloqueo, FilaPlan, FilasConsejo, Seccion } from "@/components/Consejos";
 import EstadoLiga from "@/components/EstadoLiga";
 import EstiloRiesgo from "@/components/EstiloRiesgo";
@@ -23,7 +24,7 @@ import { useGuardado } from "@/lib/useGuardado";
 import { usePestana } from "@/lib/usePestana";
 
 const IDS_ESTILO = Object.keys(ESTILOS) as Estilo[];
-const PESTANAS = [["hacer", "Qué hacer"], ["rivales", "Rivales"], ["saldos", "Saldos"]] as const;
+const PESTANAS = [["hacer", "Qué hacer"], ["rivales", "Rivales"], ["saldos", "Saldos"], ["cabron", "Cabrón"]] as const;
 const IDS = PESTANAS.map(([id]) => id);
 
 /** Por urgencia: primero lo que puedes perder. */
@@ -116,6 +117,10 @@ export default function InteligenciaPage() {
       {datos && pestana === "saldos" && <SaldosRivales datos={datos} miEquipo={propio} ahora={ahora} />}
       {datos && pestana === "rivales" && liga.clave && (
         <PerfilesRivales key={liga.ligaId} datos={datos} clave={liga.clave} ligaId={liga.ligaId ?? ""} partidos={partidos} miEquipo={miEquipo} ahora={ahora} />
+      )}
+
+      {datos && pestana === "cabron" && miEquipo && (
+        <Cabron datos={datos} miEquipo={miEquipo} proy={proy} partidos={partidos} alineaciones={alineaciones} ahora={ahora} disponible={disponible} />
       )}
 
       {datos && pestana === "hacer" && (

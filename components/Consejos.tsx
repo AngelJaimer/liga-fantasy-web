@@ -23,7 +23,7 @@ function ProximoPartido({ c, ahora }: { c: Contexto; ahora: number }) {
   );
 }
 
-const Motivos = ({ children }: { children: ReactNode }) => (
+export const Motivos = ({ children }: { children: ReactNode }) => (
   <ul className="list-outside list-disc space-y-1 pl-4 text-sm text-neutral-300 marker:text-neutral-500">{children}</ul>
 );
 
