@@ -114,8 +114,8 @@ export default function EnVenta({ rendimiento, leyenda }: { rendimiento: (id: st
             />
             <Info titulo="Hasta cuánto pujar">
               <p>
-                «Puja hasta» es lo máximo que podrías pagar con un 50 % de probabilidad de que el valor llegue a esa cifra en 14
-                días. Es una estimación propia, que no sabe de lesiones.
+                «Puja hasta» es lo que recuperarías vendiéndolo a LaLiga dentro de 14 días, con una venta normal: un 5 % sobre su
+                valor. Si pagas más, lo normal es perder dinero. Es una estimación propia, que no sabe de lesiones.
               </p>
               <p>Por debajo de 1 M€ y con entrenadores acierta menos.</p>
               {leyenda}

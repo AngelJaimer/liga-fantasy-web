@@ -241,8 +241,8 @@ export type Oferta = {
   cambioDiario: number | null;
   proyeccion: Proyeccion | null;
   /**
-   * Precio que el valor alcanzó en 14 días en la mitad de los casos parecidos.
-   * 0 = no compensa ni al precio de salida; null = no hay datos para estimarlo.
+   * Lo que se recuperaría vendiéndolo a LaLiga dentro de 14 días: pagando más, se espera perder.
+   * 0 = no compensa ni con la puja mínima; null = no hay datos para estimarlo.
    */
   puja: number | null;
   tendencia: Tendencia | null;
@@ -254,8 +254,9 @@ export function evaluarMercado(
   p: Proyecciones | null,
   ahora: number
 ): Oferta[] {
-  const margenPuja = (o: Oferta) =>
-    o.puja === null ? -2 : o.puja === 0 ? -1 : o.puja / (o.jugador.precio ?? o.jugador.valor) - 1;
+  // La puja mínima es el valor, aunque el precio de salida sea menor.
+  const minimo = (j: EnMercado) => Math.max(j.precio ?? 0, j.valor);
+  const margenPuja = (o: Oferta) => (o.puja === null ? -2 : o.puja === 0 ? -1 : o.puja / minimo(o.jugador) - 1);
   return mercado
     .filter((j) => !j.cierra || Date.parse(j.cierra) > ahora)
     .map((jugador): Oferta => {
@@ -264,14 +265,10 @@ export function evaluarMercado(
       const oferta: Oferta = { jugador, cambioDiario, proyeccion: null, puja: null, tendencia };
       const modelos = p && modelosDe(p, jugador);
       if (!modelos || cambioDiario === null) return oferta;
-      const grupo = grupoDe(modelos["14"], cambioDiario);
-      if (grupo.maximos.length === 0) return oferta;
-      const puja = jugador.valor * grupo.maximos[Math.floor(grupo.maximos.length / 2)];
-      return {
-        ...oferta,
-        proyeccion: proyectar(modelos, jugador.valor, cambioDiario),
-        puja: puja >= (jugador.precio ?? jugador.valor) ? puja : 0,
-      };
+      if (grupoDe(modelos["14"], cambioDiario).casos === 0) return oferta;
+      const proyeccion = proyectar(modelos, jugador.valor, cambioDiario);
+      const puja = alVender(proyeccion[14]);
+      return { ...oferta, proyeccion, puja: puja >= minimo(jugador) ? puja : 0 };
     })
     .sort((a, b) => margenPuja(b) - margenPuja(a));
 }

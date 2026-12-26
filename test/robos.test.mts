@@ -89,7 +89,10 @@ test("mercado: estima la puja, quita lo cerrado y pone delante lo que más marge
     p,
     AHORA
   );
-  assert.deepEqual(r.map((o) => [o.jugador.id, o.puja]), [["sube", 15e6], ["baja", 0], ["nuevo", null]]);
+  // Lo que se cobraría en 14 días: el valor esperado más un 5 %.
+  assert.deepEqual(r.map((o) => [o.jugador.id, o.puja]), [["sube", 13e6 * 1.05], ["baja", 0], ["nuevo", null]]);
+  // Aunque salga más barato, no se puede pujar por menos de su valor.
+  assert.equal(evaluarMercado([oferta("baja", { precio: 9e6 })], p, AHORA)[0].puja, 0);
 });
 
 test("texto de la cuenta atrás", () => {
