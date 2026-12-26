@@ -109,7 +109,7 @@ export type Desbloqueo = {
 /** Vender a unos para poder pagar a otro, o para salir del negativo. */
 export type Plan = {
   /** null = solo volver a cero. */
-  robo: { id: string; nombre: string; equipo: string; club: string | null; posicion: string | null; precio: number; abre: number; meta: number; dias: 7 | 14; avisos: string[] } | null;
+  robo: { id: string; nombre: string; equipo: string; club: string | null; posicion: string | null; precio: number; abre: number; meta: number; avisos: string[] } | null;
   venta: Venta;
   /** Lo que se gana de más frente a no hacerlo. */
   gana: number;
@@ -149,6 +149,8 @@ const AVISO_CLAUSULA_MS = DIA_MS;
 const DIAS_FICHAR = 7;
 const DIAS_AGENDA = 7;
 const MAX_PLANES = 3;
+/** Vender hoy por alguien que se abre más tarde es arriesgado: su dueño puede subirle antes la cláusula. */
+const PLAN_ABRE_MS = 3_600_000;
 /** Ofertas de LaLiga que se puede esperar: una al día. */
 const OFERTAS_POR_VER = 3;
 /** Lo que se suele pagar de más para ganar una puja: 4,3 % en Forbes. */
@@ -593,10 +595,8 @@ export function analizar(
       const abre = robableEn(j, datos.semana, ahora);
       const robo = evaluarRobo(j, proy, ahora);
       const contexto = ctx(j);
-      if (!robo?.proyeccion || llega(robo.pagaras) || abre > ahora + DIAS_FICHAR * DIA_MS || NO_JUEGA.includes(contexto.estado ?? "")) return [];
-      // Los 14 días de proyección cuentan desde hoy: si aún no se ha abierto, 7 se quedan cortos.
-      const dias = abre ? 14 : 7;
-      const meta = cobroDe(robo.proyeccion[dias]);
+      if (!robo?.proyeccion || llega(robo.pagaras) || abre > ahora + PLAN_ABRE_MS || NO_JUEGA.includes(contexto.estado ?? "")) return [];
+      const meta = cobroDe(robo.proyeccion[7]);
       const venta = meta > robo.pagaras ? ventasPara(robo.pagaras - disponible, plantilla) : null;
       if (!venta) return [];
       // Volver a cero hay que hacerlo igual: solo cuenta lo que cuestan las ventas de más.
@@ -604,10 +604,10 @@ export function analizar(
       return gana < robo.pagaras * GANANCIA_MINIMA ? [] : [{
         robo: {
           id: j.id, nombre: j.nombre, equipo: nombreEquipo(j.equipoId), club: j.club, posicion: j.posicion,
-          precio: robo.pagaras, abre, meta, dias,
+          precio: robo.pagaras, abre, meta,
           avisos: [
             ...(seguroDe(j.id) ? [textoSeguro(seguroDe(j.id)).replace(/^y/, "Y")] : []),
-            ...(abre ? [] : ["Ya se puede robar: otro puede adelantarse mientras vendes"]),
+            "Otro puede adelantarse mientras vendes",
             ...avisoDueno(j.equipoId),
             ...motivosRendimiento(contexto).malos.map((m) => `Ojo: ${m.charAt(0).toLowerCase()}${m.slice(1)}`),
           ],

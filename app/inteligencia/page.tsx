@@ -98,6 +98,10 @@ export default function InteligenciaPage() {
   const conIdeas = ideas ? SECCIONES.filter((x) => ideas[x.id].length > 0) : [];
   const sinIdeas = ideas ? SECCIONES.filter((x) => ideas[x.id].length === 0) : [];
 
+  const historico = (id: string) => ({
+    t: proy?.jugadores[id] ?? null,
+    clausula: datos?.jugadores.find((j) => j.id === id)?.clausula ?? undefined,
+  });
   const rendimiento = (id: string) => rendimientoDe(id, partidos, alineaciones, ahora);
   const esMio = miEquipo === propio;
 
@@ -126,15 +130,15 @@ export default function InteligenciaPage() {
           <div className="grid items-start gap-6 lg:grid-cols-2">
             {conIdeas.map((x) => (
               <Seccion key={x.id} icono={x.icono} titulo={x.titulo} urgente={x.urgente} ayuda={<p>{x.ayuda}</p>} n={ideas[x.id].length}>
-                {(limite) => <FilasConsejo lista={ideas[x.id]} limite={limite} ahora={ahora} rendimiento={rendimiento} />}
+                {(limite) => <FilasConsejo lista={ideas[x.id]} limite={limite} ahora={ahora} rendimiento={rendimiento} historico={historico} />}
               </Seccion>
             ))}
             {ideas.planes.length > 0 && disponible !== null && (
               <Seccion
                 icono="cambio"
-                titulo="Vende para comprar"
+                titulo={ideas.planes.some((p) => p.robo) ? "Vende para comprar" : "Vende para volver a cero"}
                 n={ideas.planes.length}
-                ayuda={<p>Las cláusulas se pagan con saldo, sin deuda. Aquí, a quién vender para llegar, empezando por los que menos echarías de menos.</p>}
+                ayuda={<p>Las cláusulas se pagan con saldo, sin deuda. Aquí, a quién vender para llegar, empezando por los que menos echarías de menos. Solo salen jugadores que ya se pueden robar o que se abren en menos de una hora: a los demás aún les pueden subir la cláusula.</p>}
               >
                 {(limite) => ideas.planes.slice(0, limite).map((p) => <FilaPlan key={p.robo?.id ?? "cero"} p={p} disponible={disponible} limite={ideas.limite} />)}
               </Seccion>

@@ -260,8 +260,8 @@ test("vender: acepta una oferta buena y espera ante una mala", () => {
 test("planes: lo que no llega se paga vendiendo a los que menos se echan de menos", () => {
   const relleno = ["Portero", "Defensa", "Defensa", "Defensa", "Centrocampista", "Centrocampista", "Centrocampista", "Centrocampista", "Delantero", "Delantero", "Delantero"]
     .map((posicion, i) => jugador(`r${i}`, "Y", { posicion, valor: 1e6, clausula: null }));
-  const con = (saldo: number) => {
-    const d = datos([...relleno, jugador("baja", "Y"), jugador("sube", "X", { clausula: 11e6 }), jugador("caro", "X", { clausula: 30e6 })]);
+  const con = (saldo: number, abre: string | null = null) => {
+    const d = datos([...relleno, jugador("baja", "Y"), jugador("sube", "X", { clausula: 11e6, bloqueadaHasta: abre }), jugador("caro", "X", { clausula: 30e6 })]);
     d.miEquipo = { id: "Y", saldo, disponible: saldo };
     d.semana = { numero: 18, enJuego: false, empieza: enDias(8), cierra: enDias(11) };
     return ver(d, saldo);
@@ -269,6 +269,8 @@ test("planes: lo que no llega se paga vendiendo a los que menos se echan de meno
   const plan = con(3e6).planes;
   assert.deepEqual(plan.map((p) => [p.robo?.id, p.venta.ventas.map((v) => v.jugador.id)]), [["sube", ["baja"]]]);
   assert.equal(con(20e6).planes.length, 0); // ya le llega
+  assert.equal(con(3e6, enDias(0.5 / 24)).planes.length, 1); // se abre en media hora
+  assert.equal(con(3e6, enDias(2 / 24)).planes.length, 0); // aún le pueden subir la cláusula
   const rojo = con(-5e6);
   assert.deepEqual(rojo.planes.map((p) => p.robo?.id ?? "cero"), ["cero"]); // no reúne 16 M€
   assert.equal(rojo.limite!.jornada, Date.parse(enDias(8)));
