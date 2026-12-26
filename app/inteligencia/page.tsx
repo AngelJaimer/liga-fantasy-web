@@ -13,7 +13,7 @@ import SaldosRivales from "@/components/SaldosRivales";
 import { Aviso, Info, Pestanas } from "@/components/Ui";
 import VerComo, { EquipoAjeno } from "@/components/VerComo";
 import { useLiga } from "@/lib/LigaProvider";
-import { ESTILOS, type Estilo } from "@/lib/estilos";
+import { ESTILOS, type Modo } from "@/lib/estilos";
 import { hace } from "@/lib/formato";
 import { analizar } from "@/lib/inteligencia";
 import { margenDeuda } from "@/lib/pagadores";
@@ -23,8 +23,8 @@ import { useAlineaciones } from "@/lib/useAlineaciones";
 import { useGuardado } from "@/lib/useGuardado";
 import { usePestana } from "@/lib/usePestana";
 
-const IDS_ESTILO = Object.keys(ESTILOS) as Estilo[];
-const PESTANAS = [["hacer", "Qué hacer"], ["rivales", "Rivales"], ["saldos", "Saldos"], ["cabron", "Cabrón"]] as const;
+const MODOS: Modo[] = [...(Object.keys(ESTILOS) as (keyof typeof ESTILOS)[]), "cabron"];
+const PESTANAS = [["hacer", "Qué hacer"], ["rivales", "Rivales"], ["saldos", "Saldos"]] as const;
 const IDS = PESTANAS.map(([id]) => id);
 
 /** Por urgencia: primero lo que puedes perder. */
@@ -68,7 +68,8 @@ export default function InteligenciaPage() {
   const { datos, proy, sinProyecciones, ahora, miEquipo, invitado } = liga;
   const propio = datos?.miEquipo?.id ?? "";
   const [pestana, setPestana] = usePestana(IDS, "hacer");
-  const [estilo, setEstilo] = useGuardado("liga-fantasy-estilo", IDS_ESTILO, "equilibrado");
+  const [modo, setModo] = useGuardado("liga-fantasy-estilo", MODOS, "equilibrado");
+  const estilo = modo === "cabron" ? "equilibrado" : modo;
   const { partidos, sinPartidos, onces, alineaciones } = useAlineaciones(ahora);
 
   // El saldo solo se conoce para el equipo de la cuenta conectada.
@@ -119,18 +120,17 @@ export default function InteligenciaPage() {
         <PerfilesRivales key={liga.ligaId} datos={datos} clave={liga.clave} ligaId={liga.ligaId ?? ""} partidos={partidos} miEquipo={miEquipo} ahora={ahora} />
       )}
 
-      {datos && pestana === "cabron" && miEquipo && (
-        <Cabron datos={datos} miEquipo={miEquipo} proy={proy} partidos={partidos} alineaciones={alineaciones} ahora={ahora} disponible={disponible} />
-      )}
-
       {datos && pestana === "hacer" && (
         <>
           {esMio && <MiDinero datos={datos} pedirSaldo />}
-          {ideas && <EstiloRiesgo estilo={estilo} onCambio={setEstilo} balance={ideas.balance} />}
-          {avisos.map((t) => <Aviso key={t}>{t}</Aviso>)}
+          {ideas && <EstiloRiesgo modo={modo} onCambio={setModo} balance={ideas.balance} />}
+          {modo !== "cabron" && avisos.map((t) => <Aviso key={t}>{t}</Aviso>)}
         </>
       )}
-      {datos && pestana === "hacer" && ideas && (
+      {datos && pestana === "hacer" && modo === "cabron" && miEquipo && (
+        <Cabron datos={datos} miEquipo={miEquipo} proy={proy} partidos={partidos} alineaciones={alineaciones} ahora={ahora} disponible={disponible} />
+      )}
+      {datos && pestana === "hacer" && modo !== "cabron" && ideas && (
         <div className="space-y-6 pt-2">
           <div className="grid items-start gap-6 lg:grid-cols-2">
             {conIdeas.map((x) => (
