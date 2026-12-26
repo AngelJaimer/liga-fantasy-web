@@ -33,7 +33,7 @@ function SelectorLiga() {
     return nombre ? <span className="ml-1 truncate border-l border-neutral-700 pl-3 text-sm text-neutral-300">{nombre}</span> : null;
   }
   return (
-    <div className="relative ml-1 min-w-0 border-l border-neutral-700 pl-1">
+    <div className="relative ml-1 min-w-0 pl-1 before:absolute before:left-0 before:top-1/2 before:h-4 before:w-px before:-translate-y-1/2 before:bg-neutral-700">
       <select
         aria-label="Liga"
         value={ligaId ?? ""}

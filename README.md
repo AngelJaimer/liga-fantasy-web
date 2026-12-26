@@ -117,8 +117,11 @@ probabilidades bajas.
 cláusula queda lejos del valor, así que se enseñan en Mercado pero no entran en los consejos ni en
 los avisos (`soloSeguros`, en `lib/robos.ts`). «Sin dato» queda para quien aún no tiene histórico.
 
-La **puja rentable** de `/mercado` sale del mismo modelo: es el precio que el
-valor llegó a alcanzar en 14 días en la mitad de los casos parecidos.
+La **puja rentable** de `/mercado` sale del mismo modelo: es el valor esperado a 14 días más un 5 %,
+lo que se suele cobrar al vender a LaLiga (`alVender`, igual que el margen de los robos). Probado con
+periodos que el modelo no había visto, pagando justo esa cifra se recupera el dinero un 46 % de las
+veces y de media se pierde un 0,4 %: es el punto de equilibrio. La regla anterior usaba el valor más
+alto de esos 14 días y se recuperaba solo un 33 % de las veces.
 
 La API no está documentada y puede cambiar sin aviso. El host
 `api-fantasy.llt-services.com` es el de la temporada pasada; el de la 26/27 es
