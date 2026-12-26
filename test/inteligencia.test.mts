@@ -314,3 +314,23 @@ test("estilos: cada uno puja a su plazo, y lo que se paga con deuda, hasta la jo
   // Con saldo para algo más, se queda en el saldo.
   assert.match(con("agresivo", 12e6).accion, /sin pasar de 12 M€/);
 });
+
+test("vender: si sube, no se acepta lo que se superaría esperando una semana", () => {
+  // Como un caso real: sube un 5 % en 7 días y un 4,55 % en 14.
+  const con = (mediana7: number, importe: number, titular?: number) => {
+    const a = (mediana: number) => ({ ...modelo, grupos: modelo.grupos.map((g) => ({ ...g, mediana })) });
+    const d = datos([jugador("sube", "Y")], [venta("sube", { deManager: true }), venta("libre", { cierra: enDias(0.3) })]);
+    d.miEquipo = { id: "Y", saldo: 50e6, disponible: 50e6, ofertas: [{ jugadorId: "sube", importe, de: null }] };
+    return analizar(d, "Y", 50e6, { ...proy, modelos: { 7: a(mediana7), 14: a(1.0455), 30: a(1.04) } }, partidos, AHORA, 0, titular === undefined ? null : { actualizadoEn: "", jugadores: { sube: titular } } as unknown as Parameters<typeof analizar>[7]).vender[0];
+  };
+  assert.equal(con(1.05, 10.78e6), undefined);
+  const buena = con(1.05, 10.98e6);
+  assert.match(buena.accion, /^Acepta la oferta de LaLiga: 10,98 M€|^Acepta la oferta de LaLiga: 11 M€/);
+  assert.match(buena.motivos.join(), /Esperando hasta 7 días sacarías de media unos 10,9/);
+  assert.match(con(1, 10.78e6).accion, /^Acepta/); // si no se mueve, un 7,8 % más es de las mejores
+  // Si apunta a suplente y juega pronto, no se espera a después del partido.
+  const suplente = con(1.05, 10.78e6, 0.1);
+  assert.match(suplente.accion, /^Acepta/);
+  assert.match(suplente.motivos.join(), /antes de su partido/);
+  assert.equal(con(1.05, 10.78e6, 0.9), undefined);
+});

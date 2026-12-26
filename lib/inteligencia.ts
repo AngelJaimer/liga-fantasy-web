@@ -151,8 +151,12 @@ const DIAS_AGENDA = 7;
 const MAX_PLANES = 3;
 /** Vender hoy por alguien que se abre más tarde es arriesgado: su dueño puede subirle antes la cláusula. */
 const PLAN_ABRE_MS = 3_600_000;
-/** Ofertas de LaLiga que se puede esperar: una al día. */
-const OFERTAS_POR_VER = 3;
+/**
+ * Ofertas de LaLiga con las que se cuenta si se espera: una al día. Con 7 se saca más que con 3
+ * o 5, sobre todo de los que suben, y con 14 ya no se nota (probado en tres periodos posteriores
+ * a los datos con los que se ajustó).
+ */
+const OFERTAS_POR_VER = 7;
 /** Lo que se suele pagar de más para ganar una puja: 4,3 % en Forbes. */
 const SOBREPRECIO = 0.05;
 /** Por menos, subir la cláusula no echa atrás a nadie. */
@@ -427,7 +431,13 @@ export function analizar(
       const rindeMal = malos.length >= 2 && (cambio === null || cambio < 0);
       const p7 = robo?.proyeccion?.[7] ?? null;
       const alDia = p7 === null ? 0 : (p7 / j.valor) ** (1 / 7) - 1;
-      const minimo = j.valor * umbralOferta(ofertasPorVer, alDia);
+      // Lo que tuerce una subida es no jugar, no el rival ni un mal partido: si apunta a suplente, mejor antes.
+      const partido = contexto.proximo ? Date.parse(contexto.proximo.fecha) : null;
+      const dudoso = contexto.titular !== null && contexto.titular < TITULAR_DUDOSO;
+      const ultima = renueva && partido && dudoso ? ultimaRenovacion(renueva, partido) : null;
+      const antesDeJugar = ultima ? Math.round((ultima - renueva!) / DIA_MS) + 1 : dudoso && partido && renueva ? 1 : Infinity;
+      const porVer = Math.min(ofertasPorVer, antesDeJugar);
+      const minimo = j.valor * umbralOferta(porVer, alDia);
       const buena = !!oferta && oferta.importe >= minimo;
       // Una oferta que paga más de lo que se espera que valga en 14 días interesa aunque rinda bien.
       if (fuera || cae || rindeMal || (buena && p14 !== null && oferta.importe > p14)) {
@@ -443,9 +453,14 @@ export function analizar(
             ...(oferta
               ? [
                   `Es un ${decimal(Math.abs(oferta.importe / j.valor - 1) * 100)}% ${oferta.importe >= j.valor ? "más" : "menos"} de lo que vale`,
-                  ...(buena ? [] : [`LaLiga hace otra cada día, entre un 10% menos y un 10% más de su valor${renueva ? ` (la próxima, ${fechaHora(renueva)})` : ""}: acepta desde ${millones(minimo)}`]),
+                  ...(buena
+                    ? [porVer === 0
+                        ? "Es la última antes de la jornada"
+                        : `Esperando ${porVer === 1 ? "a la siguiente" : `hasta ${porVer} días`} sacarías de media unos ${millones(minimo)}`]
+                    : [`LaLiga hace otra cada día, entre un 10% menos y un 10% más de su valor${renueva ? ` (la próxima, ${fechaHora(renueva)})` : ""}: acepta desde ${millones(minimo)}`]),
                 ]
               : []),
+            ...(porVer < ofertasPorVer ? ["Mejor venderlo antes de su partido: a los que suben y no juegan se les suele torcer el precio"] : []),
             ...(fuera ? ["Ya no juega en LaLiga"] : []),
             ...(cae ? [`Se espera que pierda ${millones(j.valor - p14!)} (${porciento(cambio)}) en 14 días`] : []),
             ...malos,
