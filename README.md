@@ -117,10 +117,12 @@ probabilidades bajas.
 cláusula queda lejos del valor, así que se enseñan en Mercado pero no entran en los consejos ni en
 los avisos (`soloSeguros`, en `lib/robos.ts`). «Sin dato» queda para quien aún no tiene histórico.
 
-La **puja rentable** de `/mercado` sale del mismo modelo: es el valor esperado a 14 días más un 5 %,
-lo que se suele cobrar al vender a LaLiga (`alVender`, igual que el margen de los robos). Probado con
-periodos que el modelo no había visto, pagando justo esa cifra se recupera el dinero un 46 % de las
-veces y de media se pierde un 0,4 %: es el punto de equilibrio. La regla anterior usaba el valor más
+La **puja rentable** de `/mercado` sale del mismo modelo: es el valor esperado al final del plazo más
+un 5 %, lo que se suele cobrar al vender a LaLiga (`alVender`, igual que el margen de los robos). El
+plazo se elige: hasta el próximo partido del jugador (por defecto), 7 o 14 días. Hasta el partido
+cuenta solo las ofertas diarias que caben, y con menos de cinco el extra es menor (`umbralOferta`): con
+una sola, 0 %. Liga Intelligence usa 14 días. Probado con periodos que el modelo no había visto, pagando
+justo esa cifra se queda cerca del equilibrio: entre +0,2 % y −0,9 % de media con ventas de 2 a 6 días. La regla anterior usaba el valor más
 alto de esos 14 días y se recuperaba solo un 33 % de las veces.
 
 La API no está documentada y puede cambiar sin aviso. El host

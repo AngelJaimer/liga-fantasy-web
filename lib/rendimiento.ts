@@ -34,6 +34,13 @@ const CICLO = 5;
 /** Una jornada dura unos tres días: antes, que falten los puntos no significa que no jugara. */
 const DURA_MS = 3 * 86_400_000;
 
+/** El próximo de su club; null si no se sabe, como con los entrenadores. */
+export function proximoPartido(id: string, partidos: Partidos | null, ahora: number): { fecha: number; rival: string } | null {
+  const club = partidos?.jugadores[id]?.club;
+  const p = club ? partidos!.clubes[club]?.proximos.find((x) => Date.parse(x.fecha) > ahora) : undefined;
+  return p ? { fecha: Date.parse(p.fecha), rival: p.rival } : null;
+}
+
 /** `partidos` y `alineaciones` llegan por separado: lo que falte se queda sin enseñar. */
 export function rendimientoDe(id: string, partidos: Partidos | null, alineaciones: Alineaciones | null, ahora: number): Rendimiento | null {
   const h = partidos?.historial?.[id];
@@ -56,7 +63,7 @@ export function rendimientoDe(id: string, partidos: Partidos | null, alineacione
     amarillas,
     apercibido: amarillas !== null && amarillas % CICLO === CICLO - 1,
     ...(j && alineaciones && { titular: alineaciones.jugadores[id] ?? null }),
-    rival: (j && partidos.clubes[j.club]?.proximos.find((p) => Date.parse(p.fecha) > ahora)?.rival) ?? null,
+    rival: proximoPartido(id, partidos, ahora)?.rival ?? null,
     adelantados: adelantadosDe(id, partidos, ahora),
   };
 }

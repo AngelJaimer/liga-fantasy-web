@@ -29,7 +29,7 @@ export default function MercadoPage() {
       <h1 className="sr-only">Mercado</h1>
       <Pestanas opciones={PESTANAS} valor={pestana} onCambio={setPestana} etiqueta="Vista" />
       {pestana === "venta" ? (
-        <EnVenta rendimiento={rendimiento} leyenda={leyenda} />
+        <EnVenta partidos={partidos} rendimiento={rendimiento} leyenda={leyenda} />
       ) : (
         <>
           <EstadoLiga />
