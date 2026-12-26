@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { analizar, contextoDe, type Partidos } from "../lib/inteligencia.ts";
-import { planBlindaje } from "../lib/blindajes.ts";
+import { nivelDeRiesgo, planBlindaje, riesgoDeRobo } from "../lib/blindajes.ts";
 import type { Proyecciones } from "../lib/robos.ts";
 import type { DatosLiga, EnMercado, JugadorLiga } from "../worker/src/laliga.ts";
 
@@ -72,6 +72,18 @@ test("blindar: primero quien más se perdería, y los demás suben la cláusula"
   assert.deepEqual(r.desbloqueos.map((d) => [d.id, d.plan]), [["sube2", "blindar"], ["sube3", "blindar"]]);
   assert.deepEqual([ids(con({ Y: 1 }).blindar), ids(con({ Y: 2 }).blindar)], [[], []]);
   assert.match(con({}, [jugador("sube", "Y")]).blindar[0].accion, /^Blíndalo ya$/);
+});
+
+test("riesgo de robo: un barato que juega corre peligro aunque no sea negocio", () => {
+  const j = (valor: number, clausula: number) => jugador("x", "Y", { valor, clausula });
+  const riesgo = (...p: Parameters<typeof riesgoDeRobo>) => nivelDeRiesgo(riesgoDeRobo(...p)!);
+  assert.equal(riesgo(j(745_253, 1e6), 0.005, [7, -3, null, 6]), "alto");
+  assert.equal(riesgo(j(30e6, 34e6), 0.02, [2, 9, 14, 8]), "alto");
+  assert.equal(riesgo(j(864_678, 1e6), 0.005, [0, 0, 0, 4]), "bajo"); // barato, pero no juega
+  assert.equal(riesgo(j(37e6, 61e6), 0, [7, -1, 6, 4]), "bajo");
+  assert.ok(riesgoDeRobo(j(5e6, 6e6), 0.01, [6, 6])! > riesgoDeRobo(j(5e6, 6e6), 0.01, [0, null])!);
+  assert.equal(riesgoDeRobo(j(5e6, 6e6), null, [6]), null); // recién llegado al juego
+  assert.equal(riesgoDeRobo(j(5e6, 6e6), 0.01, []), null);
 });
 
 test("blindar: el plan busca acabar con las cláusulas cerradas", () => {

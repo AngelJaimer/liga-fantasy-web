@@ -148,6 +148,10 @@ export default function InteligenciaPage() {
                   <>
                     <p>Los tuyos que te podrán quitar en los próximos días, y desde cuándo.</p>
                     <p>
+                      El riesgo mira el precio, los puntos y si sube, porque también se roba para alinear. En una liga real se
+                      llevaron en una semana a la mitad de los de riesgo alto y a uno de cada seis de los demás.
+                    </p>
+                    <p>
                       Tienes 2 blindajes por jornada, que vuelven al cerrarse, de madrugada
                       {ideas.blindajesLibres !== null && `: te quedan ${ideas.blindajesLibres}`}
                       {datos.blindajes && `. En esta liga duran ${datos.blindajes.horas} horas`}. Las cláusulas no se pueden pagar

@@ -302,6 +302,8 @@ test("los datos para revisar los saldos piden clave y no llevan nombres de mána
   const a = JSON.parse(texto);
   assert.ok(a.movimientos.length > 0 && a.jugadores.length > 0);
   assert.equal(a.miEquipo.id, "T2");
+  // El mismo saldo en varias actualizaciones se apunta una sola vez.
+  assert.deepEqual(a.saldosReales.map((s) => s.saldo), [5000]);
 });
 
 test("un saldo real apuntado sustituye a la estimación, y el propio se apunta solo", async () => {

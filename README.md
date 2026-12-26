@@ -69,6 +69,12 @@ La web enseña la liga real: plantillas, cláusulas, mercado y clasificación. T
   rivales y rendimiento). La fórmula de puntos esperados y cómo se probó están
   en la cabecera del script.
 
+**Riesgo de robo:** en «Se abren pronto», los que no hace falta proteger por dinero dicen si corren
+riesgo alto o bajo de que se los lleven, porque también se roba para alinear. Cuentan la cláusula
+frente al valor, los puntos de las 4 últimas jornadas, si sube y lo que cuesta. Medido en una liga
+de nueve con 365 cláusulas que se abrieron, y probado con las posteriores: se llevaron en una
+semana al 54 % de los de riesgo alto y al 16 % de los de bajo.
+
 **A quién blindar:** cada mánager tiene 2 blindajes por jornada, gratis, que valen también en
 negativo pero no durante los 14 días de bloqueo. Van a quienes más se perdería de aquí a que
 vuelvan, y se intenta que acaben cuando las cláusulas ya están cerradas (`lib/blindajes.ts`).

@@ -1,5 +1,5 @@
 import type { DatosLiga, JugadorLiga } from "../worker/src/laliga";
-import { MAX_BLINDAJES, blindajesLibres, enPeligro, esRapido, planBlindaje, robableEn, type EnPeligro } from "./blindajes.ts";
+import { MAX_BLINDAJES, blindajesLibres, enPeligro, esRapido, nivelDeRiesgo, planBlindaje, riesgoDeRobo, robableEn, type EnPeligro, type NivelDeRobo } from "./blindajes.ts";
 import { ESTILOS, comparar, type Balance, type Estilo } from "./estilos.ts";
 import { diaMes as diaCorto, fechaHora } from "./formato.ts";
 import { quienPuedePagar } from "./pagadores.ts";
@@ -13,7 +13,7 @@ import {
   soloSeguros, textoRestante, valorDentroDe,
   type Proyecciones,
 } from "./robos.ts";
-import { adelantadosDe, proximoPartido, type Adelantado } from "./rendimiento.ts";
+import { adelantadosDe, proximoPartido, rendimientoDe, type Adelantado } from "./rendimiento.ts";
 import { mejorOferta, proximaRenovacion, ultimaRenovacion, umbralOferta, ventasPara, type Vendible, type Venta } from "./ventas.ts";
 
 /** Probabilidad de ser titular en el próximo partido (0-1), según las alineaciones probables. */
@@ -96,7 +96,15 @@ export type Consejo = {
 };
 
 /** Un jugador tuyo que sale de su bloqueo en los próximos días. */
-export type Desbloqueo = { id: string; nombre: string; robable: number; clausula: number; plan: "blindar" | "subir" | "nada" };
+export type Desbloqueo = {
+  id: string;
+  nombre: string;
+  robable: number;
+  clausula: number;
+  plan: "blindar" | "subir" | "nada";
+  /** De que se lo lleven, sea o no negocio; null si no se sabe. */
+  riesgo: NivelDeRobo | null;
+};
 
 /** Vender a unos para poder pagar a otro, o para salir del negativo. */
 export type Plan = {
@@ -327,13 +335,17 @@ export function analizar(
     });
   const desbloqueos = mios
     .filter((j) => j.clausula && abreEn(j, ahora) > 0 && abreEn(j, ahora) <= Math.max(vuelven, ahora + DIAS_AGENDA * DIA_MS))
-    .map((j): Desbloqueo => ({
-      id: j.id,
-      nombre: j.nombre,
-      robable: robableEn(j, datos.semana, ahora),
-      clausula: evaluarRobo(j, proy, ahora)?.pagaras ?? j.clausula!,
-      plan: idsBlindar.has(j.id) ? "blindar" : conPeligro.some((e) => e.robo.jugador.id === j.id) ? "subir" : "nada",
-    }))
+    .map((j): Desbloqueo => {
+      const p = riesgoDeRobo(j, evaluarRobo(j, proyecciones)?.cambioDiario ?? null, (rendimientoDe(j.id, partidos, null, ahora)?.ultimas ?? []).map((u) => u.puntos));
+      return {
+        id: j.id,
+        nombre: j.nombre,
+        robable: robableEn(j, datos.semana, ahora),
+        clausula: evaluarRobo(j, proy, ahora)?.pagaras ?? j.clausula!,
+        plan: idsBlindar.has(j.id) ? "blindar" : conPeligro.some((e) => e.robo.jugador.id === j.id) ? "subir" : "nada",
+        riesgo: p === null ? null : nivelDeRiesgo(p),
+      };
+    })
     .sort((a, b) => a.robable - b.robable);
 
   const clausulas: (Consejo & { orden: number })[] = [];

@@ -162,14 +162,20 @@ export function FilaPlan({ p, disponible, limite }: { p: Plan; disponible: numbe
   );
 }
 
-const PLAN: Record<Desbloqueo["plan"], [string, Tono]> = { blindar: ["Blíndalo", "bien"], subir: ["Sin blindaje", "cuidado"], nada: ["Sin peligro", "neutro"] };
+const RIESGO: Record<NonNullable<Desbloqueo["riesgo"]>, [string, Tono]> = { alto: ["Riesgo alto", "cuidado"], bajo: ["Riesgo bajo", "neutro"] };
+/** Con plan, qué hacer; sin él, cuánto peligro corre. */
+const etiquetaDe = ({ plan, riesgo }: Desbloqueo): [string, Tono] | null =>
+  plan === "blindar" ? ["Blíndalo", "bien"] : plan === "subir" ? ["Sin blindaje", "cuidado"] : riesgo && RIESGO[riesgo];
 
-export const FilaDesbloqueo = ({ d }: { d: Desbloqueo }) => (
-  <li className="flex min-h-14 items-center justify-between gap-3 px-4 py-2.5">
-    <div className="min-w-0">
-      <p className="truncate font-medium">{d.nombre}</p>
-      <p className="text-sm text-neutral-400">{fechaHora(d.robable)} · <Importe n={d.clausula} /></p>
-    </div>
-    <Etiqueta tono={PLAN[d.plan][1]}>{PLAN[d.plan][0]}</Etiqueta>
-  </li>
-);
+export const FilaDesbloqueo = ({ d }: { d: Desbloqueo }) => {
+  const etiqueta = etiquetaDe(d);
+  return (
+    <li className="flex min-h-14 items-center justify-between gap-3 px-4 py-2.5">
+      <div className="min-w-0">
+        <p className="truncate font-medium">{d.nombre}</p>
+        <p className="text-sm text-neutral-400">{fechaHora(d.robable)} · <Importe n={d.clausula} /></p>
+      </div>
+      {etiqueta && <Etiqueta tono={etiqueta[1]}>{etiqueta[0]}</Etiqueta>}
+    </li>
+  );
+};

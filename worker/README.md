@@ -106,6 +106,8 @@ y si alguno de esos rivales suele robar en la primera hora.
 
 ## Blindajes y ofertas
 
+- `saldosReales` (solo en los datos para revisar): cada cambio del saldo propio desde que se sigue
+  la liga. Con él se puede comprobar qué comportamientos avisan de que alguien está en negativo.
 - `blindajes`: cuánto duran en la liga (24 horas; 48 si es premium) y cuántos ha puesto cada
   equipo desde que se cerró la última jornada. Son 2 por jornada. Medido con 121 blindajes.
 - `rapidez`: cuánto tarda cada equipo en robar desde que el jugador se puede quitar, contando el
