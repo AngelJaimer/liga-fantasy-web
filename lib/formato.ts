@@ -3,11 +3,19 @@ export const eur = (n: number | null) =>
     ? "—"
     : n.toLocaleString("es-ES", { style: "currency", currency: "EUR", maximumFractionDigits: 0 });
 
-/** En millones desde 1 M€, para comparar de un vistazo: 48100127 → "48,10 M€". */
+/** En millones desde 100.000 €, para comparar de un vistazo: 48100127 → "48,10 M€". */
 export const corto = (n: number | null) =>
-  n === null || Math.abs(n) < 1e6
+  n === null || Math.abs(n) < 1e5
     ? eur(n)
     : `${(n / 1e6).toLocaleString("es-ES", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} M€`;
+
+/** Como se le llama al hablar: "Real Betis" → "Betis", "Getafe CF" → "Getafe". */
+export const clubCorto = (nombre: string) =>
+  nombre
+    .replace(/^(UD|FC|RCD|RC|C\.A\.|SD|CD|CE|AD|R\.) /, "")
+    .replace(/ (CF|FC|UD|BP|Club|Vallecano|de Madrid)$/, "")
+    .replace(/^Real (?!Madrid|Sociedad)/, "")
+    .replace("Deportivo Alavés", "Alavés");
 
 /** "hace 12 min", "hace 3 h". */
 export function hace(ms: number): string {

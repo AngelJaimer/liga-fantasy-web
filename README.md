@@ -22,11 +22,17 @@ Pages) más un Worker de Cloudflare que lee LaLiga Fantasy.
   estimación de puja rentable. Lo ve todo el grupo, sin clave: el Worker solo publica jugador,
   precio y cierre, sin nombres de mánagers ni pujas. «Robos» y «Cuenta atrás» son las cláusulas
   de los rivales y cuándo se abren, con las que saldrán a buen precio marcadas (`precioDe`, en
-  `lib/robos.ts`).
+  `lib/robos.ts`). Las tres usan la misma ficha (`components/FichaJugador.tsx`), con una línea de
+  rendimiento (`lib/rendimiento.ts`): puntos, últimas 4 jornadas, amarillas, % de titular ante su
+  próximo rival y los puntos que ya tenga de un partido adelantado.
 - **`/inteligencia`** (Liga Intelligence, beta): lo que calculamos nosotros. «Qué hacer» con tu
   equipo (cláusulas que conviene subir, a quién vender, por quién pujar, a quién robar y a quién
-  fichar, con las reglas de `lib/inteligencia.ts`), los perfiles de los «Rivales» y sus «Saldos»
+  fichar, con las reglas de `lib/inteligencia.ts`; «Puntos ya hechos» son los que puntuaron 8 o
+  más en un partido adelantado de una jornada futura), los perfiles de los «Rivales» y sus «Saldos»
   estimados (`worker/src/saldos.ts` y `worker/src/estimacion.ts`).
+- **Diseño**: lo importante a la vista y el porqué al pulsar. Las explicaciones van detrás de un «?»
+  (`Info`) o dentro de cada fila (`Desplegable`), los dos en `components/Ui.tsx`. Verde, rojo y ámbar
+  solo significan ganar, perder y cuidado.
 - **`/liga`** ya solo lleva a donde está ahora cada pestaña de la antigua «Mi liga».
 
 Salvo los premios y lo que está en venta, todo pide una clave. Hay tres, y se comprueban en el servidor:

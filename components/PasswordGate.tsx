@@ -62,13 +62,11 @@ export default function PasswordGate({ children }: { children: React.ReactNode }
       <div className="flex-1 flex items-center justify-center px-4">
         <form
           onSubmit={onSubmit}
-          className="w-full max-w-sm space-y-4 rounded-xl border border-neutral-800 bg-neutral-900/60 p-6"
+          className="w-full max-w-sm space-y-4 rounded-3xl bg-neutral-900 p-6"
         >
           <div>
             <h1 className="font-cifra text-2xl font-semibold">Liga Fantasy</h1>
-            <p className="text-sm text-neutral-400 mt-1">
-              Solo para el grupo — pide la contraseña si no la tienes.
-            </p>
+            <p className="mt-1 text-sm text-neutral-400">Pide la contraseña al grupo.</p>
           </div>
           <input
             type="password"

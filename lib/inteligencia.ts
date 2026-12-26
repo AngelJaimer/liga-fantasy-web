@@ -13,6 +13,7 @@ import {
   soloSeguros, textoRestante, valorDentroDe,
   type Proyecciones,
 } from "./robos.ts";
+import { adelantadosDe, type Adelantado } from "./rendimiento.ts";
 import { mejorOferta, proximaRenovacion, ultimaRenovacion, umbralOferta, ventasPara, type Vendible, type Venta } from "./ventas.ts";
 
 /** Probabilidad de ser titular en el próximo partido (0-1), según las alineaciones probables. */
@@ -57,6 +58,8 @@ export type Partidos = {
       media: number | null;
       ultimos5: number | null;
       jugados5: number;
+      /** Falta en los datos publicados antes de contarlas, o si no se pudo leer. */
+      amarillas?: number;
     }
   >;
 };
@@ -88,6 +91,8 @@ export type Consejo = {
   contexto: Contexto;
   /** Solo en las ventas: lo que se arriesga al no vender. */
   riesgo?: Riesgo[];
+  /** El mejor partido adelantado, si puntuó bien. */
+  adelantado?: Adelantado;
 };
 
 /** Un jugador tuyo que sale de su bloqueo en los próximos días. */
@@ -124,6 +129,8 @@ export type Inteligencia = {
   /** En venta por otro mánager y con la cláusula rentable a 7 días. */
   robar: Consejo[];
   fichar: Consejo[];
+  /** A tu alcance y con muchos puntos ya hechos en una jornada futura. Salen aquí y no en las otras listas. */
+  asegurados: Consejo[];
   /** Lesionados, sancionados y dudas de tu plantilla. */
   bajas: Consejo[];
 };
@@ -146,10 +153,13 @@ const MAX_POR_LISTA = 8;
 /** Caída esperada a 14 días a partir de la cual compensa vender. */
 const CAIDA = -0.05;
 const BAJON = 1.5;
+/** Puntos en un partido adelantado para que compense ficharlo por ellos: la media es 3. */
+const PUNTOS_ASEGURADOS = 8;
 
 const millones = (n: number) =>
   `${(n / 1e6).toLocaleString("es-ES", { maximumFractionDigits: 1 })} M€`;
 const decimal = (n: number) => n.toLocaleString("es-ES", { maximumFractionDigits: 1 });
+const diaMes = (ms: number) => new Date(ms).toLocaleDateString("es-ES", { day: "numeric", month: "long" });
 const porciento = (n: number) => `${Math.round(Math.abs(n) * 100)}%`;
 
 export function contextoDe(
@@ -220,6 +230,10 @@ export function analizar(
     posicion: j.posicion,
     club: j.club,
   });
+  /** El mejor de sus partidos adelantados, si vale la pena. */
+  const seguroDe = (id: string) =>
+    adelantadosDe(id, partidos, ahora).filter((a) => a.puntos >= PUNTOS_ASEGURADOS).sort((a, b) => b.puntos - a.puntos)[0];
+  const textoSeguro = (a: Adelantado) => `ya tiene ${a.puntos} puntos en la jornada ${a.jornada}${a.fecha ? `, hacia el ${diaMes(a.fecha)}` : ""}`;
   const llega = (precio: number) => disponible === null || precio <= disponible;
   // En negativo solo se puede pujar por los que vende LaLiga: ni robar ni subir cláusulas.
   const saldo = datos.miEquipo?.id === miEquipo ? datos.miEquipo.saldo : disponible;
@@ -422,6 +436,7 @@ export function analizar(
             ...(cae ? [`Se espera que pierda ${millones(j.valor - p14!)} (${porciento(cambio)}) en 14 días`] : []),
             ...malos,
             ...buenos.map((b) => `En contra de vender: ${b.charAt(0).toLowerCase()}${b.slice(1)}`),
+            ...(seguroDe(j.id) ? [`En contra de vender: ${textoSeguro(seguroDe(j.id))}`] : []),
           ],
           datos: [["Valor hoy", j.valor], ["Proyección 14 d", p14]],
           contexto,
@@ -561,6 +576,7 @@ export function analizar(
           id: j.id, nombre: j.nombre, equipo: nombreEquipo(j.equipoId), club: j.club, posicion: j.posicion,
           precio: robo.pagaras, abre, meta, dias,
           avisos: [
+            ...(seguroDe(j.id) ? [textoSeguro(seguroDe(j.id)).replace(/^y/, "Y")] : []),
             ...(abre ? [] : ["Ya se puede robar: otro puede adelantarse mientras vendes"]),
             ...avisoDueno(j.equipoId),
             ...motivosRendimiento(contexto).malos.map((m) => `Ojo: ${m.charAt(0).toLowerCase()}${m.slice(1)}`),
@@ -608,6 +624,28 @@ export function analizar(
       ];
     });
 
+  // Esos puntos ya no se pueden torcer: cuentan aunque ahora esté lesionado o rinda mal.
+  const yaPropuestos = [...pujar, ...robar, ...fichar];
+  const asegurados = [
+    ...yaPropuestos,
+    ...candidatos
+      .filter(({ j }) => ctx(j).estado !== "out_of_league" && !yaPropuestos.some((c) => c.id === j.id))
+      .map(({ j, precio, via, p14 }) => ({
+        ...base(j),
+        accion: `${via}: ${millones(precio)}`,
+        motivos: p14 !== null && p14 < precio * (1 + CAIDA) ? [`Ojo: en 14 días se espera que valga ${millones(precio - p14)} menos de lo que pagas`] : [],
+        datos: [["Coste", precio], ["Proyección 14 d", p14]] as [string, number | null][],
+        contexto: ctx(j),
+        orden: 0,
+      })),
+  ].flatMap((c) => {
+    const adelantado = seguroDe(c.id);
+    if (!adelantado) return [];
+    const t = textoSeguro(adelantado);
+    return [{ ...c, adelantado, motivos: [`Y${t.slice(1)}. Cuentan si lo tienes alineado entonces`, ...c.motivos], orden: -adelantado.puntos }];
+  });
+  const sinAsegurados = <T extends { id: string }>(lista: T[]) => lista.filter((c) => !asegurados.some((a) => a.id === c.id));
+
   const recortar = (lista: (Consejo & { orden: number })[]): Consejo[] =>
     lista.sort((a, b) => a.orden - b.orden || a.nombre.localeCompare(b.nombre)).slice(0, MAX_POR_LISTA);
   // Los que se abren antes de la jornada y se quedarían sin blindaje: en negativo no hay otra defensa.
@@ -628,9 +666,10 @@ export function analizar(
     clausulas: recortar(clausulas),
     clausulasEnEspera,
     vender: recortar(vender),
-    pujar: recortar(pujar),
-    robar: recortar(robar),
-    fichar: recortar(fichar),
+    asegurados: recortar(asegurados),
+    pujar: recortar(sinAsegurados(pujar)),
+    robar: recortar(sinAsegurados(robar)),
+    fichar: recortar(sinAsegurados(fichar)),
     bajas,
   };
 }
