@@ -97,10 +97,11 @@ function TarjetaRival({ o, disponible }: { o: Objetivo; disponible: number | nul
   );
 }
 
-export default function Cabron({ datos, miEquipo, proy, partidos, alineaciones, ahora, disponible }: {
+export default function Cabron({ datos, miEquipo, proy, partidos, alineaciones, ahora, disponible, enNegativo }: {
   datos: DatosVivos; miEquipo: string; proy: Proyecciones | null; partidos: Partidos | null; alineaciones: Alineaciones | null; ahora: number;
   /** null si no se sabe. */
   disponible: number | null;
+  enNegativo: boolean;
 }) {
   const r = useMemo(() => planearCabronada({ datos, miEquipo, proy, partidos, alineaciones, ahora }), [datos, miEquipo, proy, partidos, alineaciones, ahora]);
   if (!r) return <Aviso>No se sabe cuándo empieza la próxima jornada.</Aviso>;
@@ -120,7 +121,7 @@ export default function Cabron({ datos, miEquipo, proy, partidos, alineaciones, 
           <p>Un robo solo se paga con saldo, no con deuda.</p>
         </Info>
       </div>
-      {disponible !== null && disponible < 0 && <Aviso>Estás en negativo: no puedes robar a nadie hasta volver a cero.</Aviso>}
+      {enNegativo && <Aviso>Estás en negativo: no puedes robar a nadie hasta volver a cero.</Aviso>}
       <div className="grid items-start gap-4 lg:grid-cols-2">
         {r.objetivos.map((o) => <TarjetaRival key={o.equipo.id} o={o} disponible={disponible} />)}
       </div>

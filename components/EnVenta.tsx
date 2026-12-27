@@ -161,7 +161,7 @@ export default function EnVenta({ partidos, rendimiento, leyenda }: { partidos: 
           </div>
           <div className="space-y-1">
             <Selector etiqueta="Puja rentable" opciones={PLAZOS} valor={plazo} onCambio={setPlazo} />
-            <p className="text-right text-xs text-neutral-400">{plazo === "partido" && antesDeLaJornada ? "Estás en negativo: cuenta con venderlo antes de la jornada." : PISTAS[plazo]}</p>
+            <p className="text-right text-xs text-neutral-400">{plazo === "partido" && antesDeLaJornada ? `${(datos?.miEquipo?.saldo ?? 0) < 0 ? "Estás" : "Con tus pujas pendientes te quedarías"} en negativo: cuenta con venderlo antes de la jornada.` : PISTAS[plazo]}</p>
           </div>
           {visibles.length === 0 && (
             <p className="text-sm text-neutral-400">

@@ -88,7 +88,7 @@ const ICONOS: Record<string, ReactNode> = {
 };
 
 /** Un grupo de cosas que hacer: icono, título y las primeras filas. */
-export function Seccion({ icono, titulo, ayuda, urgente, n, children }: { icono: keyof typeof ICONOS; titulo: string; ayuda: ReactNode; /** Lo que se puede perder va en ámbar. */ urgente?: boolean; n: number; children: (limite: number) => ReactNode }) {
+export function Seccion({ icono, titulo, ayuda, urgente, n, nota, children }: { icono: keyof typeof ICONOS; titulo: string; ayuda: ReactNode; /** Lo que se puede perder va en ámbar. */ urgente?: boolean; n: number; nota?: ReactNode; children: (limite: number) => ReactNode }) {
   const [limite, verMas] = useVerMas(4);
   return (
     <section className="space-y-1">
@@ -97,13 +97,16 @@ export function Seccion({ icono, titulo, ayuda, urgente, n, children }: { icono:
           <svg viewBox="0 0 24 24" aria-hidden className="size-5 fill-none stroke-current [stroke-linecap:round] [stroke-linejoin:round] [stroke-width:1.75]">{ICONOS[icono]}</svg>
         </span>
         <h2 className="font-cifra text-xl font-semibold">{titulo}</h2>
-        <span className="text-sm tabular-nums text-neutral-400">{n}</span>
+        {n > 0 && <span className="text-sm tabular-nums text-neutral-400">{n}</span>}
         <span className="ml-auto"><Info titulo={titulo}>{ayuda}</Info></span>
       </div>
-      <div className={FILAS}>
-        <ul className="divide-y divide-neutral-800">{children(limite)}</ul>
-        {verMas(n)}
-      </div>
+      {n > 0 && (
+        <div className={FILAS}>
+          <ul className="divide-y divide-neutral-800">{children(limite)}</ul>
+          {verMas(n)}
+        </div>
+      )}
+      {nota && <p className="px-4 pt-1 text-sm text-neutral-300">{nota}</p>}
     </section>
   );
 }
@@ -111,7 +114,7 @@ export function Seccion({ icono, titulo, ayuda, urgente, n, children }: { icono:
 export const FilasConsejo = ({ lista, limite, ahora, rendimiento, historico }: { lista: Consejo[]; limite: number; ahora: number; rendimiento: (id: string) => DatosRendimiento | null; historico: (id: string) => Historico }) =>
   lista.slice(0, limite).map((c) => <FilaConsejo key={c.id} c={c} ahora={ahora} rendimiento={rendimiento(c.id)} historico={historico(c.id)} />);
 
-export function FilaPlan({ p, disponible, limite }: { p: Plan; disponible: number; limite: Inteligencia["limite"] }) {
+export function FilaPlan({ p, disponible, enNegativo, limite }: { p: Plan; disponible: number; enNegativo: boolean; limite: Inteligencia["limite"] }) {
   const { robo, venta } = p;
   const nombres = venta.ventas.map((v) => v.jugador.nombre).join(", ");
   return (
@@ -147,7 +150,7 @@ export function FilaPlan({ p, disponible, limite }: { p: Plan; disponible: numbe
           </div>
         </dl>
         <Motivos>
-          {disponible < 0 && robo && <li><Importe n={-disponible} /> son para salir del negativo</li>}
+          {disponible < 0 && robo && <li><Importe n={-disponible} /> son para {enNegativo ? "salir del negativo" : "cubrir tus pujas pendientes, por si las ganas todas"}</li>}
           {!robo && limite && (
             <li>
               Hasta el {fechaHora(limite.jornada)}.{" "}

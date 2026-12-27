@@ -223,6 +223,7 @@ test("elige liga, renueva el token y publica los datos", async () => {
   assert.deepEqual(d.miEquipo, {
     id: "T2", saldo: 5000, disponible: 3800,
     ofertas: [{ jugadorId: "11", importe: 84, de: null }, { jugadorId: "11", importe: 90, de: "T1" }], // sin la rechazada
+    pujas: [{ jugadorId: "10", importe: 777 }],
   });
   assert.ok([24, 48].includes(d.blindajes.horas));
   assert.equal(d.masFormaciones, true);

@@ -272,7 +272,11 @@ export type MiEquipo = {
   disponible: number | null;
   /** Por los que tiene puestos a la venta; null si no se pudieron leer. */
   ofertas?: Oferta[] | null;
+  /** Las suyas aún sin resolver: ya están descontadas de `disponible`. */
+  pujas?: Puja[] | null;
 };
+
+export type Puja = { jugadorId: string; importe: number };
 
 export type Oferta = { jugadorId: string; importe: number; /** Equipo que la hace; null si es LaLiga. */ de: string | null };
 
@@ -405,6 +409,16 @@ export function normalizarOfertas(crudo: unknown, jugadorId: string): Oferta[] {
     const estado = texto(o.status);
     if (!importe || (estado && estado !== "pending")) return [];
     return [{ jugadorId, importe, de: o.isFromMarket === true ? null : texto(objeto(o.buyerTeam).id) }];
+  });
+}
+
+/** Las pujas propias vienen dentro de cada jugador del mercado. */
+export function normalizarPujas(mercadoCrudo: unknown): Puja[] {
+  return lista(mercadoCrudo, "mercado").flatMap((fila) => {
+    const jugadorId = texto(objeto(fila.playerMaster).id);
+    const puja = [fila.bid, fila.offer, fila.myOffer].map(objeto).find((p) => numero(p.money));
+    const estado = texto(puja?.status);
+    return jugadorId && puja && (!estado || estado === "pending") ? [{ jugadorId, importe: numero(puja.money)! }] : [];
   });
 }
 
