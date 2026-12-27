@@ -15,7 +15,7 @@ import VerComo, { EquipoAjeno } from "@/components/VerComo";
 import { useLiga } from "@/lib/LigaProvider";
 import { ESTILOS, type Modo } from "@/lib/estilos";
 import { hace } from "@/lib/formato";
-import { analizar } from "@/lib/inteligencia";
+import { analizar, millones } from "@/lib/inteligencia";
 import { margenDeuda } from "@/lib/pagadores";
 import { rendimientoDe } from "@/lib/rendimiento";
 import { textoRestante, ventanaCerradaHasta } from "@/lib/robos";
@@ -86,7 +86,7 @@ export default function InteligenciaPage() {
   const enNegativo = propio === miEquipo && (datos?.miEquipo?.saldo ?? 0) < 0;
   const avisos = [
     // Con el valor del equipo ya lo dice la línea del dinero.
-    disponible !== null && disponible < 0 && !deudaMaxima && "Estás en negativo: si sigues así al empezar la jornada, no puntúas.",
+    enNegativo && !deudaMaxima && "Estás en negativo: si sigues así al empezar la jornada, no puntúas.",
     enNegativo && !!ideas?.sinBlindaje.length &&
       `Te faltan blindajes para ${ideas.sinBlindaje.slice(0, 3).join(", ")}${ideas.sinBlindaje.length > 3 ? ` y ${ideas.sinBlindaje.length - 3} más` : ""}: vuelve a cero antes de que se ${ideas.sinBlindaje.length > 1 ? "abran" : "abra"} y podrás subir la cláusula.`,
     cerrada && `Cláusulas cerradas: vuelven en ${textoRestante(cerrada - ahora)}, al empezar la jornada.`,
@@ -97,8 +97,10 @@ export default function InteligenciaPage() {
     sinPartidos && "No se pudieron cargar los partidos ni el rendimiento.",
   ].filter((t): t is string => !!t);
 
-  const conIdeas = ideas ? SECCIONES.filter((x) => ideas[x.id].length > 0) : [];
-  const sinIdeas = ideas ? SECCIONES.filter((x) => ideas[x.id].length === 0) : [];
+  const hayAlgo = (x: (typeof SECCIONES)[number]) => !!ideas && (ideas[x.id].length > 0 || (x.id === "pujar" && ideas.sinDinero.length > 0));
+  const conIdeas = SECCIONES.filter(hayAlgo);
+  const sinIdeas = ideas ? SECCIONES.filter((x) => !hayAlgo(x)) : [];
+  const pujado = disponible === null ? 0 : (datos?.miEquipo?.saldo ?? 0) - disponible;
 
   const historico = (id: string) => ({
     t: proy?.jugadores[id] ?? null,
@@ -128,13 +130,19 @@ export default function InteligenciaPage() {
         </>
       )}
       {datos && pestana === "hacer" && modo === "cabron" && miEquipo && (
-        <Cabron datos={datos} miEquipo={miEquipo} proy={proy} partidos={partidos} alineaciones={alineaciones} ahora={ahora} disponible={disponible} />
+        <Cabron datos={datos} miEquipo={miEquipo} proy={proy} partidos={partidos} alineaciones={alineaciones} ahora={ahora} disponible={disponible} enNegativo={enNegativo} />
       )}
       {datos && pestana === "hacer" && modo !== "cabron" && ideas && (
         <div className="space-y-6 pt-2">
           <div className="grid items-start gap-6 lg:grid-cols-2">
             {conIdeas.map((x) => (
-              <Seccion key={x.id} icono={x.icono} titulo={x.titulo} urgente={x.urgente} ayuda={<p>{x.ayuda}</p>} n={ideas[x.id].length}>
+              <Seccion key={x.id} icono={x.icono} titulo={x.titulo} urgente={x.urgente} ayuda={<p>{x.ayuda}</p>} n={ideas[x.id].length} nota={x.id === "pujar" && ideas.sinDinero.length > 0 && (
+                <>
+                  No te llega para {new Intl.ListFormat("es").format(ideas.sinDinero.map((j) => `${j.nombre} (desde ${millones(j.minimo)})`))}.{" "}
+                  {ideas.paraPujar ? `Te quedan ${millones(ideas.paraPujar)}` : "No te queda nada"} para pujar en modo {ESTILOS[estilo].nombre}
+                  {pujado > 0 && `, descontando ${millones(pujado)} de tus pujas pendientes`}.
+                </>
+              )}>
                 {(limite) => <FilasConsejo lista={ideas[x.id]} limite={limite} ahora={ahora} rendimiento={rendimiento} historico={historico} />}
               </Seccion>
             ))}
@@ -145,7 +153,7 @@ export default function InteligenciaPage() {
                 n={ideas.planes.length}
                 ayuda={<p>Las cláusulas se pagan con saldo, sin deuda. Aquí, a quién vender para llegar, empezando por los que menos echarías de menos. Solo salen jugadores que ya se pueden robar o que se abren en menos de una hora: a los demás aún les pueden subir la cláusula.</p>}
               >
-                {(limite) => ideas.planes.slice(0, limite).map((p) => <FilaPlan key={p.robo?.id ?? "cero"} p={p} disponible={disponible} limite={ideas.limite} />)}
+                {(limite) => ideas.planes.slice(0, limite).map((p) => <FilaPlan key={p.robo?.id ?? "cero"} p={p} disponible={disponible} enNegativo={enNegativo} limite={ideas.limite} />)}
               </Seccion>
             )}
             {ideas.desbloqueos.length > 0 && (

@@ -100,6 +100,10 @@ subir ninguna cláusula: usa un blindaje si sobra, y si no, dice cuáles subir a
 veces al día, y las guarda en la rama `datos`, que la web lee directamente sin volver a publicarse.
 Los jugadores se emparejan por su valor y sus puntos exactos (`scripts/alineaciones.mjs`).
 
+**Pujas pendientes:** LaLiga las descuenta de lo disponible, no del saldo. Cuentan para lo que queda
+por pujar, pero solo se aconseja vender para volver a cero si el saldo real es negativo. Si alguien
+interesa y no llega el dinero, sale en «Puja» como fuera de alcance.
+
 **Cuándo aceptar una oferta:** LaLiga ofrece cada día al azar entre un 10 % menos y un 10 % más
 del valor (medido en 727 ventas). Se acepta si supera lo que cabe esperar de las que quedan por
 llegar en una semana: un 6 % más del valor si no se mueve, más si el jugador sube y menos si baja o

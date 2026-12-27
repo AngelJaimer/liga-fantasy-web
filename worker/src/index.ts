@@ -27,6 +27,7 @@ import {
   normalizarMaestro,
   normalizarMercado,
   normalizarOfertas,
+  normalizarPujas,
   normalizarPlantilla,
   normalizarSemana,
   renovar,
@@ -357,7 +358,10 @@ export class Liga extends DurableObject<Env> {
       return normalizarMercado(mercadoCrudo, maestro);
     });
     const miEquipo = await this.leerMiEquipo(clasificacion);
-    if (miEquipo) miEquipo.ofertas = mercado && (await this.leerOfertas(liga.id, mercadoCrudo, miEquipo.id));
+    if (miEquipo) {
+      miEquipo.ofertas = mercado && (await this.leerOfertas(liga.id, mercadoCrudo, miEquipo.id));
+      miEquipo.pujas = mercado && normalizarPujas(mercadoCrudo);
+    }
     const dineroEn = Date.now();
     const jornadas = semana ? await this.leerJornadas(liga.id, semana) : null;
     const tablon = await this.conValores(liga.id, await this.leerTablon(liga.id), jugadores, usuariosDe(clasificacion));

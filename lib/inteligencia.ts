@@ -134,6 +134,10 @@ export type Inteligencia = {
   clausulasEnEspera: string[];
   vender: Consejo[];
   pujar: Consejo[];
+  /** Los que también se recomendarían si llegara el dinero, los que más ganarían primero. */
+  sinDinero: { id: string; nombre: string; minimo: number }[];
+  /** Lo que queda para pujar con este estilo, descontadas las pujas pendientes; null si no se sabe. */
+  paraPujar: number | null;
   /** En venta por otro mánager y con la cláusula rentable a 7 días. */
   robar: Consejo[];
   fichar: Consejo[];
@@ -149,6 +153,7 @@ const AVISO_CLAUSULA_MS = DIA_MS;
 const DIAS_FICHAR = 7;
 const DIAS_AGENDA = 7;
 const MAX_PLANES = 3;
+const MAX_SIN_DINERO = 3;
 /** Vender hoy por alguien que se abre más tarde es arriesgado: su dueño puede subirle antes la cláusula. */
 const PLAN_ABRE_MS = 3_600_000;
 /**
@@ -170,7 +175,7 @@ const BAJON = 1.5;
 /** Puntos en un partido adelantado para que compense ficharlo por ellos: la media es 3. */
 const PUNTOS_ASEGURADOS = 8;
 
-const millones = (n: number) =>
+export const millones = (n: number) =>
   `${(n / 1e6).toLocaleString("es-ES", { maximumFractionDigits: 1 })} M€`;
 const decimal = (n: number) => n.toLocaleString("es-ES", { maximumFractionDigits: 1 });
 const diaMes = (ms: number) => new Date(ms).toLocaleDateString("es-ES", { day: "numeric", month: "long" });
@@ -252,6 +257,7 @@ export function analizar(
   // En negativo solo se puede pujar por los que vende LaLiga: ni robar ni subir cláusulas.
   const saldo = datos.miEquipo?.id === miEquipo ? datos.miEquipo.saldo : disponible;
   const enNegativo = saldo !== null && saldo < 0;
+  const misPujas = new Map((datos.miEquipo?.id === miEquipo ? datos.miEquipo.pujas ?? [] : []).map((p) => [p.jugadorId, p.importe]));
   const nombreEquipo = (id: string) => datos.equipos.find((e) => e.id === id)?.nombre ?? id;
   const enMercado = new Set(datos.mercado?.map((m) => m.id));
   const mios = datos.jugadores.filter((j) => j.equipoId === miEquipo);
@@ -497,6 +503,7 @@ export function analizar(
   const compras: { precio: number; meta: number }[] = [];
 
   const pujar: (Consejo & { orden: number })[] = [];
+  const sinDinero: (Inteligencia["sinDinero"][number] & { gana: number })[] = [];
   const robar: (Consejo & { orden: number })[] = [];
   const candidatos: { j: JugadorLiga | NonNullable<DatosLiga["mercado"]>[number]; precio: number; via: string; p14: number | null }[] = [];
   // Sin fecha de partido, como si jugara en una semana.
@@ -512,38 +519,49 @@ export function analizar(
     const contexto = ctx(j);
     // La puja mínima es el valor, aunque el precio de salida sea menor.
     const minimo = Math.max(j.precio ?? 0, j.valor);
-    const paraPujar = disponible === null ? null : disponible + deuda;
+    // Si ya ha pujado por él, ese dinero también cuenta: se cambia una puja por otra.
+    const mia = misPujas.get(j.id) ?? 0;
+    const tengo = disponible === null ? null : disponible + mia;
+    const paraPujar = tengo === null ? null : Math.max(mia, tengo + deuda);
+    const noLlega = paraPujar !== null && minimo > paraPujar;
     const alVender = o.proyeccion ? valorDentroDe((venderEn - ahora) / DIA_MS, j.valor, o.proyeccion) : null;
-    if (alVender !== null && !NO_JUEGA.includes(contexto.estado ?? "")) compras.push({ precio: minimo * (1 + SOBREPRECIO), meta: alVender });
-    if ((paraPujar !== null && minimo > paraPujar) || NO_JUEGA.includes(contexto.estado ?? "")) continue;
+    if (!mia && alVender !== null && !NO_JUEGA.includes(contexto.estado ?? "")) compras.push({ precio: minimo * (1 + SOBREPRECIO), meta: alVender });
+    if (NO_JUEGA.includes(contexto.estado ?? "")) continue;
     const p14 = o.proyeccion?.[14] ?? null;
     const seguro = elegido !== "prudente" || contexto.dificultad !== "difícil";
     let { puja, venta } = o;
     let hastaFecha = estilo.plazo === "partido";
     const corta = conDeuda?.get(j.id);
-    if (corta && puja !== null && disponible !== null && puja > disponible) {
+    if (corta && puja !== null && tengo !== null && puja > tengo) {
       // Se llega con el saldo a más de lo que compensa endeudándose: se queda ahí.
-      if (disponible >= minimo && disponible > (corta.puja ?? 0)) puja = disponible;
+      if (tengo >= minimo && tengo > (corta.puja ?? 0)) puja = tengo;
       else {
         ({ puja, venta } = corta);
         hastaFecha = true;
       }
     }
     if (puja && puja > minimo && venta && venta.valor > minimo && seguro && (contexto.titular ?? 1) >= estilo.titular) {
+      if (noLlega) {
+        sinDinero.push({ id: j.id, nombre: j.nombre, minimo, gana: venta.valor - minimo });
+        continue;
+      }
       const { buenos, malos } = motivosRendimiento(contexto);
       const tope = paraPujar === null ? puja : Math.min(puja, paraPujar);
+      const conSaldo = tengo === null || tope <= tengo;
       const plazo = hastaFecha ? `el ${diaCorto(venta.en)}` : `en ${estilo.plazo} días`;
       pujar.push({
         ...base(j),
-        accion: `Puja, sin pasar de ${millones(tope)}${tope === puja ? ` (vendiendo ${plazo})` : ""}`,
+        accion: !mia
+          ? `Puja, sin pasar de ${millones(tope)}${tope === puja ? ` (vendiendo ${plazo})` : ""}`
+          : `Ya has pujado ${millones(mia)}: ${tope > mia ? `puedes subir hasta ${millones(tope)}` : tope < mia ? `es más de lo que compensa, ${millones(tope)}` : puja > mia ? "compensa, pero no te llega para subirla" : "no la subas más"}`,
         motivos: [
           `Se espera que gane ${millones(venta.valor - minimo)} ${hastaFecha ? `hasta el ${diaMes(venta.en)}` : plazo}`,
-          ...(elegido === "agresivo" && !llega(tope)
+          ...(elegido === "agresivo" && !conSaldo
             ? [`Con deuda: véndelo con la oferta del ${fechaHora(venta.en)}, cuando valdría unos ${millones(venta.valor)}`]
             : []),
           ...buenos,
           ...malos.map((m) => `Ojo: ${m.charAt(0).toLowerCase()}${m.slice(1)}`),
-          ...(llega(tope) ? [] : [
+          ...(conSaldo ? [] : [
             "Ojo: puede dejarte en negativo, y así no puntúas si no vendes antes de la jornada",
             ...(conPeligro.length > cupo
               ? [`Ojo: en negativo solo puedes proteger con blindajes, y no llegan para ${conPeligro.slice(cupo).map((e) => e.robo.jugador.nombre).join(", ")}`]
@@ -557,8 +575,8 @@ export function analizar(
           : elegido === "agresivo" ? -venta.valor / minimo
           : -(venta.valor - minimo),
       });
-    } else {
-      candidatos.push({ j, precio: minimo, via: "Puja en el mercado", p14 });
+    } else if (!noLlega) {
+      candidatos.push({ j, precio: mia || minimo, via: mia ? "Ya has pujado" : "Puja en el mercado", p14 });
     }
   }
   for (const j of datos.jugadores) {
@@ -603,8 +621,9 @@ export function analizar(
   // Lo que no llega a pagarse con el saldo, vendiendo a los que menos se echarían de menos.
   const planes: Plan[] = [];
   if (disponible !== null) {
-    const cero = ventasPara(-disponible, plantilla);
-    if (disponible < 0 && cero) planes.push({ robo: null, venta: cero, gana: 0 });
+    // Las pujas pendientes no cuentan como deuda: puede que no se ganen.
+    const cero = enNegativo ? ventasPara(-saldo, plantilla) : null;
+    if (cero) planes.push({ robo: null, venta: cero, gana: 0 });
     const posibles = datos.jugadores.flatMap((j): Plan[] => {
       if (idsMios.has(j.id) || !j.clausula) return [];
       const abre = robableEn(j, datos.semana, ahora);
@@ -713,6 +732,8 @@ export function analizar(
     vender: recortar(vender),
     asegurados: recortar(asegurados),
     pujar: recortar(sinAsegurados(pujar)),
+    sinDinero: sinDinero.sort((a, b) => b.gana - a.gana).slice(0, MAX_SIN_DINERO).map(({ id, nombre, minimo }) => ({ id, nombre, minimo })),
+    paraPujar: disponible === null ? null : Math.max(0, disponible + deuda),
     robar: recortar(sinAsegurados(robar)),
     fichar: recortar(sinAsegurados(fichar)),
     bajas,

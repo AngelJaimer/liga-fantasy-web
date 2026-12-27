@@ -172,6 +172,27 @@ test("pujar: solo lo que sube, cabe en el saldo, no es mío y puede jugar", () =
   assert.deepEqual(ids(ver(d, null).pujar), ["caro", "sube2"]);
 });
 
+test("las pujas pendientes no son deuda, y su dinero vale para subir la misma puja", () => {
+  const relleno = ["Portero", "Defensa", "Defensa", "Defensa", "Centrocampista", "Centrocampista", "Centrocampista", "Centrocampista", "Delantero", "Delantero", "Delantero"]
+    .map((posicion, i) => jugador(`r${i}`, "Y", { posicion, valor: 1e6, clausula: null }));
+  const con = (saldo: number, importe: number, jugadorId: string, deuda = 0) => {
+    const d = datos([...relleno, jugador("baja", "Y")], [venta("sube2")]);
+    d.miEquipo = { id: "Y", saldo, disponible: saldo - importe, pujas: [{ jugadorId, importe }] };
+    return analizar(d, "Y", saldo - importe, proy, partidos, AHORA, deuda, null, "agresivo");
+  };
+  // Saldo positivo con más dinero en pujas que saldo: no hay que volver a cero.
+  const otra = con(1e6, 9e6, "otro");
+  assert.deepEqual([otra.planes, otra.limite], [[], null]);
+  assert.deepEqual([otra.pujar, otra.sinDinero, otra.paraPujar], [[], [{ id: "sube2", nombre: "sube2", minimo: 10e6 }], 0]);
+  assert.deepEqual([con(1e6, 9e6, "otro", 20e6).sinDinero, con(1e6, 9e6, "otro", 20e6).paraPujar], [[], 12e6]);
+  // En negativo solo cuenta lo que se debe, sin las pujas.
+  assert.ok(con(-5e6, 40e6, "otro").planes[0].venta.reunes >= 5e6);
+  // La puja propia se puede subir, y no se propone como si fuera nueva.
+  assert.match(con(12e6, 11e6, "sube2").pujar[0].accion, /^Ya has pujado 11 M€: puedes subir hasta 12 M€$/);
+  assert.match(con(1e6, 11e6, "sube2").pujar[0].accion, /^Ya has pujado 11 M€: compensa, pero no te llega para subirla$/);
+  assert.match(con(60e6, 50e6, "sube2").pujar[0].accion, /^Ya has pujado 50 M€: es más de lo que compensa, 12/);
+});
+
 test("la deuda permitida sirve para pujar, con aviso, pero no para cláusulas", () => {
   const d = datos([jugador("sube", "X")], [venta("sube", { deManager: true }), venta("sube2")]);
   const con = (disponible: number, deuda: number) => analizar(d, "Y", disponible, proy, partidos, AHORA, deuda, null, "agresivo");

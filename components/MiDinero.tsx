@@ -71,6 +71,7 @@ export default function MiDinero({ datos, pedirSaldo = false }: { datos: DatosVi
   const pujado = mio.saldo - disponible;
   const queda = Math.max(0, disponible + deuda);
   const empieza = datos?.semana?.empieza;
+  const plazo = empieza ? `del ${fechaHora(Date.parse(empieza))}` : "de la jornada";
   const cuenta: [string, number][] = [
     ["Tu saldo", mio.saldo],
     ...(pujado > 0 ? [["En pujas", -pujado] as [string, number]] : []),
@@ -86,9 +87,11 @@ export default function MiDinero({ datos, pedirSaldo = false }: { datos: DatosVi
         </span>
         <Flecha className="-rotate-90" />
       </button>
-      {disponible < 0 && (
-        <p className="px-4 text-sm text-amber-200">
-          Vuelve a cero antes {empieza ? `del ${fechaHora(Date.parse(empieza))}` : "de la jornada"} o no puntuarás.
+      {mio.saldo < 0 ? (
+        <p className="px-4 text-sm text-amber-200">Vuelve a cero antes {plazo} o no puntuarás.</p>
+      ) : disponible < 0 && (
+        <p className="px-4 text-sm text-neutral-300">
+          Si ganas todas tus pujas (<Importe n={pujado} />), te quedarás en <Importe n={disponible} /> y tendrás que vender antes {plazo}.
         </p>
       )}
       {abierta && (
