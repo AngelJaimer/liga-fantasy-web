@@ -27,7 +27,7 @@ const p: Proyecciones = {
   actualizadoEn: "", valorMinimo: 1e6, modelos: { "7": modelo7, "14": modelo, "30": modelo },
   jugadores: { sube: tendencia([9e6, 10e6]), baja: tendencia([11e6, 10e6]) },
 };
-const filtros: Filtros = { miEquipo: "T1", posicion: "", clausulaMax: null, probMin: 0, abreEnDias: null, orden: "prob" };
+const filtros: Filtros = { miEquipo: "T1", equipoId: "", nombre: "", posicion: "", clausulaMax: null, probMin: 0, abreEnDias: null, orden: "prob" };
 const datos = (jugadores: JugadorLiga[]): DatosLiga => ({ liga: "", actualizadoEn: "", semana: null, equipos: [], jugadores, mercado: null, miEquipo: null });
 
 test("la probabilidad sale de los casos parecidos", () => {
@@ -63,6 +63,17 @@ test("los filtros quitan a los míos, lo caro, lo improbable y lo que tarda en a
   assert.deepEqual(ids({ probMin: 0.5 }), ["sube"]);
   assert.ok(!ids({ abreEnDias: 0 }).includes("tarde"));
   assert.ok(ids({ abreEnDias: 7 }).includes("tarde"));
+});
+
+test("robos por nombre y por mánager", () => {
+  const d = datos([
+    jugador("1", { nombre: "Á. Vallés", equipoId: "T2" }),
+    jugador("2", { nombre: "Vallejo", equipoId: "T3" }),
+    jugador("3", { nombre: "Valles mío", equipoId: "T1" }),
+  ]);
+  const ids = (f: Partial<Filtros>) => buscarRobos(d, p, { ...filtros, ...f }, AHORA).map((r) => r.jugador.id).sort();
+  assert.deepEqual([ids({ nombre: "valles" }), ids({ nombre: " VALLE " }), ids({ nombre: "vallés a." }), ids({ nombre: "zz" })], [["1"], ["1", "2"], ["1"], []]);
+  assert.deepEqual([ids({ equipoId: "T3" }), ids({ equipoId: "T3", nombre: "valles" }), ids({ equipoId: "T1" })], [["2"], [], []]);
 });
 
 test("el blindaje retrasa la apertura y la cuenta atrás va por orden", () => {
