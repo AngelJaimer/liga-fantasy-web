@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import AbrirApp from "@/components/AbrirApp";
 import Dato from "@/components/Dato";
 import HistoricoValor from "@/components/HistoricoValor";
 import Rendimiento from "@/components/Rendimiento";
@@ -69,6 +70,7 @@ function FilaConsejo({ c, ahora, rendimiento, historico }: { c: Consejo; ahora: 
         <Rendimiento r={rendimiento && c.adelantado ? { ...rendimiento, adelantados: [] } : rendimiento} />
         <ProximoPartido c={c.contexto} ahora={ahora} />
         <HistoricoValor {...historico} />
+        <AbrirApp />
       </Desplegable>
     </li>
   );
@@ -165,6 +167,7 @@ export function FilaPlan({ p, disponible, enNegativo, limite }: { p: Plan; dispo
           </li>
           {robo?.avisos.map((a) => <li key={a}>{a}</li>)}
         </Motivos>
+        <AbrirApp />
       </Desplegable>
     </li>
   );
