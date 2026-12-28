@@ -4,7 +4,7 @@ import Dato from "@/components/Dato";
 import { AyudaPrecio, EtiquetaPrecio, colorMargen } from "@/components/EtiquetaPrecio";
 import FichaJugador from "@/components/FichaJugador";
 import HistoricoValor from "@/components/HistoricoValor";
-import { Aviso, BOTON, BOTON_SUAVE, Barra, ENLACE, Filtro, Hoja, Importe, Info, REJILLA, motivoSinDato } from "@/components/Ui";
+import { Aviso, BOTON, BOTON_SUAVE, Barra, ENLACE, Filtro, Hoja, Importe, Info, REJILLA, TRAZO, motivoSinDato } from "@/components/Ui";
 import VerComo, { EquipoAjeno } from "@/components/VerComo";
 import { eur } from "@/lib/formato";
 import { useLiga } from "@/lib/LigaProvider";
@@ -62,7 +62,7 @@ function TarjetaRobo({ r, dueno, ahora, rendimiento }: { r: Robo; dueno: string;
   );
 }
 
-const SIN_FILTROS = { posicion: "", clausulaMax: null, probMin: 0, abreEnDias: null };
+const SIN_FILTROS = { equipoId: "", posicion: "", clausulaMax: null, probMin: 0, abreEnDias: null };
 
 const POSICIONES = [["Portero", "POR"], ["Defensa", "DEF"], ["Centrocampista", "CEN"], ["Delantero", "DEL"]] as const;
 
@@ -71,7 +71,8 @@ export default function Robos({ datos, rendimiento, leyenda }: { datos: DatosViv
   const { proy, sinProyecciones, ahora, miEquipo, elegirEquipo } = useLiga();
   const [filtrando, setFiltrando] = useState(false);
   const [limite, setLimite] = useState(POR_PAGINA);
-  const [f, setF] = useState<Omit<Filtros, "miEquipo">>({ ...SIN_FILTROS, orden: "prob" });
+  const [f, setF] = useState<Omit<Filtros, "miEquipo">>({ ...SIN_FILTROS, nombre: "", orden: "prob" });
+  const [buscando, setBuscando] = useState(false);
 
   const cambiar = (cambio: Partial<Filtros>) => {
     setLimite(POR_PAGINA);
@@ -79,29 +80,73 @@ export default function Robos({ datos, rendimiento, leyenda }: { datos: DatosViv
   };
 
   const duenos = useMemo(() => new Map(datos.equipos.map((e) => [e.id, e.nombre])), [datos]);
+  // Al cambiar de liga o de equipo, el mánager elegido puede dejar de ser un rival.
+  const equipoId = f.equipoId !== miEquipo && duenos.has(f.equipoId) ? f.equipoId : "";
   const robos = useMemo(
-    () => buscarRobos(datos, proy, { ...f, miEquipo }, ahora),
-    [datos, proy, f, miEquipo, ahora]
+    () => buscarRobos(datos, proy, { ...f, miEquipo, equipoId }, ahora),
+    [datos, proy, f, miEquipo, equipoId, ahora]
   );
+  const cerrarBusqueda = () => {
+    setBuscando(false);
+    cambiar({ nombre: "" });
+  };
   // Los que no se ven encendidos fuera de la hoja.
-  const dentro = [f.clausulaMax !== null, f.probMin > 0, !!f.abreEnDias].filter(Boolean).length;
+  const dentro = [equipoId !== "", f.clausulaMax !== null, f.probMin > 0, !!f.abreEnDias].filter(Boolean).length;
   const alguno = dentro > 0 || f.posicion !== "" || f.abreEnDias === 0;
+
+  const cuantos = `${robos.length} ${robos.length === 1 ? "jugador" : "jugadores"}`;
 
   return (
     <div className="space-y-4">
       <EquipoAjeno datos={datos} miEquipo={miEquipo} elegir={elegirEquipo} />
-      <div role="group" aria-label="Filtros" className="-mx-4 flex gap-2 overflow-x-auto px-4 [scrollbar-width:none]">
-        <button type="button" onClick={() => setFiltrando(true)} className="min-h-10 shrink-0 rounded-full border border-neutral-700 px-4 text-sm hover:border-neutral-400">
-          Filtros{dentro > 0 && ` · ${dentro}`}
-        </button>
-        <Filtro activo={f.abreEnDias === 0} onCambio={() => cambiar({ abreEnDias: f.abreEnDias === 0 ? null : 0 })}>Abiertas</Filtro>
-        {POSICIONES.map(([id, siglas]) => (
-          <Filtro key={id} activo={f.posicion === id} onCambio={() => cambiar({ posicion: f.posicion === id ? "" : id })}>{siglas}</Filtro>
-        ))}
+      <div className="space-y-3">
+        <div className="flex items-center gap-2">
+          <div role="group" aria-label="Filtros" className="-ml-4 flex min-w-0 flex-1 gap-2 overflow-x-auto pl-4 [scrollbar-width:none]">
+            <button type="button" onClick={() => setFiltrando(true)} className="min-h-10 shrink-0 rounded-full border border-neutral-700 px-4 text-sm hover:border-neutral-400">
+              Filtros{dentro > 0 && ` · ${dentro}`}
+            </button>
+            <Filtro activo={f.abreEnDias === 0} onCambio={() => cambiar({ abreEnDias: f.abreEnDias === 0 ? null : 0 })}>Abiertas</Filtro>
+            {POSICIONES.map(([id, siglas]) => (
+              <Filtro key={id} activo={f.posicion === id} onCambio={() => cambiar({ posicion: f.posicion === id ? "" : id })}>{siglas}</Filtro>
+            ))}
+          </div>
+          <button
+            type="button"
+            aria-label="Buscar por nombre"
+            aria-expanded={buscando}
+            onClick={() => (buscando ? cerrarBusqueda() : setBuscando(true))}
+            className="grid size-10 shrink-0 place-items-center rounded-full bg-neutral-900 text-neutral-300 hover:text-neutral-50 aria-expanded:bg-neutral-100 aria-expanded:text-neutral-950"
+          >
+            <svg viewBox="0 0 20 20" aria-hidden className={`size-5 ${TRAZO}`}><circle cx="9" cy="9" r="5.5" /><path d="m13 13 4 4" /></svg>
+          </button>
+        </div>
+        {buscando && (
+          <input
+            autoFocus
+            type="search"
+            enterKeyHint="search"
+            aria-label="Nombre del jugador"
+            placeholder="Nombre del jugador"
+            autoComplete="off"
+            className={CONTROL}
+            value={f.nombre}
+            onChange={(e) => cambiar({ nombre: e.target.value })}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") e.currentTarget.blur(); // cierra el teclado del móvil
+              if (e.key === "Escape") cerrarBusqueda();
+            }}
+          />
+        )}
       </div>
       {filtrando && (
         <Hoja titulo="Filtros" alCerrar={() => setFiltrando(false)}>
           <div className="space-y-4 pt-2">
+            <Campo titulo="Jugadores de">
+              <select className={CONTROL} value={equipoId} onChange={(e) => cambiar({ equipoId: e.target.value })}>
+                <option value="">Todos los rivales</option>
+                {datos.equipos.filter((e) => e.id !== miEquipo).map((e) => <option key={e.id} value={e.id}>{e.nombre}</option>)}
+              </select>
+            </Campo>
             <Campo titulo="Cláusula máxima (M€)">
               <input
                 className={CONTROL}
@@ -135,16 +180,16 @@ export default function Robos({ datos, rendimiento, leyenda }: { datos: DatosViv
             </Campo>
             <VerComo datos={datos} miEquipo={miEquipo} elegir={elegirEquipo} />
             <button type="button" onClick={(e) => e.currentTarget.closest("dialog")?.close()} className={`${BOTON} w-full`}>
-              Ver {robos.length} jugadores
+              Ver {cuantos}
             </button>
           </div>
         </Hoja>
       )}
       {sinProyecciones && <Aviso>No se pudieron cargar las proyecciones.</Aviso>}
       <div className="flex items-center gap-2 text-sm text-neutral-400">
-        <p className="mr-auto">
-          {robos.length} jugadores
-          {alguno && <button type="button" onClick={() => cambiar(SIN_FILTROS)} className={`ml-2 ${ENLACE}`}>Quitar filtros</button>}
+        <p className="mr-auto flex flex-wrap items-center gap-x-2">
+          <span>{cuantos}{equipoId && ` de ${duenos.get(equipoId)}`}</span>
+          {alguno && <button type="button" onClick={() => cambiar(SIN_FILTROS)} className={ENLACE}>Quitar filtros</button>}
         </p>
         <select
           aria-label="Ordenar por"
@@ -173,6 +218,11 @@ export default function Robos({ datos, rendimiento, leyenda }: { datos: DatosViv
           {leyenda}
         </Info>
       </div>
+      {robos.length === 0 && (
+        <p className="py-6 text-center text-neutral-300">
+          {f.nombre.trim() ? `Ningún rival tiene a «${f.nombre.trim()}»` : "No hay nadie"}{alguno && " con estos filtros"}.
+        </p>
+      )}
       <ul className={REJILLA}>
         {robos.slice(0, limite).map((r) => (
           <TarjetaRobo key={r.jugador.id} r={r} ahora={ahora} rendimiento={rendimiento(r.jugador.id)} dueno={duenos.get(r.jugador.equipoId) ?? "—"} />

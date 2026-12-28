@@ -12,7 +12,7 @@ export const REJILLA = "grid grid-cols-1 items-start gap-3 lg:grid-cols-2";
 /** Lista de filas dentro de una sola tarjeta. */
 export const FILAS = "divide-y divide-neutral-800 overflow-hidden rounded-2xl bg-neutral-900";
 
-const TRAZO = "fill-none stroke-current [stroke-linecap:round] [stroke-linejoin:round] [stroke-width:1.75]";
+export const TRAZO = "fill-none stroke-current [stroke-linecap:round] [stroke-linejoin:round] [stroke-width:1.75]";
 
 /** Solo para páginas sin pestañas: en las demás, el menú ya dice dónde estás. */
 export const Titulo = ({ children }: { children: ReactNode }) => (

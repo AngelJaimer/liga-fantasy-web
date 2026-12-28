@@ -1,4 +1,5 @@
 import type { DatosLiga, EnMercado, JugadorLiga, Semana } from "../worker/src/laliga";
+import { sinTildes } from "./formato.ts";
 import { umbralOferta } from "./ventas.ts";
 
 type Grupo = { casos: number; mediana: number;
@@ -166,6 +167,10 @@ export type Orden = "prob" | "margen" | "sobrecoste" | "clausula";
 
 export type Filtros = {
   miEquipo: string;
+  /** Solo los de ese mánager; vacío = todos los rivales. */
+  equipoId: string;
+  /** Parte del nombre, sin importar tildes ni mayúsculas. */
+  nombre: string;
   posicion: string;
   clausulaMax: number | null;
   probMin: number;
@@ -223,8 +228,10 @@ export function buscarRobos(
     clausula: (r) => -r.clausula,
   };
   const comparar = (a: number, b: number) => (a === b ? 0 : b > a ? 1 : -1);
+  const palabras = sinTildes(f.nombre).split(/\s+/).filter(Boolean);
   return datos.jugadores
-    .filter((j) => j.equipoId !== f.miEquipo)
+    .filter((j) => j.equipoId !== f.miEquipo && (!f.equipoId || j.equipoId === f.equipoId))
+    .filter((j) => palabras.every((p) => sinTildes(j.nombre).includes(p)))
     .filter((j) => !f.posicion || j.posicion === f.posicion)
     .filter((j) => f.abreEnDias === null || abreEn(j, ahora) <= ahora + f.abreEnDias * DIA_MS)
     .flatMap((j) => evaluarRobo(j, p, ahora) ?? [])

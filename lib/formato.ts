@@ -10,6 +10,9 @@ export const corto = (n: number | null) =>
     : `${(n / 1e6).toLocaleString("es-ES", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} M€`;
 
 /** Como se le llama al hablar: "Real Betis" → "Betis", "Getafe CF" → "Getafe". */
+/** Para comparar textos: «Á. Vallés» y «a. valles» son lo mismo. */
+export const sinTildes = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+
 export const clubCorto = (nombre: string) =>
   nombre
     .replace(/^(UD|FC|RCD|RC|C\.A\.|SD|CD|CE|AD|R\.) /, "")
