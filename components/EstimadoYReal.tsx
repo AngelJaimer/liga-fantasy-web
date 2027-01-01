@@ -13,6 +13,11 @@ function Jornada({ e, equipoId, partidos, sumo }: {
   if (!equipo || !r) return null;
   const nombre = (id: string) => partidos.historial?.[id]?.nombre ?? "?";
   const real = (id: string) => partidos.historial?.[id]?.puntos[e.jornada - 1] ?? null;
+  const doble = (id: string) => (id === equipo.capitan ? 2 : 1);
+  const sumado = (id: string) => {
+    const n = real(id);
+    return n === null ? "—" : n * doble(id);
+  };
   const desvio = desvioPorJugador(e, partidos);
   return (
     <li>
@@ -28,10 +33,10 @@ function Jornada({ e, equipoId, partidos, sumo }: {
           {[...equipo.lineas.flat(), ...(equipo.entrenador ? [equipo.entrenador] : [])].map((id) => (
             <li key={id} className="flex justify-between gap-3 py-1.5">
               <span className="min-w-0 truncate">
-                {nombre(id)}{id === equipo.capitan && <span className="text-amber-300"> C</span>}
+                {nombre(id)}{id === equipo.capitan && <span className="text-amber-300"> C×2</span>}
                 {r.entraron[id] && <span className="text-neutral-400"> · entra {nombre(r.entraron[id])} ({real(r.entraron[id])})</span>}
               </span>
-              <span className="shrink-0 tabular-nums"><span className="text-neutral-400">{puntos(e.jugadores[id]?.[0] ?? 0)} →</span> {real(id) ?? "—"}</span>
+              <span className="shrink-0 tabular-nums"><span className="text-neutral-400">{puntos((e.jugadores[id]?.[0] ?? 0) * doble(id))} →</span> {sumado(id)}</span>
             </li>
           ))}
         </ul>

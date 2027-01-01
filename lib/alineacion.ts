@@ -27,6 +27,8 @@ export type Previsto = {
   estado: string | null;
   /** Los que se espera que sume, contando con que quizá no juegue. */
   puntos: number;
+  /** Su media por jornada esta temporada, la misma que da LaLiga; null si aún no ha puntuado. */
+  promedio: number | null;
   /** null en los entrenadores y si no hay nada que estimar. */
   siTitular: number | null;
   /** De salir de inicio (0-1); null en los entrenadores. */
@@ -82,6 +84,11 @@ export function funcionesDe(datos: Pick<DatosLiga, "funciones" | "masFormaciones
 
 const VACIO = { puntos: 0, siTitular: null, titular: 0, supuesto: false, juega: 0, varianza: 0, partido: null, hecho: false };
 
+function promedioDe(id: string, partidos: Partidos): number | null {
+  const hechos = (partidos.historial?.[id]?.puntos ?? []).filter((p) => p !== null);
+  return hechos.length ? hechos.reduce((a, b) => a + b, 0) / hechos.length : null;
+}
+
 function preverJugador(
   j: { id: string; nombre: string; posicion: string | null; club: string | null; estado: string | null },
   jornada: number,
@@ -90,7 +97,7 @@ function preverJugador(
   ahora: number
 ): Previsto {
   const posicion = j.posicion ?? "";
-  const quien = { id: j.id, nombre: j.nombre, posicion, club: j.club, estado: j.estado };
+  const quien = { id: j.id, nombre: j.nombre, posicion, club: j.club, estado: j.estado, promedio: promedioDe(j.id, partidos) };
   const yaHechos = partidos.historial?.[j.id]?.puntos[jornada - 1] ?? null;
   if (yaHechos !== null) return { ...quien, ...VACIO, puntos: yaHechos, siTitular: yaHechos, titular: 1, juega: 1, hecho: true };
   const club = partidos.jugadores[j.id]?.club;
@@ -102,7 +109,7 @@ function preverJugador(
 }
 
 function preverEntrenador(e: Entrenador, jornada: number, partidos: Partidos): Previsto {
-  const quien = { id: e.id, nombre: e.nombre, posicion: ENTRENADOR, club: e.club, estado: null, ...VACIO, titular: null };
+  const quien = { id: e.id, nombre: e.nombre, posicion: ENTRENADOR, club: e.club, estado: null, promedio: promedioDe(e.id, partidos), ...VACIO, titular: null };
   const puntosDe = partidos.historial?.[e.id]?.puntos ?? [];
   const yaHechos = puntosDe[jornada - 1] ?? null;
   if (yaHechos !== null) return { ...quien, puntos: yaHechos, juega: 1, hecho: true };

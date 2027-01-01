@@ -100,6 +100,15 @@ test("premium: capitán el que más suma, un suplente por línea y el entrenador
   assert.ok(o.bajo < o.total && o.total < o.alto);
 });
 
+test("promedio: la media de las jornadas puntuadas, también del entrenador", () => {
+  const l = liga([...BASE, "D5.3", "F8"], { funciones: TODO });
+  l.partidos.historial!.F8.puntos = [null, 8, 0, 4];
+  l.partidos.historial!.bueno = { nombre: "Bueno", puntos: [5, 2, null] };
+  l.partidos.historial!.P5.puntos = [];
+  const de = (id: string) => l.ver().plantilla.find((j) => j.id === id)!.promedio;
+  assert.deepEqual([de("F8"), de("bueno"), de("malo"), de("P5")], [4, 3.5, null, null]);
+});
+
 test("premium: con un buen suplente compensa arriesgar con una duda", () => {
   // Una duda de 9 puntos (55 %) o un fijo de 6: sin banquillo, el fijo; con él, la duda, y el fijo la cubre.
   const js = ["P5", "D5", "D5.1", "D5.2", "D5.3", "D5.4", "C5", "C5.1", "C5.2", "C5.3", "F9", "F6"];
