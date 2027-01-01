@@ -96,8 +96,9 @@ function rutas(ruta) {
 
 /** Página de un club en futbolfantasy: el jugador 10 es allí el 867, y el 11, el 2. */
 const paginaFF = (oficial) =>
+  `<span data-probable="Alineación probable del Barcelona" data-confirmed="Alineación confirmada del Barcelona">Alineación ${oficial ? "confirmada" : "probable"} del Barcelona</span>` +
   `<span class="jornada">18</span>` +
-  [867, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map((id) => `<div class="jugador_${id} campo"><a class="camiseta " data-probabilidad="${oficial ? "Titular" : "90%"}" href="#">`).join("");
+  [867, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map((id) => `<div class="jugador_${id} campo"><a class="camiseta " data-probabilidad="${oficial ? "100%" : "90%"}" href="#">`).join("");
 
 const PUBLICAS = [`${C}/players`, `${C}/week/current`, "/api/v3/teams-master"];
 const servidor = http.createServer(async (req, res) => {

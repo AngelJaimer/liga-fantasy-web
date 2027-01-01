@@ -10,8 +10,10 @@ const AHORA = Date.parse("2027-01-02T12:05:00Z");
 const EMPIEZA = AHORA + 55 * MIN;
 const ficha = (id: number, prob: string) =>
   `<div class="jugador_${id} tipo_campo campo" data-index="1">\n<a class="camiseta " data-probabilidad="${prob}" href="#">x</a>`;
-const pagina = (titulares: number[], suplentes: number[]) =>
-  `<span class="jornada">18</span>` + titulares.map((i) => ficha(i, "Titular")).join("") + suplentes.map((i) => ficha(i, "Suplente")).join("");
+const titulo = (estado: string) =>
+  `<span data-probable="Alineación probable del Rayo" data-confirmed="Alineación confirmada del Rayo">Alineación ${estado} del Rayo</span>&nbsp;<span class="jornada">18</span>`;
+const pagina = (titulares: number[], suplentes: number[], estado = "confirmada") =>
+  titulo(estado) + titulares.map((i) => ficha(i, "100%")).join("") + suplentes.map((i) => ficha(i, "0%")).join("");
 const ONCE = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
 
 test("onces: oficial solo cuando hay 11 titulares, y de la jornada que toca", () => {
@@ -20,9 +22,14 @@ test("onces: oficial solo cuando hay 11 titulares, y de la jornada que toca", ()
   // «d» no está ni convocado.
   assert.deepEqual(confirmar(oficial, 18, { a: "1", b: "12", d: "99" }), { a: 1, b: 0, d: 0 });
   assert.equal(confirmar(oficial, 19, { a: "1" }), null);
-  const probable = leerPagina(`<span class="jornada">18</span>` + ONCE.map((i) => ficha(i, "90%")).join(""));
+  // Ni un once probable muy claro ni uno confirmado a medias valen.
+  const probable = leerPagina(pagina(ONCE, [12], "probable"));
   assert.equal(probable.confirmado, false);
   assert.equal(confirmar(probable, 18, { a: "1" }), null);
+  assert.equal(leerPagina(pagina(ONCE.slice(1), [12])).confirmado, false);
+  // La página de un partido lo dice con palabras.
+  const partido = leerPagina(ONCE.map((i) => ficha(i, "Titular")).join("") + ficha(12, "Suplente"));
+  assert.deepEqual([partido.confirmado, partido.jugadores[0].prob, partido.jugadores[11].prob], [true, 1, 0]);
 });
 
 test("onces: se mira desde 75 minutos antes, cada 5, hasta que son oficiales", () => {

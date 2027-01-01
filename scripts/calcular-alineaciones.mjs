@@ -48,7 +48,7 @@ let fallos = 0;
 for (const id of toca) {
   const ruta = slugDe(slugs[id]);
   try {
-    const { jornada, jugadores: leidos } = leerPagina(await (await pedir(`${FF}/${ruta}`)).text());
+    const { jornada, confirmado, jugadores: leidos } = leerPagina(await (await pedir(`${FF}/${ruta}`)).text());
     const plantilla = jugadores
       .filter((j) => String(j.teamId) === id && String(j.positionId) !== ENTRENADOR)
       .map((j) => ({ id: String(j.id), nombre: j.nickname ?? j.name ?? "", valor: Number(j.marketValue), puntos: j.points }));
@@ -56,7 +56,10 @@ for (const id of toca) {
     const once = Object.values(prob).reduce((a, b) => a + b, 0);
     // Juegan 11: si no salen más o menos, la página ha cambiado y es mejor quedarse con lo anterior.
     if (!jornada || once < 8 || once > 13) throw new Error(`jornada ${jornada}, ${once.toFixed(1)} titulares`);
-    clubes[id] = { en: new Date(ahora).toISOString(), jornada, jugadores: prob, ids, ruta };
+    // Con el once confirmado, los no convocados ya no salen en la página: se sabe de antes quiénes son.
+    const previos = Object.fromEntries(Object.entries(clubes[id]?.ids ?? {}).filter(([j]) => plantilla.some((p) => p.id === j)));
+    const fuera = confirmado ? Object.fromEntries(Object.keys(previos).map((j) => [j, 0])) : {};
+    clubes[id] = { en: new Date(ahora).toISOString(), jornada, jugadores: { ...fuera, ...prob }, ids: { ...previos, ...ids }, ruta };
     if (sin.length) console.log(`${slugs[id]}: sin emparejar ${sin.join(", ")}`);
   } catch (e) {
     fallos++;
