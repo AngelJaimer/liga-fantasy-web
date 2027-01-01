@@ -44,6 +44,9 @@ export const fechaHora = (ms: number) =>
     minute: "2-digit",
   });
 
+/** 6.43 → "6,4" */
+export const puntos = (n: number) => n.toLocaleString("es-ES", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+
 /** "2 ene" */
 export const diaMes = (ms: number) => new Date(ms).toLocaleDateString("es-ES", { day: "numeric", month: "short" });
 

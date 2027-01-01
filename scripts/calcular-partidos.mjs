@@ -3,11 +3,8 @@
  * Genera public/partidos.json: próximos partidos de cada club, lo favorable que
  * es cada rival y el rendimiento de cada jugador. Todo sale de la API pública.
  *
- * Puntos esperados = (media de la liga + 0,8 × (media del jugador − media de la
- * liga)) × favorable^0,75. Se eligió probándolo en las jornadas 9 a 17 de la
- * 26/27 (3.721 casos): error cuadrático 11,3, frente a 12,0 con la media del
- * jugador, 13,0 con sus últimos 5 partidos y 15,3 con la media de la liga.
- * Solo vale si el jugador juega: no sabe de alineaciones.
+ * Los puntos esperados se calculan en lib/puntos.ts con los minutos de cada partido, la media de un
+ * titular en cada posición y lo favorable que es el rival.
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -36,6 +33,9 @@ function anterior() {
     return null;
   }
 }
+/** Desde aquí se cuenta como titular: lo mismo que en lib/puntos.ts. */
+const MIN_TITULAR = 46;
+const POSICIONES = { 1: "Portero", 2: "Defensa", 3: "Centrocampista", 4: "Delantero" };
 const redondear = (n) => Math.round(n * 100) / 100;
 const media = (ns) => (ns.length ? ns.reduce((a, b) => a + b, 0) / ns.length : 0);
 
@@ -71,6 +71,21 @@ const relativo = (club, que) => {
   return (g[que] + SUAVIZADO * golesMedios) / (g.n + SUAVIZADO) / golesMedios;
 };
 
+/** Probabilidad de cada marcador si los goles llegan al azar con esa media. */
+const poisson = (media, n) => (n ? (poisson(media, n - 1) * media) / n : Math.exp(-media));
+/** De ganar y de empatar, por lo que marca y encaja cada uno. Para los entrenadores: 5 y 2 puntos. */
+function resultado(club, rival, casa) {
+  const marca = golesMedios * relativo(club, "favor") * relativo(rival, "contra") * (casa ? 1.1 : 0.9);
+  const encaja = golesMedios * relativo(club, "contra") * relativo(rival, "favor") * (casa ? 0.9 : 1.1);
+  let gana = 0;
+  let empata = 0;
+  for (let a = 0; a <= 8; a++) {
+    empata += poisson(marca, a) * poisson(encaja, a);
+    for (let b = 0; b < a; b++) gana += poisson(marca, a) * poisson(encaja, b);
+  }
+  return { gana: redondear(gana), empata: redondear(empata) };
+}
+
 const clubes = {};
 for (const c of await leer(`${BASE}/api/v3/teams-master?x-lang=es`)) clubes[c.id] = { nombre: c.name, proximos: [] };
 const ahora = Date.now();
@@ -91,6 +106,7 @@ for (const p of futuros) {
       // a un delantero, uno que encaja mucho.
       defensa: redondear(campo / relativo(rival, "favor")),
       ataque: redondear(campo * relativo(rival, "contra")),
+      ...resultado(club, rival, casa),
     });
   }
 }
@@ -130,8 +146,8 @@ for (const j of plantillas) {
 if (todos.length < 1000 && semana.weekNumber > 5) throw new Error("Muy pocos datos de puntos");
 
 /**
- * Amarillas de la temporada. Solo están en la ficha de cada jugador, así que se va despacio y, si
- * LaLiga corta, se publica sin las que falten. Una doble amarilla no cuenta para el ciclo de sanción.
+ * Amarillas de la temporada y minutos de cada partido. Solo están en la ficha de cada jugador, así que
+ * se va despacio y, si LaLiga corta, se publica sin lo que falte. Una doble amarilla no cuenta para el ciclo de sanción.
  */
 const antes = anterior();
 const jugadas = (id, de) => (de?.historial?.[id]?.puntos ?? []).filter((p) => p !== null).length;
@@ -139,9 +155,12 @@ const pendientes = [];
 for (const [id, j] of Object.entries(jugadores)) {
   const n = historial[id].puntos.filter((p) => p !== null).length;
   const ya = antes?.jugadores?.[id]?.amarillas;
+  const minutos = antes?.historial?.[id]?.minutos;
   if (n === 0) j.amarillas = 0;
-  else if (ya !== undefined && jugadas(id, antes) === n) j.amarillas = ya;
-  else pendientes.push(id);
+  else if (ya !== undefined && minutos && jugadas(id, antes) === n) {
+    j.amarillas = ya;
+    historial[id].minutos = minutos;
+  } else pendientes.push(id);
 }
 const pedidas = pendientes.length;
 let cortado = false;
@@ -155,6 +174,10 @@ await Promise.all(
         if (res.ok) {
           const { playerStats = [] } = await res.json();
           jugadores[id].amarillas = playerStats.reduce((n, s) => n + (s.stats?.yellow_card?.[0] ?? 0), 0);
+          const porJornada = new Map(playerStats.map((s) => [s.weekNumber, s.stats?.mins_played?.[0] ?? 0]));
+          const minutos = historial[id].puntos.map((p, i) => (p === null ? null : (porJornada.get(i + 1) ?? null)));
+          // Si aún falta el último partido, mañana se vuelve a pedir.
+          if (minutos.every((m, i) => m !== null || historial[id].puntos[i] === null)) historial[id].minutos = minutos;
         }
       } catch {
         // Sin su dato esta vez: se vuelve a pedir en la próxima publicación.
@@ -163,10 +186,19 @@ await Promise.all(
     }
   })
 );
+// Lo que hace de media un titular de cada posición.
+const titulares = {};
+for (const [posicion, nombre] of Object.entries(POSICIONES)) {
+  const suyos = plantillas.filter((j) => String(j.positionId) === posicion).flatMap((j) => {
+    const { puntos, minutos } = historial[j.id];
+    return puntos.filter((p, i) => p !== null && (minutos?.[i] ?? 0) >= MIN_TITULAR);
+  });
+  if (suyos.length >= 50) titulares[nombre] = redondear(media(suyos));
+}
 const sinTarjetas = Object.values(jugadores).filter((j) => j.amarillas === undefined).length;
 
 writeFileSync(
   SALIDA,
-  JSON.stringify({ actualizadoEn: new Date().toISOString(), mediaLiga: redondear(media(todos)), inicios, clubes, jugadores, historial })
+  JSON.stringify({ actualizadoEn: new Date().toISOString(), titulares, inicios, clubes, jugadores, historial })
 );
-console.log(`Guardado: ${Object.keys(jugadores).length} jugadores, ${futuros.length} partidos por jugar, tarjetas pedidas de ${pedidas} (faltan ${sinTarjetas})`);
+console.log(`Guardado: ${Object.keys(jugadores).length} jugadores, ${futuros.length} partidos por jugar, tarjetas y minutos pedidos de ${pedidas} (faltan ${sinTarjetas}), media de titular ${JSON.stringify(titulares)}`);

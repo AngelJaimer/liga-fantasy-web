@@ -222,6 +222,8 @@ export type JugadorLiga = {
   media: number | null;
 };
 
+export type Entrenador = { id: string; nombre: string; club: string | null; equipoId: string };
+
 export type Semana = {
   numero: number;
   enJuego: boolean;
@@ -263,6 +265,10 @@ export type DatosLiga = {
   rapidez?: Record<string, Rapidez> | null;
   /** Si la liga deja usar las 5 formaciones premium; null si no se sabe. */
   masFormaciones?: boolean | null;
+  /** Lo que tiene activado de las ligas premium; null si no se sabe. */
+  funciones?: { capitan: boolean; banquillo: boolean; entrenador: boolean; formaciones: boolean } | null;
+  /** Aparte de los jugadores: no tienen ni cláusula que pagar ni puesto en el once. */
+  entrenadores?: Entrenador[];
 };
 
 export type MiEquipo = {
@@ -339,11 +345,12 @@ export function esPremium(crudo: unknown, id: string): boolean | null {
   return Object.keys(funciones).length ? Object.values(funciones).some(Boolean) : null;
 }
 
-/** Si deja usar las formaciones premium; null si la respuesta no lo dice. */
-export function conMasFormaciones(crudo: unknown, id: string): boolean | null {
+/** Lo que tiene activado; null si la respuesta no lo dice. Lo que no nombre, se da por quitado. */
+export function funcionesPremium(crudo: unknown, id: string): DatosLiga["funciones"] {
   const liga = lista(crudo, "ligas").find((l) => texto(l.id) === id);
-  const activas = objeto(objeto(liga?.config).premiumFeatures).formations;
-  return typeof activas === "boolean" ? activas : null;
+  const f = objeto(objeto(liga?.config).premiumFeatures);
+  if (!Object.keys(f).length) return null;
+  return { capitan: f.captain === true, banquillo: f.bench === true, entrenador: f.coach === true, formaciones: f.formations === true };
 }
 
 /** Cuánto da y cuántas veces al día se cobra la recompensa por ver un anuncio. */
@@ -514,6 +521,17 @@ export function normalizarPlantilla(
         media: ficha?.media ?? numero(pm.averagePoints),
       },
     ];
+  });
+}
+
+export function normalizarEntrenadores(crudo: unknown, equipoId: string, maestro: Record<string, FichaMaestra>): Entrenador[] {
+  const plantilla = objeto(crudo);
+  const filas = plantilla.players ?? plantilla.playersTeams ?? plantilla.teamPlayers;
+  return lista(filas, "plantilla").flatMap((fila) => {
+    const pm = objeto(fila.playerMaster);
+    const id = texto(pm.id);
+    if (!id || texto(pm.positionId) !== "5") return [];
+    return [{ id, nombre: maestro[id]?.nombre ?? texto(pm.nickname) ?? texto(pm.name) ?? id, club: maestro[id]?.club ?? null, equipoId }];
   });
 }
 

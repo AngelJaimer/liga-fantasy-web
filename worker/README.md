@@ -1,7 +1,7 @@
 # Worker de LaLiga Fantasy
 
 Guarda la sesión de LaLiga Fantasy y sirve los datos de tus ligas a `/ligas`, `/liga`,
-`/operaciones`, `/mercado` y `/premios`. Solo hace lecturas. La sesión nunca sale del Worker.
+`/operaciones`, `/alineaciones`, `/mercado` y `/premios`. Solo hace lecturas. La sesión nunca sale del Worker.
 
 ## Puesta en marcha
 
@@ -114,6 +114,13 @@ y si alguno de esos rivales suele robar en la primera hora.
   bloqueo de 14 días, los blindajes y las 24 horas en que no se pueden pagar cláusulas.
 - `miEquipo.ofertas`: las recibidas por los jugadores propios que están a la venta. Las que haga
   otro mánager por uno que no esté a la venta no se leen: habría que preguntar por cada jugador.
+
+## Once estimado
+
+En las 24 horas antes de cada jornada, cada actualización guarda el once sugerido de cada equipo y los
+puntos que se esperan (`lib/alineacion.ts`). Al empezar la jornada deja de cambiar. `/alineaciones` lo
+devuelve, junto a los puntos que sumó cada equipo, para compararlo. Solo usa datos que ve toda la liga.
+Las probabilidades de ser titular salen de `ALINEACIONES_URL`.
 
 ## Qué pasa cuando algo falla
 

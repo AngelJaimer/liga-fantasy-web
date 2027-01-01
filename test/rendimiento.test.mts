@@ -15,7 +15,6 @@ const partidos = (extra: object = {}) =>
       mister: { nombre: "M", puntos: [2, 2, 2, 2, 2] },
       nuevo: { nombre: "N", puntos: [] },
     },
-    mediaLiga: 3,
     clubes: { 1: { nombre: "Real Betis", proximos: [{ jornada: 5, fecha: dia(-5), rival: "Celta" }, { jornada: 6, fecha: dia(7), rival: "Getafe CF" }] } },
     jugadores: { a: { club: "1", amarillas: 4 }, nuevo: { club: "1" } },
     ...extra,

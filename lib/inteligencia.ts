@@ -13,15 +13,22 @@ import {
   soloSeguros, textoRestante, valorDentroDe,
   type Proyecciones,
 } from "./robos.ts";
+import { puntosSiTitular } from "./puntos.ts";
 import { adelantadosDe, proximoPartido, rendimientoDe, type Adelantado } from "./rendimiento.ts";
 import { mejorOferta, proximaRenovacion, ultimaRenovacion, umbralOferta, ventasPara, type Vendible, type Venta } from "./ventas.ts";
 
 /** Probabilidad de ser titular en el próximo partido (0-1), según las alineaciones probables. */
 export type Alineaciones = { actualizadoEn: string; jugadores: Record<string, number> };
 
+/** Por club: probabilidad de cada jugador de ser titular en la jornada que se leyó. */
+export type FicheroAlineaciones = {
+  actualizadoEn: string;
+  clubes: Record<string, { en?: string; jornada: number; jugadores: Record<string, number> }>;
+};
+
 /** Solo las del próximo partido de cada club: recién jugado, la página aún enseña el once de ese día. */
 export function alineacionesDe(
-  f: { actualizadoEn: string; clubes: Record<string, { jornada: number; jugadores: Record<string, number> }> } | null,
+  f: FicheroAlineaciones | null,
   partidos: Partidos | null,
   ahora: number
 ): Alineaciones | null {
@@ -40,6 +47,9 @@ export type Partido = {
   /** Más de 1 = favorable para porteros y defensas / para los demás. */
   defensa: number;
   ataque: number;
+  /** Probabilidad de que su club gane y de que empate. */
+  gana?: number;
+  empata?: number;
 };
 
 export type Partidos = {
@@ -47,8 +57,9 @@ export type Partidos = {
   /** Comienzo de cada jornada. */
   inicios?: Record<string, string>;
   /** Nombre y puntos por jornada de cada jugador, entrenadores incluidos. */
-  historial?: Record<string, { nombre: string; puntos: (number | null)[] }>;
-  mediaLiga: number;
+  historial?: Record<string, { nombre: string; puntos: (number | null)[]; /** Sin ellos los entrenadores y a quien no se le pudo leer. */ minutos?: (number | null)[] }>;
+  /** Puntos que hace de media un titular de cada posición. */
+  titulares?: Record<string, number>;
   clubes: Record<string, { nombre: string; proximos: Partido[] }>;
   jugadores: Record<
     string,
@@ -69,7 +80,7 @@ export type Dificultad = "favorable" | "normal" | "difícil";
 export type Contexto = {
   proximo: Partido | null;
   dificultad: Dificultad | null;
-  /** Puntos esperados en el próximo partido, si juega. */
+  /** Puntos esperados en el próximo partido, si es titular. */
   puntos: number | null;
   media: number | null;
   ultimos5: number | null;
@@ -193,11 +204,7 @@ export function contextoDe(
     (j && p?.clubes[j.club]?.proximos.find((x) => Date.parse(x.fecha) > ahora)) || null;
   const favor =
     proximo && (posicion === "Portero" || posicion === "Defensa" ? proximo.defensa : proximo.ataque);
-  // Fórmula y pruebas: scripts/calcular-partidos.mjs
-  const puntos =
-    p && favor && j?.media != null
-      ? (p.mediaLiga + 0.8 * (j.media - p.mediaLiga)) * favor ** 0.75
-      : null;
+  const puntos = proximo && j?.media != null ? puntosSiTitular(id, posicion, p, proximo) : null;
   return {
     proximo,
     dificultad: favor === null ? null : favor >= 1.1 ? "favorable" : favor < 0.9 ? "difícil" : "normal",
