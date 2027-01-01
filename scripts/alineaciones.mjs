@@ -4,6 +4,8 @@
  * Su robots.txt permite leerlo. Cada página trae el valor y los puntos de LaLiga Fantasy de
  * cada jugador, así que se emparejan por esas cifras y no solo por el nombre.
  */
+export { leerPagina } from "../lib/onces.ts";
+
 const HORA = 3_600_000;
 const VALOR_COMUN = 1_000_000;
 
@@ -20,38 +22,18 @@ export const slugDe = (slug) => RAROS[slug] ?? slug;
 const sinTildes = (s) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 const palabras = (s) => sinTildes(s).split(/[^a-z]+/).filter((p) => p.length > 2);
 
-/** Los jugadores de la página, uno por id aunque salga en varios sitios. */
-export function leerPagina(html) {
-  const jornada = Number(html.match(/class="jornada">\s*(\d+)\s*</)?.[1]) || null;
-  const vistos = new Map();
-  for (const trozo of html.split(/<div class="jugador_(?=\d+ )/).slice(1)) {
-    const id = trozo.match(/^\d+/)[0];
-    const ficha = trozo.match(/<a\s+class="camiseta[^>]*>/)?.[0];
-    if (!ficha || vistos.has(id)) continue;
-    const dato = (n) => ficha.match(new RegExp(`data-${n}="([^"]*)"`))?.[1];
-    const prob = dato("probabilidad")?.match(/^(\d+)\s*%$/);
-    if (!prob) continue;
-    vistos.set(id, {
-      nombre: (ficha.match(/\/jugadores\/([^/"]+)/)?.[1] ?? "").replace(/-/g, " "),
-      prob: Number(prob[1]) / 100,
-      valor: Number(dato("valor-laliga-fantasy")) || null,
-      cambio: Number(dato("valor-diff-laliga-fantasy")) || 0,
-      puntos: Number(dato("puntos-totales-laliga-fantasy") ?? NaN),
-    });
-  }
-  return { jornada, jugadores: [...vistos.values()] };
-}
-
 /**
- * id de LaLiga → probabilidad. `plantilla`: los del club en la API. Vale el valor exacto de
+ * id de LaLiga → probabilidad, e id de LaLiga → id en futbolfantasy. `plantilla`: los del club en la API. Vale el valor exacto de
  * hoy o el de ayer si solo lo tiene uno; si no, que coincida el nombre y no haya otro igual.
  */
 export function emparejar(leidos, plantilla) {
   const prob = {};
+  const ids = {};
   const libres = new Set(plantilla);
   const unico = (js) => (js.length === 1 ? js[0] : null);
   const poner = (l, j) => {
     prob[j.id] = l.prob;
+    ids[j.id] = l.id;
     libres.delete(j);
   };
   const pendientes = leidos.filter((l) => {
@@ -68,7 +50,7 @@ export function emparejar(leidos, plantilla) {
     if (j && !otro) poner(l, j);
     return !j || otro;
   });
-  return { prob, sin: sin.map((l) => l.nombre) };
+  return { prob, ids, sin: sin.map((l) => l.nombre) };
 }
 
 /** Cada cuánto se relee un club: el once suele confirmarse una hora antes del partido. */

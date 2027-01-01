@@ -1,9 +1,11 @@
 import { DurableObject } from "cloudflare:workers";
-import { estimarJornada, jornadaProxima, type Estimacion, type Estimaciones } from "../../lib/alineacion.ts";
+import { clubesQueAbren, estimarJornada, jornadaProxima, type Estimacion, type Estimaciones } from "../../lib/alineacion.ts";
 import type { FicheroAlineaciones, Partidos } from "../../lib/inteligencia.ts";
 import { soloSeguros, type Proyecciones } from "../../lib/robos.ts";
 import { PAGINA_ADMIN } from "./admin.ts";
 import { ANTELACION, aperturas, buscarChat, chatDelCodigo, enlaceBot, enviar, defensasListas, mensajeDefensas, mensajeRobos, robosListos, type TelegramGuardado } from "./alertas.ts";
+import { conConfirmados, confirmar, mensajeOnces, proximaMirada, tocaRecordar, type Confirmados, type OncesMirados } from "./onces.ts";
+import { leerPagina } from "../../lib/onces.ts";
 import { partir, type Amigo, type Registro } from "./registro.ts";
 import { calcularPremios, type Premios } from "./premios.ts";
 import { estimarProbables } from "./estimacion.ts";
@@ -67,6 +69,7 @@ export interface Env {
   API_BASE?: string;
   LOGIN_BASE?: string;
   TELEGRAM_BASE?: string;
+  ONCES_BASE?: string;
 }
 
 const MINUTO = 60_000;
@@ -84,6 +87,9 @@ const PAGINAS_POR_VEZ = 8;
 /** El fichero se publica una vez al día: no hace falta pedirlo más a menudo. */
 const RELEER_VALORES = 3 * HORA;
 
+const AVISOS_ACTIVADOS =
+  "✅ Avisos activados. Te escribiré unos 5 minutos antes de que se abra la cláusula de un jugador rentable que puedas pagar, o la de uno tuyo que te puedan quitar. " +
+  "También cuando salgan los onces oficiales del primer partido de cada jornada.";
 /** Desde cuándo se guarda la estimación de la próxima jornada. Se rehace en cada repaso hasta que empieza. */
 const ESTIMAR_ANTES = 24 * HORA;
 /** Una jornada cerrada aún puede cambiar (partidos aplazados, correcciones). */
@@ -474,9 +480,10 @@ export class Liga extends DurableObject<Env> {
     }
     try {
       const t = await buscarChat(this.telegramBase, token);
-      await enviar(this.telegramBase, t, "✅ Avisos activados. Te escribiré unos 5 minutos antes de que se abra la cláusula de un jugador rentable que puedas pagar, o la de uno tuyo que te puedan quitar.");
+      await enviar(this.telegramBase, t, AVISOS_ACTIVADOS);
       this.kv.put("telegram", t);
       this.kv.delete("falloAviso");
+      this.kv.delete("onces");
       await this.programarAviso();
       return { ok: true, datos: { nombre: t.nombre } };
     } catch (e) {
@@ -513,8 +520,9 @@ export class Liga extends DurableObject<Env> {
     try {
       const chat = await chatDelCodigo(this.telegramBase, token, codigo);
       if (!chat) return { ok: false, status: 409, error: "Aún no ha llegado tu mensaje: pulsa Iniciar en el bot y vuelve a probar." };
-      await enviar(this.telegramBase, { ...chat, token }, "✅ Avisos activados. Te escribiré unos 5 minutos antes de que se abra la cláusula de un jugador rentable que puedas pagar, o la de uno tuyo que te puedan quitar.");
+      await enviar(this.telegramBase, { ...chat, token }, AVISOS_ACTIVADOS);
       this.kv.put("telegram", chat);
+      this.kv.delete("onces");
       this.kv.delete("codigoAvisos");
       this.kv.delete("falloAviso");
       await this.programarAviso();
@@ -540,8 +548,113 @@ export class Liga extends DurableObject<Env> {
   /** Despierta justo antes de la próxima cláusula rival que se abre, sin repetir las ya miradas. */
   private async programarAviso(): Promise<void> {
     const [proxima] = this.kv.get("telegram") ? this.pendientes() : [];
-    if (proxima) await this.ctx.storage.setAlarm(Math.max(Date.now(), proxima.abre - ANTELACION));
+    const onces = this.kv.get("telegram") ? this.proximosOnces() : null;
+    const cuando = Math.min(proxima ? proxima.abre - ANTELACION : Infinity, onces ?? Infinity);
+    if (cuando < Infinity) await this.ctx.storage.setAlarm(Math.max(Date.now(), cuando));
     else await this.ctx.storage.deleteAlarm();
+  }
+
+  /** La próxima jornada, según el último calendario leído. */
+  private proximaJornada() {
+    const fechas = this.kv.get<{ fechas: Record<string, string> }>("inicios")?.fechas;
+    return jornadaProxima(fechas ? { inicios: fechas } : null, Date.now());
+  }
+
+  private proximosOnces(): number | null {
+    return proximaMirada(this.proximaJornada(), this.kv.get<OncesMirados>("onces"));
+  }
+
+  /** partidos.json y las alineaciones probables. */
+  private async leerParaOnce(): Promise<[Partidos, FicheroAlineaciones]> {
+    const leer = async (url: string | URL) => {
+      const res = await fetch(url, { signal: AbortSignal.timeout(15_000) });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return res.json();
+    };
+    const [partidos, onces] = await Promise.all([leer(new URL("partidos.json", this.env.VALORES_URL)), leer(this.env.ALINEACIONES_URL)]);
+    return [partidos as Partidos, onces as FicheroAlineaciones];
+  }
+
+  /** Mira si ya son oficiales los onces de los clubes que abren la jornada. */
+  private async leerOficiales(partidos: Partidos, onces: FicheroAlineaciones, proxima: { jornada: number; empieza: number }) {
+    const clubes = clubesQueAbren(partidos, proxima);
+    const confirmados: Confirmados = {};
+    const fallos: string[] = [];
+    for (const id of clubes) {
+      try {
+        const { ids, ruta } = onces.clubes[id] ?? {};
+        if (!ids || !ruta) throw new Error("falta su página");
+        const res = await fetch(`${this.env.ONCES_BASE ?? "https://www.futbolfantasy.com/laliga/equipos"}/${ruta}`, {
+          headers: { "User-Agent": "Mozilla/5.0 (compatible; alineaciones)" },
+          signal: AbortSignal.timeout(25_000),
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const pagina = leerPagina(await res.text());
+        if (pagina.jugadores.length === 0) throw new Error("la página no trae jugadores");
+        const once = confirmar(pagina, proxima.jornada, ids);
+        if (once) confirmados[id] = once;
+      } catch (e) {
+        fallos.push(`${partidos.clubes[id].nombre}: ${e instanceof Error ? e.message : "no se pudo leer"}`);
+      }
+    }
+    if (Object.keys(confirmados).length) this.kv.put("oncesConfirmados", { jornada: proxima.jornada, clubes: confirmados });
+    return { clubes, confirmados, fallos };
+  }
+
+  /** Un solo mensaje con todas las ligas; null si no hay nadie a quien mirar. */
+  private textoOnces(partidos: Partidos, onces: FicheroAlineaciones, c: Confirmados): string | null {
+    const ligas = this.seguidas();
+    const partes = ligas.flatMap((l) => {
+      const datos = this.de(l.id).get<DatosLiga>("datos");
+      const texto = datos && mensajeOnces(datos, partidos, onces, c, Date.now());
+      return texto ? [ligas.length > 1 ? `${datos.liga}\n${texto}` : texto] : [];
+    });
+    return partes.length ? partes.join("\n\n———\n\n") : null;
+  }
+
+  /** Avisa en cuanto los onces son oficiales o, si no hay manera de leerlos, para mirarlos a mano. */
+  private async mirarOnces(): Promise<void> {
+    const proxima = this.proximaJornada();
+    if (!proxima) return;
+    const { jornada, empieza } = proxima;
+    const guardado = this.kv.get<OncesMirados>("onces");
+    const previo = guardado?.jornada === jornada ? guardado : null;
+    const apuntar = (x: Partial<OncesMirados>) => this.kv.put("onces", { ...previo, jornada, en: Date.now(), ...x });
+    // Se apunta antes: si algo falla, se vuelve a mirar dentro de un rato y no en bucle.
+    apuntar({});
+    const ultimo = tocaRecordar(empieza, Date.now());
+    try {
+      const [partidos, onces] = await this.leerParaOnce();
+      const { clubes, confirmados } = await this.leerOficiales(partidos, onces, proxima);
+      const texto = this.textoOnces(partidos, onces, confirmados);
+      const todos = clubes.length > 0 && clubes.every((id) => confirmados[id]);
+      if (!texto) return apuntar({ listo: true });
+      if (!todos && (!ultimo || previo?.recordado)) return;
+      const llego = await this.avisar(async () => texto);
+      apuntar({ recordado: previo?.recordado || llego, listo: todos && llego });
+    } catch (e) {
+      console.warn("No se pudieron mirar los onces:", e instanceof Error ? e.message : e);
+      if (!ultimo || previo?.recordado) return;
+      const aviso = "⏰ Ya deberían haber salido los onces oficiales del primer partido, pero no he podido leerlos. Compruébalos: https://www.futbolfantasy.com/laliga/posibles-alineaciones";
+      apuntar({ recordado: await this.avisar(async () => aviso) });
+    }
+  }
+
+  /** Manda ahora el aviso de los onces, tal como están, para comprobar que llega. */
+  async probarOnces(): Promise<Resultado<{ leidos: number; clubes: number; confirmados: number; fallos: string[] }>> {
+    if (!this.kv.get("telegram")) return { ok: false, status: 409, error: "Activa antes los avisos." };
+    const proxima = this.proximaJornada();
+    if (!proxima) return { ok: false, status: 409, error: "No hay ninguna jornada por empezar." };
+    try {
+      const [partidos, onces] = await this.leerParaOnce();
+      const { clubes, confirmados, fallos } = await this.leerOficiales(partidos, onces, proxima);
+      const texto = this.textoOnces(partidos, onces, confirmados) ?? "No tienes a nadie en el primer partido: ese día no te escribiré.";
+      if (!(await this.avisar(async () => `🧪 Esto es una prueba.\n\n${texto}`)))
+        return { ok: false, status: 502, error: this.kv.get<string>("falloAviso") ?? "No se pudo mandar el mensaje." };
+      return { ok: true, datos: { leidos: clubes.length - fallos.length, clubes: clubes.length, confirmados: Object.keys(confirmados).length, fallos } };
+    } catch (e) {
+      return { ok: false, status: 502, error: `No se pudieron leer los partidos: ${e instanceof Error ? e.message : "fallo desconocido"}.` };
+    }
   }
 
   /**
@@ -551,7 +664,11 @@ export class Liga extends DurableObject<Env> {
   async alarm(): Promise<void> {
     const [proxima] = this.pendientes();
     const hasta = Date.now() + ANTELACION;
-    if (!proxima || proxima.abre > hasta) return this.programarAviso();
+    if (!proxima || proxima.abre > hasta) {
+      const onces = this.proximosOnces();
+      if (onces !== null && onces <= Date.now()) await this.mirarOnces();
+      return this.programarAviso();
+    }
     const { id } = proxima.liga;
     const kv = this.de(id);
     const desde = kv.get<number>("revisadoHasta") ?? 0;
@@ -759,18 +876,12 @@ export class Liga extends DurableObject<Env> {
    */
   private async estimar(ligaId: string, datos: DatosLiga): Promise<void> {
     const ahora = Date.now();
-    const fechas = this.kv.get<{ fechas: Record<string, string> }>("inicios")?.fechas;
-    const proxima = jornadaProxima(fechas ? { inicios: fechas } : null, ahora);
+    const proxima = this.proximaJornada();
     if (!proxima || proxima.empieza - ahora > ESTIMAR_ANTES) return;
     try {
-      const [partidos, onces] = await Promise.all(
-        [new URL("partidos.json", this.env.VALORES_URL), this.env.ALINEACIONES_URL].map(async (url) => {
-          const res = await fetch(url, { signal: AbortSignal.timeout(15_000) });
-          if (!res.ok) throw new Error(`HTTP ${res.status}`);
-          return res.json();
-        })
-      );
-      const e = estimarJornada(datos, partidos as Partidos, onces as FicheroAlineaciones, ahora);
+      const [partidos, onces] = await this.leerParaOnce();
+      const oficial = this.kv.get<{ jornada: number; clubes: Confirmados }>("oncesConfirmados");
+      const e = estimarJornada(datos, partidos, oficial?.jornada === proxima.jornada ? conConfirmados(onces, proxima.jornada, oficial.clubes) : onces, ahora);
       const kv = this.de(ligaId);
       if (e) kv.put("estimaciones", { ...kv.get<Record<number, Estimacion>>("estimaciones"), [e.jornada]: e });
     } catch (e) {
@@ -1268,6 +1379,8 @@ export default {
           return respuesta(await liga.apuntarSaldo(campo("liga"), campo("id"), campo("saldo")));
         case "/admin/avisos":
           return respuesta(await liga.activarAvisos(campo("token").trim()));
+        case "/admin/probar-onces":
+          return respuesta(await liga.probarOnces());
         case "/admin/desconectar":
           await registroDe(env).dejarDeCompartir(PRINCIPAL);
           await liga.desconectar();

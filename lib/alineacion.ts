@@ -334,9 +334,15 @@ export type PrimerPartido = {
   otros: Previsto[];
 };
 
+const abre = (p: Partido, { jornada, empieza }: { jornada: number; empieza: number }) => p.jornada === jornada && Date.parse(p.fecha) === empieza;
+
+/** Los clubes del primer partido, o de los primeros si empiezan a la vez. */
+export const clubesQueAbren = (partidos: Partidos, proxima: { jornada: number; empieza: number }): string[] =>
+  Object.entries(partidos.clubes).flatMap(([id, c]) => (c.proximos.some((p) => abre(p, proxima)) ? [id] : []));
+
 /** Con qué se abre la jornada: el único once oficial que se sabe antes de que empiece. */
 export function primerPartido(s: Sugerencia, o: Once, partidos: Partidos): PrimerPartido | null {
-  const esPrimero = (p: Partido | null) => p?.jornada === s.jornada && Date.parse(p.fecha) === s.empieza;
+  const esPrimero = (p: Partido | null) => p !== null && abre(p, s);
   const locales = Object.values(partidos.clubes).flatMap((c) => {
     const p = c.proximos.find((x) => x.casa && esPrimero(x));
     return p ? [[c.nombre, p.rival] as [string, string]] : [];

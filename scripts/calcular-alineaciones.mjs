@@ -33,7 +33,8 @@ const partidos = leer(new URL("../public/partidos.json", import.meta.url));
 const clubes = leer(salida)?.clubes ?? {};
 const toca = Object.entries(partidos.clubes).flatMap(([id, c]) => {
   const proximo = c.proximos.find((p) => Date.parse(p.fecha) > ahora);
-  const hace = ahora - Date.parse(clubes[id]?.en ?? 0);
+  // Sin los identificadores, el Worker no puede saber quién es quién en el once oficial.
+  const hace = ahora - Date.parse((clubes[id]?.ids && clubes[id].en) ?? 0);
   return proximo && hace >= caduca(Date.parse(proximo.fecha) - ahora) ? [id] : [];
 });
 if (!toca.length) {
@@ -45,16 +46,17 @@ const slugs = Object.fromEntries((await (await pedir(`${API}/api/v3/teams-master
 const jugadores = await (await pedir(`${API}/api/v1/competition/1/players?x-lang=es`)).json();
 let fallos = 0;
 for (const id of toca) {
+  const ruta = slugDe(slugs[id]);
   try {
-    const { jornada, jugadores: leidos } = leerPagina(await (await pedir(`${FF}/${slugDe(slugs[id])}`)).text());
+    const { jornada, jugadores: leidos } = leerPagina(await (await pedir(`${FF}/${ruta}`)).text());
     const plantilla = jugadores
       .filter((j) => String(j.teamId) === id && String(j.positionId) !== ENTRENADOR)
       .map((j) => ({ id: String(j.id), nombre: j.nickname ?? j.name ?? "", valor: Number(j.marketValue), puntos: j.points }));
-    const { prob, sin } = emparejar(leidos, plantilla);
+    const { prob, ids, sin } = emparejar(leidos, plantilla);
     const once = Object.values(prob).reduce((a, b) => a + b, 0);
     // Juegan 11: si no salen más o menos, la página ha cambiado y es mejor quedarse con lo anterior.
     if (!jornada || once < 8 || once > 13) throw new Error(`jornada ${jornada}, ${once.toFixed(1)} titulares`);
-    clubes[id] = { en: new Date(ahora).toISOString(), jornada, jugadores: prob };
+    clubes[id] = { en: new Date(ahora).toISOString(), jornada, jugadores: prob, ids, ruta };
     if (sin.length) console.log(`${slugs[id]}: sin emparejar ${sin.join(", ")}`);
   } catch (e) {
     fallos++;

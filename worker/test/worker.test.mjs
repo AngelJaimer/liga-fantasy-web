@@ -19,12 +19,14 @@ const telegram = { updates: [], mensajes: [] };
 let bloqueo = FUTURO;
 let dinero = 5000;
 
-const falso = { valido: "", refresh: "", renovaciones: 0, romper: null, peticiones: 0, metodos: new Set(), otras: new Set() };
+const falso = { valido: "", refresh: "", renovaciones: 0, romper: null, peticiones: 0, metodos: new Set(), otras: new Set(), paginas: 0, onces: "probable" };
 const jwt = (n, segundos) =>
   `x.${Buffer.from(JSON.stringify({ n, exp: Math.floor(Date.now() / 1000) + segundos })).toString("base64url")}.x`;
 
 const DIA = 86_400_000;
 const hace = (dias) => new Date(Date.now() - dias * DIA).toISOString();
+/** La jornada 18 empieza en 65 minutos: ya se miran sus onces. */
+const EMPIEZA = new Date(Date.now() + 65 * 60_000).toISOString();
 const evento = (id, activityTypeId, dias, x) => ({ id, activityTypeId, createdAt: hace(dias), ...x });
 /** 10 páginas (más de las que se leen de una vez), de lo más nuevo a lo más viejo. */
 let tablon = [
@@ -92,6 +94,11 @@ function rutas(ruta) {
   }[ruta];
 }
 
+/** Página de un club en futbolfantasy: el jugador 10 es allí el 867, y el 11, el 2. */
+const paginaFF = (oficial) =>
+  `<span class="jornada">18</span>` +
+  [867, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map((id) => `<div class="jugador_${id} campo"><a class="camiseta " data-probabilidad="${oficial ? "Titular" : "90%"}" href="#">`).join("");
+
 const PUBLICAS = [`${C}/players`, `${C}/week/current`, "/api/v3/teams-master"];
 const servidor = http.createServer(async (req, res) => {
   const { pathname } = new URL(req.url, "http://x");
@@ -132,16 +139,21 @@ const servidor = http.createServer(async (req, res) => {
     return enviar(200, { ok: true, result: {} });
   }
   if (pathname === "/partidos.json") {
-    const proximos = [{ jornada: 18, fecha: hace(-0.5), rival: "Otro", casa: true, defensa: 1, ataque: 1, gana: 0.5, empata: 0.3 }];
+    const proximos = [{ jornada: 18, fecha: EMPIEZA, rival: "Otro", casa: true, defensa: 1, ataque: 1, gana: 0.5, empata: 0.3 }];
     return enviar(200, {
-      actualizadoEn: hace(0), inicios: { 1: hace(9), 2: hace(2), 18: hace(-0.5) },
+      actualizadoEn: hace(0), inicios: { 1: hace(9), 2: hace(2), 18: EMPIEZA },
       titulares: { Portero: 6, Defensa: 5, Centrocampista: 5, Delantero: 6 },
       clubes: { 4: { nombre: "Barcelona", proximos } },
-      jugadores: { 10: { club: "4", estado: "ok" } },
-      historial: { 10: { nombre: "Lamine", puntos: [6, 6], minutos: [90, 90] } },
+      jugadores: { 10: { club: "4", estado: "ok" }, 11: { club: "4", estado: "ok" } },
+      historial: { 10: { nombre: "Lamine", puntos: [6, 6], minutos: [90, 90] }, 11: { nombre: "Otro", puntos: [5, 5], minutos: [90, 90] } },
     });
   }
-  if (pathname === "/alineaciones.json") return enviar(200, { actualizadoEn: hace(0), clubes: { 4: { jornada: 18, jugadores: { 10: 0.9 } } } });
+  if (pathname === "/alineaciones.json") return enviar(200, { actualizadoEn: hace(0), clubes: { 4: { jornada: 18, jugadores: { 10: 0.9, 11: 0.8 }, ids: { 10: "867", 11: "2" }, ruta: "barcelona" } } });
+  if (pathname === "/ff/barcelona") {
+    falso.paginas++;
+    res.writeHead(falso.onces === "roto" ? 403 : 200, { "content-type": "text/html" });
+    return res.end(paginaFF(falso.onces === "oficial"));
+  }
   falso.peticiones++;
   falso.metodos.add(req.method);
   if (falso.romper?.ruta === pathname) return enviar(falso.romper.status, {});
@@ -169,7 +181,7 @@ before(async () => {
   await new Promise((r) => servidor.listen(0, "127.0.0.1", r));
   const arriba = `http://127.0.0.1:${servidor.address().port}`;
   dir = mkdtempSync(path.join(tmpdir(), "liga-"));
-  const vars = { API_BASE: arriba, LOGIN_BASE: arriba, TELEGRAM_BASE: arriba, ADMIN_KEY: ADMIN, READ_KEY: READ, VALORES_URL: `${arriba}/valores.json`, ALINEACIONES_URL: `${arriba}/alineaciones.json` };
+  const vars = { API_BASE: arriba, LOGIN_BASE: arriba, TELEGRAM_BASE: arriba, ADMIN_KEY: ADMIN, READ_KEY: READ, VALORES_URL: `${arriba}/valores.json`, ALINEACIONES_URL: `${arriba}/alineaciones.json`, ONCES_BASE: `${arriba}/ff` };
   proceso = spawn(
     process.execPath,
     ["node_modules/wrangler/bin/wrangler.js", "dev", "--port", "0", "--ip", "127.0.0.1", "--persist-to", dir,
@@ -409,6 +421,45 @@ test("avisa por Telegram antes de abrirse una cláusula rentable que se puede pa
   bloqueo = FUTURO;
   assert.equal((await admin("actualizar")).status, 200);
   assert.ok(!(await (await liga()).text()).includes(TOKEN));
+});
+
+test("avisa por Telegram cuando salen los onces oficiales del primer partido, una vez", async () => {
+  const espera = (ms) => new Promise((r) => setTimeout(r, ms));
+  const nuevos = async (n = 1) => {
+    for (let i = 0; i < 40 && telegram.mensajes.length < n; i++) await espera(200);
+    await espera(500);
+    return telegram.mensajes.splice(0).map((m) => m.text);
+  };
+  // Con los avisos puestos ya se ha mirado, pero aún no eran oficiales y falta más de media hora.
+  assert.ok(falso.paginas > 0);
+  telegram.mensajes.length = 0;
+
+  const prueba = await admin("probar-onces");
+  assert.deepEqual(prueba.datos, { leidos: 1, clubes: 1, confirmados: 0, fallos: [] });
+  const [texto] = await nuevos();
+  assert.match(texto, /^🧪 Esto es una prueba\.\n\n⏰ Barcelona – Otro: aún no veo/);
+  assert.match(texto, /❔ Otro: sin confirmar \(80 %\)/);
+  falso.onces = "roto";
+  assert.match((await admin("probar-onces")).datos.fallos[0], /^Barcelona: HTTP 403/);
+  await nuevos();
+
+  // Al volver a activarlos se mira enseguida, y esta vez ya son oficiales.
+  falso.onces = "oficial";
+  assert.equal((await admin("avisos", { token: "" })).status, 200);
+  assert.equal((await admin("probar-onces")).status, 409);
+  assert.equal((await admin("avisos", { token: TOKEN })).status, 200);
+  const avisos = await nuevos(2);
+  assert.equal(avisos.length, 2);
+  assert.match(avisos[0], /^✅ Avisos activados/);
+  assert.match(avisos[1], /^📋 Onces oficiales: Barcelona – Otro\n\n✅ Otro: titular/);
+
+  // No se repite, y la estimación guardada ya cuenta con ellos.
+  const leidas = falso.paginas;
+  assert.equal((await admin("actualizar")).status, 200);
+  await espera(1500);
+  assert.deepEqual([telegram.mensajes.length, falso.paginas], [0, leidas]);
+  const { estimaciones } = await (await fetch(`${base}/alineaciones`, { headers: { Authorization: `Bearer ${READ}` } })).json();
+  assert.equal(estimaciones[0].jugadores[11][1], 1);
 });
 
 test("sigue varias ligas sin mezclar sus datos, y avisa de las dos", async () => {

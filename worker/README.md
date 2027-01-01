@@ -92,7 +92,7 @@ en `/admin` (apartado 3): desde ese momento solo queda la duda de la recompensa 
 que en una liga premium llega a 400.000 € al día (dos anuncios de 200.000 €).
 Con el equipo propio se hace solo, y sirve para comprobar que el seguimiento acierta.
 
-## Avisos de robos
+## Avisos
 
 En `/admin`, apartado 4, se conecta un bot de Telegram propio. Unos 5 minutos antes de que se
 abra la cláusula de un rival llega un mensaje, solo si hay saldo disponible para pagarla, el
@@ -103,6 +103,11 @@ El token se guarda junto a la sesión y se borra al desconectar.
 También avisa, con la misma antelación, de los jugadores propios que están a punto de abrirse
 si a un rival le saldría rentable pagarlos y quizá le llegue el dinero. Dice si quedan blindajes
 y si alguno de esos rivales suele robar en la primera hora.
+
+**Onces oficiales** (`src/onces.ts`): desde 75 minutos antes de cada jornada se mira cada 5 la página en
+FútbolFantasy de los clubes del primer partido. En cuanto los dos onces son oficiales llega un mensaje con
+quién de los propios sale y cómo queda el once sugerido. Si a falta de 40 minutos no se han podido leer, avisa
+igual con el enlace para mirarlos. «Probar aviso de onces», en `/admin`, lo manda en el momento tal como esté.
 
 ## Blindajes y ofertas
 

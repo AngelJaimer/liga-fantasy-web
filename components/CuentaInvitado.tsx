@@ -10,7 +10,7 @@ import { useLiga } from "@/lib/LigaProvider";
 const EXTRAS = [
   ["Tu saldo exacto", "Siempre al día, con tus pujas y lo que te queda para gastar."],
   ["Las ofertas que recibes", "Cuáles aceptar y cuáles esperar."],
-  ["Avisos en Telegram", "Antes de un robo que puedes pagar, y antes de que te quiten a alguien."],
+  ["Avisos en Telegram", "Antes de un robo que puedes pagar, antes de que te quiten a alguien y cuando salgan los onces oficiales."],
   ["Tus otras ligas", "Hasta dos de Primera."],
 ];
 
