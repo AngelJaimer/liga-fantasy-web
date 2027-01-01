@@ -1,6 +1,5 @@
 import { useMemo } from "react";
 import { Motivos } from "@/components/Consejos";
-import AbrirApp from "@/components/AbrirApp";
 import Dato from "@/components/Dato";
 import { Aviso, Desplegable, Etiqueta, FILAS, Importe, Info } from "@/components/Ui";
 import { LINEAS, formaciones, planearCabronada, type Golpe, type Objetivo } from "@/lib/cabron";
@@ -58,7 +57,6 @@ function FilaGolpe({ g, o, disponible }: { g: Golpe; o: Objetivo; disponible: nu
           {cerrados.length > 0 && <li>A {lista.format(cerrados.map((v) => v.jugador.nombre))} aún le pueden subir la cláusula</li>}
           {!!o.blindajes && <li>Le {o.blindajes === 1 ? "queda 1 blindaje" : `quedan ${o.blindajes} blindajes`} esta jornada</li>}
         </Motivos>
-        <AbrirApp />
       </Desplegable>
     </li>
   );
