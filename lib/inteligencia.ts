@@ -23,7 +23,18 @@ export type Alineaciones = { actualizadoEn: string; jugadores: Record<string, nu
 /** Por club: probabilidad de cada jugador de ser titular en la jornada que se leyó. */
 export type FicheroAlineaciones = {
   actualizadoEn: string;
-  clubes: Record<string, { en?: string; jornada: number; jugadores: Record<string, number> }>;
+  clubes: Record<
+    string,
+    {
+      en?: string;
+      jornada: number;
+      jugadores: Record<string, number>;
+      /** Jugador de LaLiga → su id en futbolfantasy. */
+      ids?: Record<string, string>;
+      /** El nombre del club en la dirección de su página. */
+      ruta?: string;
+    }
+  >;
 };
 
 /** Solo las del próximo partido de cada club: recién jugado, la página aún enseña el once de ese día. */

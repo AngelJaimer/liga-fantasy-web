@@ -416,7 +416,8 @@ export default function CuentaPage() {
       {cuenta.ligas.length > 0 && (
         <Paso titulo="3. Avisos en el móvil" hecho={cuenta.avisos && `Activados para ${cuenta.avisos}`}>
           <p className="text-sm text-neutral-300">
-            Por Telegram, 5 minutos antes de un robo rentable que puedes pagar y antes de que te puedan quitar a alguien importante.
+            Por Telegram, 5 minutos antes de un robo rentable que puedes pagar y antes de que te puedan quitar a alguien importante. También
+            cuando salgan los onces oficiales del primer partido de cada jornada.
           </p>
           {cuenta.ultimoFalloAviso && <Aviso>El último aviso no llegó: {cuenta.ultimoFalloAviso}</Aviso>}
           {cuenta.avisos ? (

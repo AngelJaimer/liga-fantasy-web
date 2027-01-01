@@ -19,11 +19,12 @@ test("alineaciones: se leen de la página y se emparejan por valor, puntos o nom
   const { jornada, jugadores } = leerPagina(html);
   assert.deepEqual([jornada, jugadores.length, jugadores[0].nombre], [18, 5, "leandro cabrera"]);
   const j = (id: string, nombre: string, valor: number, puntos: number) => ({ id, nombre, valor, puntos });
-  const { prob, sin } = emparejar(jugadores, [
+  const { prob, ids, sin } = emparejar(jugadores, [
     j("c", "Cabrera", 25_833_481, 78), j("d", "Sin Enlace", 5_000_000, 31), j("p", "J. Pérez", 160_000, 3),
     j("q", "Gómez", 160_000, 0), j("o", "Xavi", 9_000_000, 50),
   ]);
   assert.deepEqual(prob, { c: 0.9, d: 0.4, p: 0.2, o: 0.7 });
+  assert.deepEqual(ids, { c: "1", d: "2", p: "3", o: "4" });
   assert.deepEqual(sin, ["desconocido"]);
 });
 

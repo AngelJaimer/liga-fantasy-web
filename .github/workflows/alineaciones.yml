@@ -8,7 +8,7 @@ on:
   workflow_dispatch: {}
   push:
     branches: [main]
-    paths: ["scripts/*alineaciones.mjs", ".github/workflows/alineaciones.yml"]
+    paths: ["scripts/*alineaciones.mjs", "lib/onces.ts", ".github/workflows/alineaciones.yml"]
 
 permissions:
   contents: write

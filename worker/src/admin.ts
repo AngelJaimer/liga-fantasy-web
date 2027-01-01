@@ -38,12 +38,13 @@ button.sec{background:#333}a{color:#34d399}#msg{min-height:1.5rem;color:#fcd34d}
 <div id="apuntar" hidden><select id="rival" aria-label="Rival"></select>
 <input id="saldo" inputmode="text" autocomplete="off" placeholder="164.250.300" aria-label="Saldo en euros">
 <button id="guardar">Guardar saldo</button><button id="olvidar" class="sec">Borrar el apuntado</button></div></section>
-<section><h2>4. Avisos de robos en el móvil (Telegram)</h2>
+<section><h2>4. Avisos en el móvil (Telegram)</h2>
 <p>Un mensaje unos 5 minutos antes de que se abra la cláusula de un rival, solo si te llega el saldo y se espera ganar dinero en 7 días. También antes de que se abra la de un jugador tuyo que a un rival le convenga pagar, para que lo blindes.</p>
+<p>Y, más o menos una hora antes de cada jornada, los onces oficiales del primer partido: quién de los tuyos sale y qué cambiar.</p>
 <ol><li>En Telegram, abre <b>@BotFather</b>, envía <code>/newbot</code> y sigue los pasos. Te dará un token.</li>
 <li>Abre tu bot nuevo y pulsa <b>Iniciar</b>.</li>
 <li>Pega aquí el token: <input id="token" type="password" autocomplete="off" aria-label="Token de Telegram"></li></ol>
-<button id="avisos">Activar avisos</button><button id="sinavisos" class="sec">Quitar avisos</button></section>
+<button id="avisos">Activar avisos</button><button id="probaronces" class="sec">Probar aviso de onces</button><button id="sinavisos" class="sec">Quitar avisos</button></section>
 <section><h2>5. Compartir una liga con un enlace</h2>
 <p>Quien juega en tu liga la ve desde el móvil sin conectar su cuenta: solo abre el enlace y elige su equipo. No ve tu saldo real, tus pujas ni tus ofertas, pero sí los mismos consejos que tú. El enlace vale para todos y se puede reenviar: si se escapa, cámbialo y el anterior deja de funcionar.</p>
 <ul id="compartidas"></ul></section>
@@ -115,6 +116,8 @@ accion("guardar",async()=>{if(!$("saldo").value.trim())throw new Error("Falta el
 accion("olvidar",async()=>{const liga=$("ligarival").value;await api("saldo",{liga,id:$("rival").value,saldo:""});await verRivales();await api("actualizar",{liga});return "Borrado."});
 accion("avisos",async()=>{if(!$("token").value.trim())throw new Error("Falta el token.");
   const a=await api("avisos",{token:$("token").value});$("token").value="";return "Avisos activados para "+a.nombre+". Mira Telegram: tiene que haberte llegado un mensaje."});
+accion("probaronces",async()=>{const r=await api("probar-onces");
+  return (r.fallos.length?"Mensaje enviado, pero no se pudo leer "+r.fallos.join(" ni ")+".":"Funciona: mira Telegram. Páginas leídas: "+r.leidos+" de "+r.clubes+".")+" Onces confirmados: "+r.confirmados+"."});
 accion("sinavisos",async()=>{await api("avisos",{token:""});return "Avisos quitados."});
 accion("invitar",async()=>{const nombre=$("nombre").value.trim();if(!nombre)throw new Error("Falta el nombre.");
   $("enlace").value=(await api("amigos/invitar",{nombre})).url;$("nombre").value="";$("invitacion").hidden=false;await pintarAmigos();return "Invitación creada para "+nombre+"."});
