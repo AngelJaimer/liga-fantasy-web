@@ -14,8 +14,12 @@ const POR_GANAR = 5;
 const POR_EMPATAR = 2;
 /** El 80 % de las veces el total cae dentro. */
 const AMPLITUD = 1.28;
+/** Puntos que tiene que ganar el total para sentar a quien suma más y arriesgar con una duda. */
+const COMPENSA_ARRIESGAR = 0.5;
 /** De cada línea se prueban todas las combinaciones de los mejores: más abajo nadie entra. */
 const MAX_POR_LINEA = 9;
+/** Lo que falta para el partido cuando se publican los onces. */
+const ONCES_ANTES = 3_600_000;
 /** Una jornada dura unos tres días: después, sin puntos es que no jugó. */
 const DURA_MS = 3 * 86_400_000;
 
@@ -108,6 +112,18 @@ function preverJugador(
   return { ...quien, ...VACIO, ...prever(j.id, posicion, publicada, partidos, partido, ahora), partido };
 }
 
+const opcionesDe = (p: Partido) => ({ gana: p.gana ?? 0.37, empata: p.empata ?? 0.26 });
+
+/** Lo que puede sumar un entrenador, lo más probable delante. */
+export function resultadosEntrenador(partido: Partido): { que: "Gana" | "Empata" | "Pierde"; puntos: number; prob: number }[] {
+  const { gana, empata } = opcionesDe(partido);
+  return [
+    { que: "Gana" as const, puntos: POR_GANAR, prob: gana },
+    { que: "Empata" as const, puntos: POR_EMPATAR, prob: empata },
+    { que: "Pierde" as const, puntos: 0, prob: Math.max(0, 1 - gana - empata) },
+  ].sort((a, b) => b.prob - a.prob);
+}
+
 function preverEntrenador(e: Entrenador, jornada: number, partidos: Partidos): Previsto {
   const quien = { id: e.id, nombre: e.nombre, posicion: ENTRENADOR, club: e.club, estado: null, promedio: promedioDe(e.id, partidos), ...VACIO, titular: null };
   const puntosDe = partidos.historial?.[e.id]?.puntos ?? [];
@@ -116,8 +132,7 @@ function preverEntrenador(e: Entrenador, jornada: number, partidos: Partidos): P
   const club = Object.values(partidos.clubes).find((c) => c.nombre === e.club);
   const partido = club?.proximos.find((p) => p.jornada === jornada) ?? null;
   if (!partido) return quien;
-  const gana = partido.gana ?? 0.37;
-  const empata = partido.empata ?? 0.26;
+  const { gana, empata } = opcionesDe(partido);
   const puntos = gana * POR_GANAR + empata * POR_EMPATAR;
   return { ...quien, puntos, juega: 1, varianza: gana * POR_GANAR ** 2 + empata * POR_EMPATAR ** 2 - puntos ** 2, partido };
 }
@@ -132,11 +147,12 @@ type Linea = { titulares: Previsto[]; suplente: Previsto | null; valor: number }
 const masPuntos = (a: Previsto, b: Previsto) => b.puntos - a.puntos;
 
 /**
- * Los `n` mejores de una línea. Con banquillo no son siempre los que más suman: compensa arriesgar con
- * una duda buena si el suplente que la cubriría también lo es.
+ * Los `n` mejores de una línea. Con banquillo no son siempre los que más suman: puede compensar arriesgar
+ * con una duda buena si el suplente que la cubriría también lo es. Por unas décimas, no.
  */
 function mejorLinea(jugadores: Previsto[], n: number, f: Funciones, conCapitan: boolean): Linea {
   const posibles = [...jugadores].sort(masPuntos).slice(0, MAX_POR_LINEA);
+  let normal: Linea | null = null;
   let mejor: Linea | null = null;
   for (const titulares of combinaciones(posibles, Math.min(n, posibles.length))) {
     // Van en orden: el primero que no es titular es el que más puntos tiene de los que quedan.
@@ -146,9 +162,12 @@ function mejorLinea(jugadores: Previsto[], n: number, f: Funciones, conCapitan: 
       titulares.reduce((s, j) => s + j.puntos, 0) +
       (suplente ? entra * suplente.puntos : 0) +
       (conCapitan ? Math.max(0, ...titulares.map((j) => j.puntos)) : 0);
-    if (!mejor || valor > mejor.valor) mejor = { titulares, suplente, valor };
+    const linea = { titulares, suplente, valor };
+    // La primera combinación es la de los que más suman.
+    normal ??= linea;
+    if (!mejor || valor > mejor.valor) mejor = linea;
   }
-  return mejor!;
+  return mejor!.valor > normal!.valor + COMPENSA_ARRIESGAR ? mejor! : normal!;
 }
 
 function mejorOnce(porLinea: Previsto[][], formacion: number[], f: Funciones, entrenador: Previsto | null): Once {
@@ -303,6 +322,34 @@ export function resultadoReal(e: Estimacion, equipoId: string, partidos: Partido
     r.puntos += puntos ?? 0;
   }
   return r;
+}
+
+export type PrimerPartido = {
+  /** [local, visitante]; más de uno si empiezan a la vez. */
+  partidos: [string, string][];
+  /** Cuándo se publican los onces. */
+  oficiales: number;
+  once: { jugador: Previsto; /** El mejor que queda en su posición. */ recambio: Previsto | null }[];
+  /** Del banquillo o de fuera, si pueden jugar. */
+  otros: Previsto[];
+};
+
+/** Con qué se abre la jornada: el único once oficial que se sabe antes de que empiece. */
+export function primerPartido(s: Sugerencia, o: Once, partidos: Partidos): PrimerPartido | null {
+  const esPrimero = (p: Partido | null) => p?.jornada === s.jornada && Date.parse(p.fecha) === s.empieza;
+  const locales = Object.values(partidos.clubes).flatMap((c) => {
+    const p = c.proximos.find((x) => x.casa && esPrimero(x));
+    return p ? [[c.nombre, p.rival] as [string, string]] : [];
+  });
+  if (!locales.length) return null;
+  const once = o.lineas.flat();
+  const resto = s.plantilla.filter((j) => !once.includes(j) && j.titular !== null && j.puntos > 0).sort(masPuntos);
+  return {
+    partidos: locales,
+    oficiales: s.empieza - ONCES_ANTES,
+    once: once.filter((j) => esPrimero(j.partido) && j.puntos > 0).map((jugador) => ({ jugador, recambio: resto.find((j) => j.posicion === jugador.posicion) ?? null })),
+    otros: resto.filter((j) => esPrimero(j.partido)),
+  };
 }
 
 /** Cuánto se desvía de media en cada jugador, contando solo a los que ya tienen puntos. */

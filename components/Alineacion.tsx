@@ -1,9 +1,10 @@
 import { useMemo, useState } from "react";
 import Dato from "@/components/Dato";
 import EstimadoYReal from "@/components/EstimadoYReal";
+import OncesOficiales from "@/components/OncesOficiales";
 import Rendimiento from "@/components/Rendimiento";
 import { Aviso, Desplegable, Etiqueta, FILAS, Hoja, Info, Segmentos, Selector, TARJETA, colorTitular } from "@/components/Ui";
-import { sugerirOnce, type Once, type Previsto } from "@/lib/alineacion";
+import { resultadosEntrenador, sugerirOnce, type Once, type Previsto } from "@/lib/alineacion";
 import { ESTADOS, clubCorto, fechaHora, puntos } from "@/lib/formato";
 import type { FicheroAlineaciones, Partidos } from "@/lib/inteligencia";
 import type { DatosVivos } from "@/lib/ligaViva";
@@ -22,8 +23,13 @@ const CIFRAS = [["esperados", "Esperados"], ["promedio", "Promedio"]] as const;
 type Cifra = (typeof CIFRAS)[number][0];
 const IDS_CIFRA = CIFRAS.map(([id]) => id);
 
+/** Un entrenador solo puede sumar 5, 2 o 0: se enseña lo más probable. */
+const probableDe = (j: Previsto) => (j.titular === null && j.partido && !j.hecho ? resultadosEntrenador(j.partido)[0] : null);
+
 /** El número que se ve de cada uno; el capitán cuenta doble. */
 function cifraDe(j: Previsto, cifra: Cifra, capitan = false): string {
+  const probable = probableDe(j);
+  if (probable && cifra === "esperados") return String(probable.puntos);
   const n = cifra === "promedio" ? j.promedio : j.puntos;
   return n === null ? "–" : puntos(capitan ? 2 * n : n);
 }
@@ -39,6 +45,7 @@ function motivo(j: Previsto): string | null {
 }
 
 function Ficha({ j, cifra, capitan, sigla, alPulsar }: { j: Previsto; cifra: Cifra; capitan?: boolean; sigla?: string; alPulsar: () => void }) {
+  const probable = probableDe(j);
   return (
     <button type="button" onClick={alPulsar} className="group flex w-full min-w-0 flex-col items-center gap-1 text-center leading-tight">
       <span
@@ -53,14 +60,14 @@ function Ficha({ j, cifra, capitan, sigla, alPulsar }: { j: Previsto; cifra: Cif
       </span>
       <span className="w-full truncate text-[13px] font-medium text-neutral-50">{j.nombre}</span>
       <span className="w-full truncate text-xs text-neutral-300">
-        {motivo(j) ?? (j.titular === null ? clubCorto(j.partido!.rival) : (
+        {motivo(j) ?? (j.titular === null ? <b className="text-neutral-100">{porciento(probable!.prob)}</b> : (
           <>
             <b className={colorTitular(j.titular)}>{j.supuesto && "~"}{porciento(j.titular)}</b>
             <span className="sr-only"> de ser titular</span>
           </>
         ))}
       </span>
-      {(sigla || (j.partido && !j.hecho)) && <span className="w-full truncate text-[11px] text-neutral-400">{sigla ?? clubCorto(j.partido!.rival)}</span>}
+      {(sigla || (j.partido && !j.hecho)) && <span className="w-full truncate text-[11px] text-neutral-400">{probable?.que ?? sigla ?? clubCorto(j.partido!.rival)}</span>}
     </button>
   );
 }
@@ -88,6 +95,7 @@ function Campo({ o, cifra, ver }: { o: Once; cifra: Cifra; ver: (j: Previsto) =>
 }
 
 function Detalle({ j, capitan, rendimiento, alCerrar }: { j: Previsto; capitan: boolean; rendimiento: DatosRendimiento | null; alCerrar: () => void }) {
+  const resultados = probableDe(j) ? resultadosEntrenador(j.partido!) : null;
   return (
     <Hoja titulo={j.nombre} alCerrar={alCerrar}>
       <div className="space-y-4 pt-2">
@@ -97,14 +105,20 @@ function Detalle({ j, capitan, rendimiento, alCerrar }: { j: Previsto; capitan: 
           {j.partido && !j.hecho && ` · ${j.partido.casa ? "en casa ante" : "fuera ante"} ${clubCorto(j.partido.rival)}, ${fechaHora(Date.parse(j.partido.fecha))}`}
         </p>
         <div className="grid grid-cols-2 gap-3">
-          <Dato titulo={j.hecho ? "Puntos hechos" : "Esperados"}>{cifraDe(j, "esperados")} pts</Dato>
+          <Dato titulo={j.hecho ? "Puntos hechos" : resultados ? "Más probable" : "Esperados"}>{cifraDe(j, "esperados")} pts</Dato>
           <Dato titulo="Promedio">{cifraDe(j, "promedio")} pts</Dato>
           {capitan && <Dato titulo="Esperados de capitán"><span className="text-amber-300">{cifraDe(j, "esperados", true)} pts</span></Dato>}
           {j.titular !== null && !j.hecho && <Dato titulo="Titular">{motivo(j) ?? `${j.supuesto ? "~" : ""}${porciento(j.titular)}`}</Dato>}
           {j.siTitular !== null && !j.hecho && <Dato titulo="Si es titular">{puntos(j.siTitular)} pts</Dato>}
-          {j.titular === null && j.partido?.gana !== undefined && <Dato titulo="Gana su equipo">{porciento(j.partido.gana)}</Dato>}
-          {j.titular === null && j.partido?.empata !== undefined && <Dato titulo="Empata">{porciento(j.partido.empata)}</Dato>}
         </div>
+        {resultados && (
+          <>
+            <div className="grid grid-cols-3 gap-3">
+              {resultados.map((r) => <Dato key={r.que} titulo={`${r.que} · ${r.puntos} pts`}>{porciento(r.prob)}</Dato>)}
+            </div>
+            <p className="text-sm text-neutral-400">En el total del once cuenta la media de los tres: {puntos(j.puntos)} pts.</p>
+          </>
+        )}
         {j.supuesto && <p className="text-sm text-neutral-400">Aún no se ha publicado si será titular: «~» sale de sus últimas 5 jornadas.</p>}
         <Rendimiento r={rendimiento && { ...rendimiento, titular: undefined }} />
       </div>
@@ -166,8 +180,8 @@ export default function Alineacion({ datos, miEquipo, partidos, onces, sinPartid
             {(s.funciones.capitan || s.funciones.banquillo || s.funciones.entrenador) && (
               <ul className="list-disc space-y-1 pl-4">
                 {s.funciones.capitan && <li>El capitán puntúa doble: su número ya sale multiplicado por 2.</li>}
-                {s.funciones.banquillo && <li>Un suplente entra si un titular de su línea no juega nada. Por eso a veces compensa arriesgar con una duda.</li>}
-                {s.funciones.entrenador && <li>El entrenador suma 5 si gana, 2 si empata y 0 si pierde.</li>}
+                {s.funciones.banquillo && <li>Un suplente entra si un titular de su línea no juega nada. Por eso, si se gana bastante, el once puede arriesgar con una duda.</li>}
+                {s.funciones.entrenador && <li>El entrenador suma 5 si gana, 2 si empata y 0 si pierde. Se ve lo más probable, y en el total cuenta la media de los tres.</li>}
               </ul>
             )}
             <p>Probado con 10 jornadas ya jugadas: 8 de cada 10 veces, el total cae entre las dos cifras de «lo normal».</p>
@@ -178,6 +192,8 @@ export default function Alineacion({ datos, miEquipo, partidos, onces, sinPartid
       {o.huecos > 0 && <Aviso tono="error">Te {o.huecos === 1 ? "falta 1 jugador" : `faltan ${o.huecos} jugadores`} para un once completo. Si no fichas, no puntúas.</Aviso>}
       {enNegativo && <Aviso>Estás en negativo: si sigues así al empezar la jornada, no puntúas.</Aviso>}
       {sinOnces && <Aviso>No se pudo leer quién será titular: los % salen de las últimas jornadas.</Aviso>}
+
+      <OncesOficiales s={s} o={o} partidos={partidos!} ahora={ahora} ver={setAbierto} />
 
       <Segmentos
         opciones={s.opciones.map((x) => [nombreFormacion(x), nombreFormacion(x), Math.round(x.total)] as const)}
@@ -219,7 +235,9 @@ export default function Alineacion({ datos, miEquipo, partidos, onces, sinPartid
                       <button type="button" onClick={() => setAbierto(j)} className="flex min-h-11 w-full items-center justify-between gap-3 text-left text-sm">
                         <span className="min-w-0 truncate"><span className="text-neutral-400">{SIGLAS[j.posicion]}</span> {j.nombre}</span>
                         <span className="flex shrink-0 items-center gap-3 tabular-nums">
-                          {motivo(j) ? <Etiqueta tono="cuidado">{motivo(j)}</Etiqueta> : j.titular !== null && <span className={colorTitular(j.titular)}>{j.supuesto && "~"}{porciento(j.titular)}</span>}
+                          {motivo(j) ? <Etiqueta tono="cuidado">{motivo(j)}</Etiqueta> : j.titular === null
+                            ? <span className="text-neutral-400">{probableDe(j)!.que} {porciento(probableDe(j)!.prob)}</span>
+                            : <span className={colorTitular(j.titular)}>{j.supuesto && "~"}{porciento(j.titular)}</span>}
                           <span className="w-14 text-right">{cifraDe(j, cifra)} pts</span>
                         </span>
                       </button>

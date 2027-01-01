@@ -73,7 +73,8 @@ La web enseña la liga real: plantillas, cláusulas, mercado y clasificación. T
 **Alineación:** prueba todas las formaciones que deja la liga y se queda con la que más puntos espera,
 contando con el capitán, el suplente de cada línea y el entrenador solo si la liga los tiene activados.
 El % de titular es el de FútbolFantasy; si aún no está publicado sale de las últimas 5 jornadas y lleva
-un «~». Se puede ver el promedio de cada jugador en vez de sus puntos esperados. El Worker guarda la estimación justo antes de cada jornada, y «Estimado y real» la compara con
+un «~». Se puede ver el promedio de cada jugador en vez de sus puntos esperados. También dice a qué hora, en la del navegador, salen los onces oficiales del primer
+partido y a quién mirar. El Worker guarda la estimación justo antes de cada jornada, y «Estimado y real» la compara con
 lo que sumaron esos jugadores.
 
 **Modo Cabrón:** a quién robar para que un rival no llegue a un once completo (`lib/cabron.ts`). LaLiga

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { desvioPorJugador, estimarJornada, funcionesDe, resultadoReal, sugerirOnce } from "../lib/alineacion.ts";
+import { desvioPorJugador, estimarJornada, funcionesDe, primerPartido, resultadoReal, resultadosEntrenador, sugerirOnce } from "../lib/alineacion.ts";
 import type { FicheroAlineaciones, Partidos } from "../lib/inteligencia.ts";
 import { prever, puntosSiTitular } from "../lib/puntos.ts";
 import type { DatosLiga } from "../worker/src/laliga.ts";
@@ -119,6 +119,43 @@ test("premium: con un buen suplente compensa arriesgar con una duda", () => {
   assert.deepEqual(ids(de(false).lineas[3]), ["F6"]);
   assert.deepEqual(ids(de(true).lineas[3]), ["F9"]);
   assert.ok(de(true).suplentes.some((s) => s.id === "F6"));
+});
+
+test("premium: por unas décimas no se sienta a quien suma más", () => {
+  // Con la duda de titular se ganarían unas centésimas, porque el fijo la cubre desde el banquillo.
+  const js = ["P5", "D5", "D5.1", "D5.2", "D5.3", "F5", "C5", "C5.1", "C5.2", "C6", "C7"];
+  const { datos, partidos, onces } = liga(js, { funciones: { ...NADA, banquillo: true }, titular: { C7: 0.6, "C5.1": 0.6, "C5.2": 0.6 } });
+  const o = sugerirOnce(datos, "Y", partidos, onces, AHORA)!.opciones.find((x) => x.formacion.join() === "4,5,1" || x.formacion.join() === "4,4,1") ?? null;
+  assert.ok(o);
+  for (const x of sugerirOnce(datos, "Y", partidos, onces, AHORA)!.opciones)
+    for (const [i, linea] of x.lineas.entries()) {
+      const s = x.suplentes.find((j) => j.posicion === POS[i]);
+      assert.ok(!s || linea.every((j) => j.puntos >= s.puntos), `${x.formacion}: ${s?.id}`);
+    }
+});
+
+test("entrenador: se enseña un resultado posible, el más probable", () => {
+  const partido = { jornada: 18, fecha: "", rival: "", casa: true, defensa: 1, ataque: 1, gana: 0.83, empata: 0.13 };
+  const [primero, segundo, tercero] = resultadosEntrenador(partido);
+  assert.deepEqual([primero, segundo], [{ que: "Gana", puntos: 5, prob: 0.83 }, { que: "Empata", puntos: 2, prob: 0.13 }]);
+  assert.deepEqual([tercero.que, tercero.puntos], ["Pierde", 0]);
+  assert.equal(resultadosEntrenador({ ...partido, gana: 0.15, empata: 0.2 })[0].puntos, 0);
+});
+
+test("primer partido: a quién mirar una hora antes y con quién cambiarlo", () => {
+  const l = liga([...BASE, "D5.3", "C4", "C3", "F9"], { estado: { F9: "injured" } });
+  // Solo C5, C4 y F9 juegan el primero; los demás, tres horas después.
+  const primero = l.partidos.clubes["1"];
+  l.partidos.clubes["3"] = { nombre: "Tres", proximos: [{ ...primero.proximos[0], rival: "Cuatro" }] };
+  for (const c of ["1", "2"]) l.partidos.clubes[c].proximos[0].fecha = dia(1.125);
+  for (const id of ["C5", "C4", "F9"]) l.partidos.jugadores[id].club = "3";
+  l.onces.clubes["3"] = l.onces.clubes["1"];
+  const s = l.ver();
+  const o = s.opciones.find((x) => x.formacion.join() === "4,3,3")!;
+  const p = primerPartido(s, o, l.partidos)!;
+  assert.deepEqual([p.partidos, p.oficiales], [[["Tres", "Cuatro"]], Date.parse(dia(1)) - 3_600_000]);
+  assert.deepEqual(p.once.map((x) => [x.jugador.id, x.recambio?.id]), [["C5", "C4"]]);
+  assert.deepEqual(ids(p.otros), ["C4"]); // el lesionado no
 });
 
 test("sin jugadores para un once legal, lo dice y enseña el que menos huecos deja", () => {
