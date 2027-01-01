@@ -4,7 +4,7 @@ import type { Partido, Partidos } from "./inteligencia";
  * Cuántos puntos hará un jugador en su próximo partido.
  *
  * Elegido con las jornadas 8 a 17 de la 26/27 (2.110 titulares), prediciendo cada una solo con las
- * anteriores: error cuadrático 15,1, frente a 17,9 de la fórmula anterior, que mezclaba los partidos
+ * anteriores: error cuadrático 15,2, frente a 17,6 de la fórmula anterior, que mezclaba los partidos
  * de titular con los de suplente y se quedaba un punto corta. En 2.400 onces simulados estimaba 78,6
  * puntos y salieron 77,8; el 80 % cayó dentro del margen.
  */
