@@ -36,7 +36,11 @@ function Jornada({ e, equipoId, partidos, sumo }: {
                 {nombre(id)}{id === equipo.capitan && <span className="text-amber-300"> C×2</span>}
                 {r.entraron[id] && <span className="text-neutral-400"> · entra {nombre(r.entraron[id])} ({real(r.entraron[id])})</span>}
               </span>
-              <span className="shrink-0 tabular-nums"><span className="text-neutral-400">{puntos((e.jugadores[id]?.[0] ?? 0) * doble(id))} →</span> {sumado(id)}</span>
+              <span className="shrink-0 tabular-nums">
+                {/* Del entrenador solo se guarda la media de sus tres resultados, que no dice nada suelta. */}
+                {id !== equipo.entrenador && <span className="text-neutral-400">{puntos((e.jugadores[id]?.[0] ?? 0) * doble(id))} → </span>}
+                {sumado(id)}
+              </span>
             </li>
           ))}
         </ul>
