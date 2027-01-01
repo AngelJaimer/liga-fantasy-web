@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { alineacionesDe, type Partidos } from "./inteligencia";
-import { cargarAlineaciones, cargarPartidos, type FicheroAlineaciones } from "./ligaViva";
+import { alineacionesDe, type FicheroAlineaciones, type Partidos } from "./inteligencia";
+import { cargarAlineaciones, cargarPartidos } from "./ligaViva";
 
 /** Los partidos y, para el próximo de cada club, quién es probable que sea titular. */
 export function useAlineaciones(ahora: number) {

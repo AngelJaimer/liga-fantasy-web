@@ -28,7 +28,8 @@ Pages) más un Worker de Cloudflare que lee LaLiga Fantasy.
 - **`/inteligencia`** (Liga Intelligence, beta): lo que calculamos nosotros. «Qué hacer» con tu
   equipo (cláusulas que conviene subir, a quién vender, por quién pujar, a quién robar y a quién
   fichar, con las reglas de `lib/inteligencia.ts`; «Puntos ya hechos» son los que puntuaron 8 o
-  más en un partido adelantado de una jornada futura), los perfiles de los «Rivales» y sus «Saldos»
+  más en un partido adelantado de una jornada futura), la «Alineación» que se sugiere para la próxima
+  jornada (`lib/alineacion.ts`), los perfiles de los «Rivales» y sus «Saldos»
   estimados (`worker/src/saldos.ts` y `worker/src/estimacion.ts`).
 - **Diseño**: lo importante a la vista y el porqué al pulsar. Las explicaciones van detrás de un «?»
   (`Info`) o dentro de cada fila (`Desplegable`), los dos en `components/Ui.tsx`. Verde, rojo y ámbar
@@ -66,8 +67,14 @@ La web enseña la liga real: plantillas, cláusulas, mercado y clasificación. T
   `public/proyecciones.json`.
 
 - **`scripts/calcular-partidos.mjs`** genera `public/partidos.json` (próximos
-  rivales y rendimiento). La fórmula de puntos esperados y cómo se probó están
-  en la cabecera del script.
+  rivales, puntos y minutos de cada jornada). La fórmula de puntos esperados y cómo se probó están
+  en `lib/puntos.ts`.
+
+**Alineación:** prueba todas las formaciones que deja la liga y se queda con la que más puntos espera,
+contando con el capitán, el suplente de cada línea y el entrenador solo si la liga los tiene activados.
+El % de titular es el de FútbolFantasy; si aún no está publicado sale de las últimas 5 jornadas y lleva
+un «~». El Worker guarda la estimación justo antes de cada jornada, y «Estimado y real» la compara con
+lo que sumaron esos jugadores.
 
 **Modo Cabrón:** a quién robar para que un rival no llegue a un once completo (`lib/cabron.ts`). LaLiga
 anula la jornada a quien alinea a menos de 11, y en la liga real que se usó para medir ya había

@@ -1,7 +1,8 @@
 import type { DatosLiga, MercadoPublico } from "../worker/src/laliga";
 import type { Premios } from "../worker/src/premios";
 import type { Operaciones, ValoresDiarios } from "../worker/src/saldos";
-import type { Partidos } from "./inteligencia";
+import type { Estimaciones } from "./alineacion";
+import type { FicheroAlineaciones, Partidos } from "./inteligencia";
 import type { Proyecciones } from "./robos";
 
 // URL pública del Worker (ver worker/README.md). No es un secreto: la
@@ -44,6 +45,13 @@ export const cargarOperaciones = (clave: string, id: string) =>
   leerConClave<Operaciones>(deLiga("/operaciones", id), clave).catch((e) => {
     // Una ruta que no existe responde sin CORS, y el navegador solo dice que falló.
     throw e instanceof TypeError ? new Error("puede que falte actualizar el Worker.") : e;
+  });
+
+/** Lo que se estimó antes de cada jornada. null si el Worker aún es de antes de guardarlo. */
+export const cargarEstimaciones = (clave: string, id: string) =>
+  leerConClave<Estimaciones>(deLiga("/alineaciones", id), clave).catch((e) => {
+    if (e instanceof TypeError) return null;
+    throw e;
   });
 
 /** Lo que hace falta para probar fuera la estimación de saldos; sin nombres de mánagers. */
@@ -90,10 +98,6 @@ export const cargarProyecciones = () => leerEstatico<Proyecciones>("proyecciones
 export const cargarValores = () => leerEstatico<ValoresDiarios>("valores.json");
 /** Las actualiza cada poco .github/workflows/alineaciones.yml en su rama, sin volver a publicar la web. */
 const ALINEACIONES_URL = "https://raw.githubusercontent.com/AngelJaimer/liga-fantasy-web/datos/alineaciones.json";
-export type FicheroAlineaciones = {
-  actualizadoEn: string;
-  clubes: Record<string, { en: string; jornada: number; jugadores: Record<string, number> }>;
-};
 export async function cargarAlineaciones(): Promise<FicheroAlineaciones> {
   const res = await fetch(ALINEACIONES_URL, { cache: "no-cache" });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);

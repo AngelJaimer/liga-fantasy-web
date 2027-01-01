@@ -43,7 +43,7 @@ function rutas(ruta) {
     "/api/v4/user/me": { id: "u2" },
     [`${C}/teams/T2/money`]: { teamMoney: dinero, teamInvestment: 1200 },
     [`${C}/daily-reward`]: [{ leagueType: "private", money: 100000, dailyLimit: 2 }, { leagueType: "premium", money: 200000, dailyLimit: 2 }],
-    [`${C}/leagues`]: [{ id: "L1", name: "Los amigos", config: { premiumFeatures: { coach: true, bench: false, formations: true } } }, { id: "L2", name: "La oficina" }],
+    [`${C}/leagues`]: [{ id: "L1", name: "Los amigos", config: { premiumFeatures: { captain: true, coach: true, bench: false, formations: true } } }, { id: "L2", name: "La oficina" }],
     [`${C}/teams/T8/money`]: { teamMoney: dinero, teamInvestment: 0 },
     [`${C}/leagues/L2/standing`]: [
       { id: "T8", manager: "Yo", points: 7, position: 1, team: { id: "T8", manager: { id: "u2" } } },
@@ -83,7 +83,7 @@ function rutas(ruta) {
     [`${C}/leagues/L1/teams/T1`]: {
       players: [
         { buyoutClause: 150, buyoutClauseLockedEndTime: bloqueo, playerMaster: { id: "10", marketValue: 100 } },
-        { buyoutClause: 1, playerMaster: { id: "99", positionId: 5, marketValue: 1 } },
+        { buyoutClause: 1, playerMaster: { id: "99", nickname: "Míster", positionId: 5, marketValue: 1 } },
       ],
     },
     [`${C}/leagues/L1/teams/T2`]: {
@@ -131,7 +131,17 @@ const servidor = http.createServer(async (req, res) => {
     telegram.mensajes.push(JSON.parse(cuerpo));
     return enviar(200, { ok: true, result: {} });
   }
-  if (pathname === "/partidos.json") return enviar(200, { inicios: { 1: hace(9), 2: hace(2) } });
+  if (pathname === "/partidos.json") {
+    const proximos = [{ jornada: 18, fecha: hace(-0.5), rival: "Otro", casa: true, defensa: 1, ataque: 1, gana: 0.5, empata: 0.3 }];
+    return enviar(200, {
+      actualizadoEn: hace(0), inicios: { 1: hace(9), 2: hace(2), 18: hace(-0.5) },
+      titulares: { Portero: 6, Defensa: 5, Centrocampista: 5, Delantero: 6 },
+      clubes: { 4: { nombre: "Barcelona", proximos } },
+      jugadores: { 10: { club: "4", estado: "ok" } },
+      historial: { 10: { nombre: "Lamine", puntos: [6, 6], minutos: [90, 90] } },
+    });
+  }
+  if (pathname === "/alineaciones.json") return enviar(200, { actualizadoEn: hace(0), clubes: { 4: { jornada: 18, jugadores: { 10: 0.9 } } } });
   falso.peticiones++;
   falso.metodos.add(req.method);
   if (falso.romper?.ruta === pathname) return enviar(falso.romper.status, {});
@@ -159,7 +169,7 @@ before(async () => {
   await new Promise((r) => servidor.listen(0, "127.0.0.1", r));
   const arriba = `http://127.0.0.1:${servidor.address().port}`;
   dir = mkdtempSync(path.join(tmpdir(), "liga-"));
-  const vars = { API_BASE: arriba, LOGIN_BASE: arriba, TELEGRAM_BASE: arriba, ADMIN_KEY: ADMIN, READ_KEY: READ, VALORES_URL: `${arriba}/valores.json` };
+  const vars = { API_BASE: arriba, LOGIN_BASE: arriba, TELEGRAM_BASE: arriba, ADMIN_KEY: ADMIN, READ_KEY: READ, VALORES_URL: `${arriba}/valores.json`, ALINEACIONES_URL: `${arriba}/alineaciones.json` };
   proceso = spawn(
     process.execPath,
     ["node_modules/wrangler/bin/wrangler.js", "dev", "--port", "0", "--ip", "127.0.0.1", "--persist-to", dir,
@@ -290,6 +300,22 @@ test("las compras y ventas de la liga se leen con clave y por equipo", async () 
   assert.equal(o.completo, true);
   assert.ok(o.movimientos.some((m) => m.jugador === "50" && m.de === null && m.a === "T1" && m.importe === 3e6));
   assert.deepEqual(Object.keys(o.jornadas[1]).sort(), ["T1", "T2"]);
+});
+
+test("guarda el once estimado antes de la jornada, con entrenador y lo que tiene activado la liga", async () => {
+  const leer = (ruta) => fetch(`${base}${ruta}`, { headers: { Authorization: `Bearer ${READ}` } });
+  assert.equal((await fetch(`${base}/alineaciones`)).status, 401);
+  const { funciones, entrenadores, jugadores } = await (await leer("/liga")).json();
+  assert.deepEqual(funciones, { capitan: true, banquillo: false, entrenador: true, formaciones: true });
+  assert.deepEqual(entrenadores, [{ id: "99", nombre: "Míster", club: null, equipoId: "T1" }]);
+  assert.ok(!jugadores.some((j) => j.id === "99"));
+  const { estimaciones, reales } = await (await leer("/alineaciones")).json();
+  assert.deepEqual([estimaciones.length, estimaciones[0].jornada, reales], [1, 18, {}]);
+  const { lineas, capitan, entrenador, total } = estimaciones[0].equipos.T1;
+  assert.deepEqual([lineas, capitan, entrenador], [[[], [], [], ["10"]], "10", "99"]);
+  // Titular al 90 % con unos 6 puntos, dobles por ser capitán.
+  assert.ok(total > 10 && total < 12.5);
+  assert.equal(estimaciones[0].jugadores[10][1], 0.9);
 });
 
 test("los datos para revisar los saldos piden clave y no llevan nombres de mánagers ni claves", async () => {
@@ -614,7 +640,7 @@ test("enlace de una liga: solo esa liga, y nada privado de quien la conectó", a
   // El de quien la conectó sale estimado, como el de cualquiera.
   assert.deepEqual(suya.saldos.equipos.map((e) => [e.equipoId, e.partida, typeof e.probable.medio]).sort(), [["T1", null, "number"], ["T2", null, "number"]]);
   assert.deepEqual(suya.jugadores, mia.jugadores);
-  for (const ruta of ["/liga", "/operaciones", "/mercado", "/ligas"]) {
+  for (const ruta of ["/liga", "/operaciones", "/alineaciones", "/mercado", "/ligas"]) {
     const { status, texto } = await pedir(ruta, clave);
     assert.equal(status, 200, ruta);
     for (const privado of ["43219876", "98765432", "43218676", "ofertas", "disponible", "777"]) assert.ok(!texto.includes(privado), `${ruta} enseña ${privado}`);
@@ -622,7 +648,7 @@ test("enlace de una liga: solo esa liga, y nada privado de quien la conectó", a
 
   // Solo esa liga, y nada de la cuenta.
   assert.deepEqual(JSON.parse((await pedir("/ligas", clave)).texto), [{ id: "L1", nombre: "Los amigos", premios: true }]);
-  for (const ruta of ["/liga?liga=L2", "/mercado?liga=L2", "/operaciones?liga=L2"]) assert.equal((await pedir(ruta, clave)).status, 404);
+  for (const ruta of ["/liga?liga=L2", "/mercado?liga=L2", "/operaciones?liga=L2", "/alineaciones?liga=L2"]) assert.equal((await pedir(ruta, clave)).status, 404);
   assert.equal((await pedir("/analisis", clave)).status, 403);
   for (const ruta of ["estado", "ligas", "compartir", "borrar"]) assert.equal((await pedir(`/cuenta/${ruta}`, clave, { liga: "L1" })).status, 401);
   assert.equal((await admin("estado", {}, clave)).status, 401);

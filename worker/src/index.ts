@@ -1,4 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
+import { estimarJornada, jornadaProxima, type Estimacion, type Estimaciones } from "../../lib/alineacion.ts";
+import type { FicheroAlineaciones, Partidos } from "../../lib/inteligencia.ts";
 import { soloSeguros, type Proyecciones } from "../../lib/robos.ts";
 import { PAGINA_ADMIN } from "./admin.ts";
 import { ANTELACION, aperturas, buscarChat, chatDelCodigo, enlaceBot, enviar, defensasListas, mensajeDefensas, mensajeRobos, robosListos, type TelegramGuardado } from "./alertas.ts";
@@ -17,7 +19,7 @@ import {
   jornadasCerradas,
   leer,
   normalizarActividad,
-  conMasFormaciones,
+  funcionesPremium,
   esPremium,
   normalizarRecompensa,
   normalizarClasificacion,
@@ -29,11 +31,13 @@ import {
   normalizarOfertas,
   normalizarPujas,
   normalizarPlantilla,
+  normalizarEntrenadores,
   normalizarSemana,
   renovar,
   usuariosDe,
   type Bases,
   type DatosLiga,
+  type Entrenador,
   type Estado,
   type LigaElegida,
   type MiEquipo,
@@ -57,6 +61,8 @@ export interface Env {
   ORIGENES: string;
   /** valores.json publicado con la web; partidos.json está al lado. */
   VALORES_URL: string;
+  /** Alineaciones probables, que se actualizan por su cuenta. */
+  ALINEACIONES_URL: string;
   /** Solo para las pruebas: apuntan a un servidor falso. */
   API_BASE?: string;
   LOGIN_BASE?: string;
@@ -78,6 +84,8 @@ const PAGINAS_POR_VEZ = 8;
 /** El fichero se publica una vez al día: no hace falta pedirlo más a menudo. */
 const RELEER_VALORES = 3 * HORA;
 
+/** Desde cuándo se guarda la estimación de la próxima jornada. Se rehace en cada repaso hasta que empieza. */
+const ESTIMAR_ANTES = 24 * HORA;
 /** Una jornada cerrada aún puede cambiar (partidos aplazados, correcciones). */
 const RELEER_JORNADA = 24 * HORA;
 /** Con menos días seguidos, unos pocos cobros no dicen cada cuánto se cobra. */
@@ -105,7 +113,7 @@ const CUENTAS_A_LA_VEZ = 3;
 const MAX_SALDOS_REALES = 3000;
 /** Lo que se guarda de cada liga; lo demás (sesión, avisos, fichas) es común. */
 const CLAVES_LIGA = [
-  "datos", "saldosGrupo", "jornadas", "tablon", "usuarios", "subidas", "subidasPagadas", "partidas", "saldosReales", "premium", "aperturasEn", "iniciales", "revisadoHasta", "ultimoError",
+  "datos", "saldosGrupo", "jornadas", "tablon", "usuarios", "subidas", "subidasPagadas", "partidas", "saldosReales", "premium", "aperturasEn", "iniciales", "revisadoHasta", "ultimoError", "estimaciones",
 ] as const;
 type ClaveLiga = (typeof CLAVES_LIGA)[number];
 type Resultado<T> = { ok: true; datos: T } | { ok: false; status: number; error: string };
@@ -212,9 +220,9 @@ export class Liga extends DurableObject<Env> {
   datosGrupo(id: string): { datos: DatosLiga; aviso: string | null } | null {
     const r = this.datos(id);
     if (!r) return null;
-    const { liga, actualizadoEn, semana, equipos, jugadores, mercado, blindajes, rapidez } = r.datos;
+    const { liga, actualizadoEn, semana, equipos, jugadores, mercado, blindajes, rapidez, masFormaciones, funciones, entrenadores } = r.datos;
     const saldos = this.de(id).get<Saldos>("saldosGrupo") ?? null;
-    return { datos: { liga, actualizadoEn, semana, equipos, jugadores, mercado, miEquipo: null, saldos, blindajes, rapidez }, aviso: r.aviso };
+    return { datos: { liga, actualizadoEn, semana, equipos, jugadores, mercado, miEquipo: null, saldos, blindajes, rapidez, masFormaciones, funciones, entrenadores }, aviso: r.aviso };
   }
 
   operaciones(id: string): Operaciones | null {
@@ -232,6 +240,19 @@ export class Liga extends DurableObject<Env> {
       movimientos: operacionesDe(tablon.movimientos, usuarios),
       jornadas: Object.fromEntries(jornadas),
     };
+  }
+
+  /** Lo que se estimó antes de cada jornada y lo que sumó cada equipo. No lleva nada de la cuenta. */
+  estimaciones(id: string): Estimaciones | null {
+    const liga = this.buscar(id);
+    if (!liga) return null;
+    const kv = this.de(liga.id);
+    const estimaciones = Object.values(kv.get<Record<number, Estimacion>>("estimaciones") ?? {});
+    const jornadas = kv.get<JornadasGuardadas>("jornadas") ?? {};
+    const reales = estimaciones.flatMap(({ jornada }) =>
+      jornadas[jornada] ? [[jornada, Object.fromEntries(jornadas[jornada].filas.map((f) => [f.equipoId, f.puntos]))]] : []
+    );
+    return { estimaciones, reales: Object.fromEntries(reales) };
   }
 
   /** Todo lo que usa la estimación de saldos, sin nombres de mánagers, para poder probarla fuera. */
@@ -347,10 +368,12 @@ export class Liga extends DurableObject<Env> {
     const clasificacion = await this.leerConSesion(RUTAS.clasificacion(liga.id));
     const equipos = normalizarClasificacion(clasificacion);
     const jugadores: JugadorLiga[] = [];
+    const entrenadores: Entrenador[] = [];
     for (const equipo of equipos) {
       await scheduler.wait(PAUSA_ENTRE_PLANTILLAS);
       const plantilla = await this.leerConSesion(RUTAS.plantilla(liga.id, equipo.id));
       jugadores.push(...normalizarPlantilla(plantilla, equipo.id, maestro));
+      entrenadores.push(...normalizarEntrenadores(plantilla, equipo.id, maestro));
     }
     let mercadoCrudo: unknown = [];
     const mercado = await this.opcional("el mercado", async () => {
@@ -416,9 +439,12 @@ export class Liga extends DurableObject<Env> {
       saldos: conSaldos ? saldos : null,
       blindajes: blindajesDe(base),
       rapidez: rapidezDe(base),
-      masFormaciones: premium.formaciones,
+      masFormaciones: premium.funciones?.formaciones ?? null,
+      funciones: premium.funciones,
+      entrenadores,
     };
     kv.put("datos", datos);
+    await this.estimar(liga.id, datos);
     kv.put("saldosGrupo", conSaldos ? paraGrupo : null);
     kv.put("tablon", tablon);
     kv.put("usuarios", usuarios);
@@ -727,17 +753,42 @@ export class Liga extends DurableObject<Env> {
     return [...RECOMPENSAS, ...nuevos];
   }
 
-  private async leerPremium(ligaId: string): Promise<{ si: boolean; formaciones: boolean | null }> {
+  /**
+   * Guarda el once que se sugeriría ahora a cada equipo, para compararlo luego con lo que pase.
+   * Es un extra: si falla, lo demás se actualiza igual.
+   */
+  private async estimar(ligaId: string, datos: DatosLiga): Promise<void> {
+    const ahora = Date.now();
+    const fechas = this.kv.get<{ fechas: Record<string, string> }>("inicios")?.fechas;
+    const proxima = jornadaProxima(fechas ? { inicios: fechas } : null, ahora);
+    if (!proxima || proxima.empieza - ahora > ESTIMAR_ANTES) return;
+    try {
+      const [partidos, onces] = await Promise.all(
+        [new URL("partidos.json", this.env.VALORES_URL), this.env.ALINEACIONES_URL].map(async (url) => {
+          const res = await fetch(url, { signal: AbortSignal.timeout(15_000) });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          return res.json();
+        })
+      );
+      const e = estimarJornada(datos, partidos as Partidos, onces as FicheroAlineaciones, ahora);
+      const kv = this.de(ligaId);
+      if (e) kv.put("estimaciones", { ...kv.get<Record<number, Estimacion>>("estimaciones"), [e.jornada]: e });
+    } catch (e) {
+      console.warn("No se pudo estimar la jornada:", e instanceof Error ? e.message : e);
+    }
+  }
+
+  private async leerPremium(ligaId: string): Promise<{ si: boolean; funciones: DatosLiga["funciones"] }> {
     const kv = this.de(ligaId);
-    const previo = kv.get<{ en: number; si: boolean; formaciones?: boolean | null }>("premium");
-    // Lo guardado antes de mirar las formaciones se vuelve a leer.
-    if (previo?.formaciones !== undefined && Date.now() - previo.en < RELEER_JORNADA) return { si: previo.si, formaciones: previo.formaciones };
+    const previo = kv.get<{ en: number; si: boolean; funciones?: DatosLiga["funciones"] }>("premium");
+    // Lo guardado antes de mirar las funciones se vuelve a leer.
+    if (previo?.funciones !== undefined && Date.now() - previo.en < RELEER_JORNADA) return { si: previo.si, funciones: previo.funciones };
     const leido = await this.opcional("si la liga es premium", async () => {
       const ligas = await this.leerConSesion(RUTAS.ligas);
-      return { si: esPremium(ligas, ligaId), formaciones: conMasFormaciones(ligas, ligaId) };
+      return { si: esPremium(ligas, ligaId), funciones: funcionesPremium(ligas, ligaId) };
     });
-    if (leido?.si == null) return { si: previo?.si ?? false, formaciones: previo?.formaciones ?? null };
-    const premium = { si: leido.si, formaciones: leido.formaciones };
+    if (leido?.si == null) return { si: previo?.si ?? false, funciones: previo?.funciones ?? null };
+    const premium = { si: leido.si, funciones: leido.funciones };
     kv.put("premium", { en: Date.now(), ...premium });
     return premium;
   }
@@ -1112,7 +1163,7 @@ export default {
       return json({ actualizadoEn: (await liga.datos(id))?.datos.actualizadoEn ?? null }, 200, cabeceras);
     }
 
-    if (["/ligas", "/liga", "/operaciones", "/analisis", "/mercado"].includes(pathname)) {
+    if (["/ligas", "/liga", "/operaciones", "/alineaciones", "/analisis", "/mercado"].includes(pathname)) {
       const cabeceras = cors(request, env);
       const pedida = searchParams.get("liga") ?? "";
       if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: cabeceras });
@@ -1140,6 +1191,11 @@ export default {
         const operaciones = await liga.operaciones(id);
         if (!operaciones) return json({ error: "Falta actualizar los datos de la liga." }, 503, cabeceras);
         return json(operaciones, 200, cabeceras);
+      }
+      if (pathname === "/alineaciones") {
+        const estimaciones = await liga.estimaciones(id);
+        if (!estimaciones) return json({ error: "Todavía no hay datos de la liga." }, 503, cabeceras);
+        return json(estimaciones, 200, cabeceras);
       }
       if (pathname === "/analisis") {
         // Lleva el saldo real de la cuenta.

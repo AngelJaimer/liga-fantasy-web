@@ -29,8 +29,11 @@ const proy: Proyecciones = {
   jugadores: { ...Object.fromEntries(IDS.map((i) => [i, sube])), baja, crack: baja },
 };
 const ficha = (media: number, ultimos5 = media, estado = "ok") => ({ club: "1", estado, media, ultimos5, jugados5: 5 });
+/** Siempre titular, con los mismos puntos en todas. */
+const fijo = (puntos: number) => ({ nombre: "", puntos: Array(17).fill(puntos), minutos: Array(17).fill(90) });
 const partidos: Partidos = {
-  actualizadoEn: "", mediaLiga: 3,
+  actualizadoEn: "", titulares: { Portero: 3, Defensa: 3, Centrocampista: 3, Delantero: 3 },
+  historial: { sube: fijo(3), sube2: fijo(3), sube3: fijo(3), caro: fijo(3), baja: fijo(5), lesion: fijo(9), crack: fijo(9) },
   clubes: { "1": { nombre: "Uno", proximos: [
     { jornada: 17, fecha: enDias(-1), rival: "Pasado", casa: true, defensa: 1, ataque: 1 },
     { jornada: 18, fecha: enDias(5), rival: "Dos", casa: false, defensa: 0.8, ataque: 1.2 },

@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo } from "react";
+import Alineacion from "@/components/Alineacion";
 import Bloqueado from "@/components/Bloqueado";
 import Cabron from "@/components/Cabron";
 import { FilaDesbloqueo, FilaPlan, FilasConsejo, Seccion } from "@/components/Consejos";
@@ -24,7 +25,7 @@ import { useGuardado } from "@/lib/useGuardado";
 import { usePestana } from "@/lib/usePestana";
 
 const MODOS: Modo[] = [...(Object.keys(ESTILOS) as (keyof typeof ESTILOS)[]), "cabron"];
-const PESTANAS = [["hacer", "Qué hacer"], ["rivales", "Rivales"], ["saldos", "Saldos"]] as const;
+const PESTANAS = [["hacer", "Qué hacer"], ["alineacion", "Alineación"], ["rivales", "Rivales"], ["saldos", "Saldos"]] as const;
 const IDS = PESTANAS.map(([id]) => id);
 
 /** Por urgencia: primero lo que puedes perder. */
@@ -70,7 +71,7 @@ export default function InteligenciaPage() {
   const [pestana, setPestana] = usePestana(IDS, "hacer");
   const [modo, setModo] = useGuardado("liga-fantasy-estilo", MODOS, "equilibrado");
   const estilo = modo === "cabron" ? "equilibrado" : modo;
-  const { partidos, sinPartidos, onces, alineaciones } = useAlineaciones(ahora);
+  const { partidos, sinPartidos, onces, sinOnces, alineaciones } = useAlineaciones(ahora);
 
   // El saldo solo se conoce para el equipo de la cuenta conectada.
   const disponible = propio === miEquipo ? (datos?.miEquipo?.disponible ?? null) : null;
@@ -120,6 +121,13 @@ export default function InteligenciaPage() {
       {datos && pestana === "saldos" && <SaldosRivales datos={datos} miEquipo={propio} ahora={ahora} />}
       {datos && pestana === "rivales" && liga.clave && (
         <PerfilesRivales key={liga.ligaId} datos={datos} clave={liga.clave} ligaId={liga.ligaId ?? ""} partidos={partidos} miEquipo={miEquipo} ahora={ahora} />
+      )}
+
+      {datos && pestana === "alineacion" && miEquipo && liga.clave && (
+        <Alineacion
+          key={miEquipo} datos={datos} miEquipo={miEquipo} partidos={partidos} onces={onces} sinPartidos={sinPartidos} sinOnces={sinOnces}
+          enNegativo={enNegativo} rendimiento={rendimiento} clave={liga.clave} ligaId={liga.ligaId ?? ""} ahora={ahora}
+        />
       )}
 
       {datos && pestana === "hacer" && (

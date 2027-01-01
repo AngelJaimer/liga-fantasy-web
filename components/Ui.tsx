@@ -107,7 +107,7 @@ export function Pestanas<T extends string>({ opciones, valor, onCambio, etiqueta
             onCambio(id);
             window.scrollTo(0, 0);
           }}
-          className="-mb-px min-h-12 grow whitespace-nowrap border-b-2 border-transparent px-2 text-[15px] text-neutral-400 hover:text-neutral-100 aria-pressed:border-neutral-100 aria-pressed:font-semibold aria-pressed:text-neutral-50 sm:grow-0 sm:px-5"
+          className="-mb-px min-h-12 grow whitespace-nowrap border-b-2 border-transparent px-1 text-sm text-neutral-400 min-[360px]:px-2 min-[360px]:text-[15px] hover:text-neutral-100 aria-pressed:border-neutral-100 aria-pressed:font-semibold aria-pressed:text-neutral-50 sm:grow-0 sm:px-5"
         >
           {nombre}
         </button>
